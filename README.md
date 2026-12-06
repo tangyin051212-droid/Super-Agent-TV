@@ -1,16 +1,8 @@
-<img src="https://capsule-render.vercel.app/api?type=waving&color=gradient&customColorList=6,11,20&height=200&section=header&text=Toonflow&fontSize=90&fontColor=ffffff&animation=fadeIn&fontAlignY=50" alt="Toonflow" width="100%" />
+<img src="https://capsule-render.vercel.app/api?type=waving&color=gradient&customColorList=6,11,20&height=200&section=header&text=Super%20Agent%20TV&fontSize=76&fontColor=ffffff&animation=fadeIn&fontAlignY=50" alt="Super Agent TV" width="100%" />
 
 <p>
-  <a href="https://github.com/HBAI-Ltd/Toonflow-app">
+  <a href="https://github.com/tangyin051212-droid/Super-Agent-TV">
     <img src="https://img.shields.io/badge/GitHub-181717?style=flat-square&logo=github&logoColor=white" alt="GitHub" />
-  </a>
-  &nbsp;|&nbsp;
-  <a href="https://gitee.com/HBAI-Ltd/Toonflow-app">
-    <img src="https://img.shields.io/badge/Gitee-C71D23?style=flat-square&logo=gitee&logoColor=white" alt="Gitee" />
-  </a>
-  &nbsp;|&nbsp;
-  <a href="https://atomgit.com/HBAI-Ltd/Toonflow-app">
-    <img src="./docs/images/atomgitLogo.svg" alt="AtomGit" height="20" />
   </a>
 </p>
 
@@ -45,32 +37,32 @@
 <div align="center">
 
 <p align="center">
-  <img src="./docs/images/logo.png" alt="Toonflow Logo" width="120" height="120" />
+  <img src="./docs/images/superAgentTvLogo.png" alt="Super Agent TV Logo" width="128" height="128" />
 </p>
 
-<h1 align="center">Toonflow｜开源 AI 短剧、漫剧与视频创作平台</h1>
+<h1 align="center">Super Agent TV｜开源 AI 短剧、漫剧与视频创作平台</h1>
 
 <a href="https://git.io/typing-svg">
   <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="https://readme-typing-svg.demolab.com?font=Fira+Code&size=40&duration=3000&pause=1000&color=FFFFFF&center=true&vCenter=true&width=600&lines=Toonflow;AI%E7%9F%AD%E5%89%A7%E5%B7%A5%E5%8E%82;%E8%AE%A9%E7%81%B5%E6%84%9F%E6%88%90%E4%B8%BA%E7%9C%8B%E5%BE%97%E8%A7%81%E7%9A%84%E6%95%85%E4%BA%8B" />
-    <img src="https://readme-typing-svg.demolab.com?font=Fira+Code&size=40&duration=3000&pause=1000&color=000000&center=true&vCenter=true&width=600&lines=Toonflow;AI%E7%9F%AD%E5%89%A7%E5%B7%A5%E5%8E%82;%E8%AE%A9%E7%81%B5%E6%84%9F%E6%88%90%E4%B8%BA%E7%9C%8B%E5%BE%97%E8%A7%81%E7%9A%84%E6%95%85%E4%BA%8B" alt="Toonflow · AI 短剧工厂 · 让灵感成为看得见的故事" width="600" />
+    <source media="(prefers-color-scheme: dark)" srcset="https://readme-typing-svg.demolab.com?font=Fira+Code&size=40&duration=3000&pause=1000&color=FFFFFF&center=true&vCenter=true&width=600&lines=Super+Agent+TV;%E8%87%AA%E7%94%B1%E7%94%BB%E5%B8%83+%C2%B7+%E8%B1%86%E5%8C%85+%C2%B7+Muse+%C2%B7+ComfyUI;%E8%AE%A9%E7%81%B5%E6%84%9F%E6%88%90%E4%B8%BA%E7%9C%8B%E5%BE%97%E8%A7%81%E7%9A%84%E6%95%85%E4%BA%8B" />
+    <img src="https://readme-typing-svg.demolab.com?font=Fira+Code&size=40&duration=3000&pause=1000&color=000000&center=true&vCenter=true&width=600&lines=Super+Agent+TV;%E8%87%AA%E7%94%B1%E7%94%BB%E5%B8%83+%C2%B7+%E8%B1%86%E5%8C%85+%C2%B7+Muse+%C2%B7+ComfyUI;%E8%AE%A9%E7%81%B5%E6%84%9F%E6%88%90%E4%B8%BA%E7%9C%8B%E5%BE%97%E8%A7%81%E7%9A%84%E6%95%85%E4%BA%8B" alt="Super Agent TV · 自由画布 · 豆包 · Muse · ComfyUI" width="600" />
   </picture>
 </a>
 
 <p align="center">
-  <a href="https://github.com/HBAI-Ltd/Toonflow-app/stargazers">
-    <img src="https://img.shields.io/github/stars/HBAI-Ltd/Toonflow-app?style=for-the-badge&logo=github" alt="Stars Badge" />
+  <a href="https://github.com/tangyin051212-droid/Super-Agent-TV/stargazers">
+    <img src="https://img.shields.io/github/stars/tangyin051212-droid/Super-Agent-TV?style=for-the-badge&logo=github" alt="Stars Badge" />
   </a>
   <a href="./LICENSE">
     <img src="https://img.shields.io/badge/License-MIT-blue.svg?style=for-the-badge" alt="MIT License Badge" />
   </a>
-  <a href="https://github.com/HBAI-Ltd/Toonflow-app/releases">
-    <img src="https://img.shields.io/github/v/release/HBAI-Ltd/Toonflow-app?style=for-the-badge" alt="Release" />
+  <a href="https://github.com/tangyin051212-droid/Super-Agent-TV/releases">
+    <img src="https://img.shields.io/github/v/release/tangyin051212-droid/Super-Agent-TV?style=for-the-badge" alt="Release" />
   </a>
 </p>
 <p align="center">
-  <a href="https://github.com/HBAI-Ltd/Toonflow-app/network/members">
-    <img src="https://img.shields.io/github/forks/HBAI-Ltd/Toonflow-app?style=for-the-badge&logo=github&color=orange" alt="Forks Badge" />
+  <a href="https://github.com/tangyin051212-droid/Super-Agent-TV/network/members">
+    <img src="https://img.shields.io/github/forks/tangyin051212-droid/Super-Agent-TV?style=for-the-badge&logo=github&color=orange" alt="Forks Badge" />
   </a>
   <a href="https://atomgit.com/HBAI-Ltd/Toonflow-app">
     <img src="https://img.shields.io/badge/AtomGit-G--Star%20No.540-FF6B35?style=for-the-badge&logo=git&logoColor=white" alt="AtomGit G-Star No.540" />
@@ -80,14 +72,14 @@
   </a>
 </p>
 <p align="center">
-  <a href="https://github.com/HBAI-Ltd/Toonflow-app/issues">
-    <img src="https://img.shields.io/github/issues/HBAI-Ltd/Toonflow-app?style=for-the-badge&color=F48D73" alt="Issues" />
+  <a href="https://github.com/tangyin051212-droid/Super-Agent-TV/issues">
+    <img src="https://img.shields.io/github/issues/tangyin051212-droid/Super-Agent-TV?style=for-the-badge&color=F48D73" alt="Issues" />
   </a>
-  <a href="https://github.com/HBAI-Ltd/Toonflow-app/graphs/contributors">
-    <img src="https://img.shields.io/github/contributors/HBAI-Ltd/Toonflow-app?style=for-the-badge&color=2088FF" alt="Contributors" />
+  <a href="https://github.com/tangyin051212-droid/Super-Agent-TV/graphs/contributors">
+    <img src="https://img.shields.io/github/contributors/tangyin051212-droid/Super-Agent-TV?style=for-the-badge&color=2088FF" alt="Contributors" />
   </a>
-  <a href="https://github.com/HBAI-Ltd/Toonflow-app/commits">
-    <img src="https://img.shields.io/github/last-commit/HBAI-Ltd/Toonflow-app?style=for-the-badge&color=blueviolet" alt="Last Commit" />
+  <a href="https://github.com/tangyin051212-droid/Super-Agent-TV/commits">
+    <img src="https://img.shields.io/github/last-commit/tangyin051212-droid/Super-Agent-TV?style=for-the-badge&color=blueviolet" alt="Last Commit" />
   </a>
 </p>
 <p align="center">
@@ -148,7 +140,7 @@ Toonflow 是免费开源的 AI 短剧、AI 漫剧与 AI 视频创作工具：无
 </div>
 
 <p align="center">
-  <a href="https://github.com/HBAI-Ltd/Toonflow-app/releases">下载客户端</a> ·
+  <a href="https://github.com/tangyin051212-droid/Super-Agent-TV/releases">下载客户端</a> ·
   <a href="https://qcn7xdsqgc4z.feishu.cn/docx/RXFqdgR2Xo0dXZxGfd0cZCGgnwf">使用教程</a> ·
   <a href="https://api.toonflow.net/console/plugIn">插件市场</a> ·
   <a href="https://qcn7xdsqgc4z.feishu.cn/docx/KNBNd9naqolsy6xjAOCcEAkqnRd">开发者文档</a> ·
@@ -216,28 +208,32 @@ https://github.com/user-attachments/assets/56d81114-7521-454c-9ec9-972567eddda9
 
 ---
 
-## 2. 🌟 亮点
+## 2. 🌟 核心亮点
+
+> **Super Agent TV** 基于开源项目 Toonflow 深度演进，重点扩展了**自由画布**、**豆包（Dola）与 Muse 原生接入**、以及 **ComfyUI 本地工作流与专用增强节点**。
 
 | 能力 | 说明 |
 | --- | --- |
+| 🎨 **自由画布（Free Canvas）** | 内置自由画布与区域框控排版编辑，支持多图参考融合、局部构图控制与可视化自由拼板。 |
+| 🫘 **原生接入豆包（Dola）** | 内置豆包生图（Seedream 系列）与图生视频接入，支持多账号池轮询、登录捕获、代理配置与冷却自动恢复。 |
+| ✨ **原生接入 Muse** | 内置 Muse 图像生成渠道，支持多账号管理、登录态自动保活、额度查询与自定义代理。 |
+| ⚙️ **ComfyUI 本地工作流** | 深度集成 Qwen Image 2.1 / Ming Image 0.2 / MOSS-Image / MiniMax H3 等本地工作流，支持画幅比例、分辨率与 MJ 风格双采。 |
+| 🖼️ **专用图像/视频增强节点** | 内置**老照片修复**（支持跟随原图 / 1K / 2K / 3K / 4K 输出尺寸）、**SeedVR2 3B 图片放大**、**SeedVR2 3B 视频放大**与**语音生成（TTS）**。 |
 | 🎬 **白模预演** | 粘贴剧本，一键 3D 搭景、分镜、排走位。 |
-| 🖼️ **无限画布** | 剧本、角色、场景、视频片段连线复用。 |
-| 🎥 **AI 视频生成** | @ 引用资产，按镜头出片。 |
-| 🤖 **AI 助手** | 直接读写画布，支持 MCP 与 A2A。 |
-| 🔧 **自由接入模型** | 在线供应商、第三方 API、本地大模型、ComfyUI。 |
-| 🧩 **插件市场** | 节点、工具、技能一键安装。 |
-| 🏠 **本地部署** | Windows、macOS、Linux、Android、Docker。 |
-| 🌐 **多语言** | 22 种界面语言。 |
+| 🔗 **无限画布** | 剧本、角色、场景、视频片段连线复用，按画布与媒体类型规范管理本地资产目录。 |
+| 🎥 **AI 视频生成** | @ 引用资产，按镜头出片，支持首尾帧与多参考视频生成。 |
+| 🤖 **AI 助手** | 直接读写画布，支持 MCP 与 A2A 协同创作。 |
+| 🧩 **插件市场与本地部署** | 节点、工具、技能一键扩展；支持 Windows、macOS、Linux、Android、Docker 与本地部署，内置 22 种界面语言。 |
 
-**创作流程**：剧本分镜 → 角色与场景 → 白模预演 → 按镜头生成视频 → 剪辑下载。
+**创作流程**：剧本分镜 → 角色与场景 → 自由画布 / 白模预演 → 多渠道（豆包 / Muse / ComfyUI / 云端模型）生图生视频 → 超分修复与剪辑导出。
 
 ### 常见问题
 
-**Toonflow 是什么？** 开源的 AI 短剧、AI 漫剧与 AI 视频创作平台。
+**Super Agent TV 是什么？** 开源的 AI 短剧、AI 漫剧与 AI 视频创作平台，融合无限画布、自由画布、多渠道模型接入（豆包、Muse、ComfyUI 及主流云端模型）与 AI Agent 工作流。
 
 **免费吗？** MIT 开源，可免费自部署；第三方模型 API 可能收费。
 
-**支持哪些模型？** 内置 Seedance、Seedream、MiniMax、Wan 等，也能接第三方 API、本地大模型和 ComfyUI，详见[使用教程](https://qcn7xdsqgc4z.feishu.cn/docx/RXFqdgR2Xo0dXZxGfd0cZCGgnwf)。
+**支持哪些模型与渠道？** 内置接入**豆包（Dola）**、**Muse**、**ComfyUI 本地工作流**（Qwen Image 2.1、Ming Image 0.2、MOSS-Image、MiniMax H3、SeedVR2 3B 超分、老照片修复），同时支持 Seedance、Seedream、SenseNova、Agnes 等云端与第三方 API，详见[使用教程](https://qcn7xdsqgc4z.feishu.cn/docx/RXFqdgR2Xo0dXZxGfd0cZCGgnwf)。
 
 **支持哪些系统？** Windows、macOS、Linux、Android，以及 Docker 和服务器部署。
 
@@ -355,13 +351,13 @@ https://github.com/user-attachments/assets/bb2f7bfe-46de-44ff-b3b3-95379f9d4b20
 
 | 操作系统 | GitHub                                                       |
 | -------- | ------------------------------------------------------------ |
-| Windows x64 | [EXE 安装包](https://github.com/HBAI-Ltd/Toonflow-app/releases) |
-| Windows ARM64 | [EXE 安装包](https://github.com/HBAI-Ltd/Toonflow-app/releases) |
-| macOS Apple Silicon（ARM64，macOS 14 及以上） | [PKG 安装包](https://github.com/HBAI-Ltd/Toonflow-app/releases) |
-| macOS Intel（x64，macOS 14 及以上） | [PKG 安装包](https://github.com/HBAI-Ltd/Toonflow-app/releases) |
-| Linux x64（Debian / Ubuntu） | [DEB 安装包](https://github.com/HBAI-Ltd/Toonflow-app/releases) |
-| Linux ARM64（Debian / Ubuntu） | [DEB 安装包](https://github.com/HBAI-Ltd/Toonflow-app/releases) |
-| Android ARM64 | [APK 下载](https://github.com/HBAI-Ltd/Toonflow-app/releases/latest) |
+| Windows x64 | [EXE 安装包](https://github.com/tangyin051212-droid/Super-Agent-TV/releases) |
+| Windows ARM64 | [EXE 安装包](https://github.com/tangyin051212-droid/Super-Agent-TV/releases) |
+| macOS Apple Silicon（ARM64，macOS 14 及以上） | [PKG 安装包](https://github.com/tangyin051212-droid/Super-Agent-TV/releases) |
+| macOS Intel（x64，macOS 14 及以上） | [PKG 安装包](https://github.com/tangyin051212-droid/Super-Agent-TV/releases) |
+| Linux x64（Debian / Ubuntu） | [DEB 安装包](https://github.com/tangyin051212-droid/Super-Agent-TV/releases) |
+| Linux ARM64（Debian / Ubuntu） | [DEB 安装包](https://github.com/tangyin051212-droid/Super-Agent-TV/releases) |
+| Android ARM64 | [APK 下载](https://github.com/tangyin051212-droid/Super-Agent-TV/releases/latest) |
 
 - **Windows**：Intel / AMD 选 `toonflow-版本号-Setup.exe`，ARM64 选 `toonflow-版本号-win-arm64-Setup.exe`。打开闪退请手动安装 [WebView2](https://developer.microsoft.com/microsoft-edge/webview2/)。
 - **macOS**：按架构选 `toonflow-版本号-macos-arm64.pkg` 或 `-macos-x64.pkg`，双击安装，安装时需联网准备运行时。旧版 Intel Mac 客户端须下载完整 PKG 覆盖安装，安装前先退出应用并备份数据目录。
