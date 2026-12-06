@@ -54,6 +54,9 @@ export function createMcpRouter(options: McpOptions) {
     const server = new McpServer({ name: "toonflow", version: "0.0.0" }, {
       capabilities: { tools: { listChanged: false }, ...(resources ? { resources: { subscribe: false, listChanged: false } } : {}) },
       instructions: "先调用 getAppState 获取连接和工作区；从 tools/list 读取当前工具参数。业务工具使用 {target: {connectionId, directory}, args: {...}}。画布与节点必须使用实时工具，禁止直接修改画布 JSON。"
+        + "项目与画布：createProject 新建项目目录并写入空白画布，openProject 打开已有项目，addCanvas 在当前项目内新建画布。"
+        + "搭建流程：addNodes 一次建全图，connectNodes 一次连完线，arrangeCanvas 自动布局（可指定 direction、spacing、nodeIds、fit），不要逐个 addNode，也不要手工计算坐标。"
+        + "批量操作：addNodes、deleteNodes、moveNodes、renameNodes、connectNodes、deleteEdges、batchNodeTools 均接受数组参数，多目标合并为一次调用；单项也用数组。"
         + (resources ? "通过 resources/list 发现全局技能和附属资料，再以返回的 URI 调用 resources/read 读取最新内容。" : ""),
     });
     if (resources) {

@@ -57,7 +57,7 @@ import { computed, inject, nextTick, onScopeDispose, ref, watch, type Ref } from
 import { ElButton, ElInputNumber, ElSlider } from "element-plus";
 import { IconHeadphones } from "@tabler/icons-vue";
 import { translate } from "@toonflow/i18n/vue";
-import { useNodeFfmpeg, useNodeFiles, type NodeMediaValue } from "@toonflow/nodes-scaffold/runtime";
+import { useNode, useNodeFfmpeg, useNodeFiles, type NodeMediaValue } from "@toonflow/nodes-scaffold/runtime";
 import type { MediaTool, MediaToolAttachment, ToolField } from "@toonflow/node-shared/mediaTools";
 import { useMediaToolAttachment } from "@toonflow/node-shared/useMediaToolAttachment";
 import { getPcmOptions, isPcmMimeType, type PcmOptions } from "@toonflow/node-shared/pcmPreview";
@@ -72,6 +72,7 @@ const props = withDefaults(defineProps<{
 }>(), { attachments: () => [], previewIndex: 0 });
 const emit = defineEmits<{ updateValues: [changes: Record<string, string | number>]; ready: [value: boolean] }>();
 const pcmOptions = inject<Ref<Partial<PcmOptions>>>("audioEffectPcm", ref({}));
+const { node } = useNode();
 const files = useNodeFiles();
 const loadFfmpeg = useNodeFfmpeg();
 const original = ref<InstanceType<typeof audioPlayer>>();
@@ -184,7 +185,7 @@ async function audition() {
   clearSample();
   const current = controller = new AbortController();
   rendering.value = true;
-  const folder = `assets/${crypto.randomUUID()}`;
+  const folder = `${files.nodeMediaOutputDirectory(node.id, "audio")}/${crypto.randomUUID()}`;
   let scratch: ReturnType<typeof files.getWorkspaceFiles> | undefined;
   try {
     const workspace = files.getWorkspaceFiles();

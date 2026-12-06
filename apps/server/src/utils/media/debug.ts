@@ -1,5 +1,7 @@
 import { z } from "zod";
 import { loadMediaProviderSource, replaceMediaProviderModels } from "@/utils/media/provider";
+import { splitApiKeys } from "@/utils/media/keyPool";
+import { safeFetch } from "@/utils/media/safeFetch";
 import { t, translateError } from "@/lib/i18n";
 import { requireDirectModelAccess } from "@/utils/multiTenant/gateway";
 
@@ -33,7 +35,10 @@ export async function runProviderSource(
   const secrets = new Set<string>();
   function collectSecrets(value: unknown, sensitive = false, seen = new WeakSet<object>()) {
     if (typeof value === "string") {
-      if (sensitive && value) secrets.add(value);
+      if (sensitive && value) {
+        secrets.add(value);
+        for (const item of splitApiKeys(value)) if (item.length >= 6) secrets.add(item);
+      }
       return;
     }
     if (!value || typeof value !== "object" || seen.has(value)) return;
@@ -74,14 +79,14 @@ export async function runProviderSource(
     const request = input instanceof Request ? new Request(input, init) : new Request(String(input), init);
     const requestSignal = AbortSignal.any([signal, request.signal]);
     const id = ++requestId;
-    if (id > 200) return fetch(request, { signal: requestSignal });
+    if (id > 200) return safeFetch(request, { signal: requestSignal });
     const start = performance.now();
     const log = { id, method: request.method, url: redact(request.url), request: [redact(Object.fromEntries(request.headers)), bodyText(init?.body)].filter(Boolean).join("\n") };
     // ACT: 日志最多展示 200 次请求，响应正文最多读取 16 KB / 3 秒，避免日志阻塞业务响应。
     const report = (data: Record<string, unknown>) => { send({ type: "log", log: { ...log, ...data } }); };
     report({ state: "running" });
     try {
-      const response = await fetch(request, { signal: requestSignal });
+      const response = await safeFetch(request, { signal: requestSignal });
       let body = "";
       if (/json|text\/plain/i.test(response.headers.get("content-type") ?? "") && response.body) {
         const reader = response.clone().body!.getReader();

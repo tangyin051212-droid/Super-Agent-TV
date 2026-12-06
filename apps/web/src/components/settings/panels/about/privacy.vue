@@ -103,7 +103,7 @@ const metrics = [
       color: var(--el-text-color-regular);
       overflow-wrap: anywhere;
       user-select: text;
-      font-family: monospace;
+      font-family: var(--ui-code-font-family, monospace);
       font-size: 12px;
     }
   }

@@ -86,9 +86,11 @@ export interface CanvasContext extends CanvasInfo {
 export interface MediaModel {
   rules?: Rule[];
   supportsPrice?: boolean;
+  supportsMjStyle?: boolean;
   providerId: string;
   providerLabel: string;
   modelId: string;
+  legacyModelIds?: string[];
   label: string;
   type: "image" | "video" | "audio";
   mode?: unknown;

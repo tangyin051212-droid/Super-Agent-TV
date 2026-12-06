@@ -58,7 +58,7 @@ import { computed, inject, nextTick, onBeforeUnmount, ref, watch } from "vue";
 import { useNode, useVueFlow } from "@vue-flow/core";
 import { ElButton, ElMessage } from "element-plus";
 import { IconBrush, IconEraser, IconSquare, IconCircle, IconTypography, IconArrowBackUp, IconArrowForwardUp, IconTrash, IconCheck, IconX } from "@tabler/icons-vue";
-import { uploadNodeFile, useNodeFiles } from "@toonflow/nodes-scaffold/runtime";
+import { uploadNodeFile, useNodeFiles, useNodeToolsContext } from "@toonflow/nodes-scaffold/runtime";
 import { translate } from "@toonflow/i18n/vue";
 import { showNodeError } from "@toonflow/node-shared/showNodeError";
 import { useMediaPreview } from "@toonflow/node-shared/mediaPreview";
@@ -73,6 +73,7 @@ watch(previewError, message => { if (message) emit("error", new Error(previewFai
 const { node } = useNode();
 const { addNodes, addEdges, findNode, getNodes, nodeTypes } = useVueFlow();
 const files = useNodeFiles();
+const getNodeTools = useNodeToolsContext();
 const createVariation = useImageVariationNode();
 const getCanvas = inject<(() => { id: string } | undefined) | undefined>("canvas", undefined);
 const batchHistory = inject<(action: () => Promise<void>) => Promise<void>>("batchCanvasHistory", action => action());
@@ -318,7 +319,7 @@ async function saveMark() {
   if (busy.value) return;
   commitText();
   if (!hasDrawing.value) return;
-  if (!nodeTypes?.value?.["remote-imageNode"]) return void ElMessage.error("请先启用图片节点插件");
+  if (!nodeTypes?.value?.["remote-imageGenerationNode"]) return void ElMessage.error("请先启用图片节点插件");
   const controller = operation = new AbortController();
   busy.value = true;
   const id = crypto.randomUUID();
@@ -334,7 +335,7 @@ async function saveMark() {
     controller.signal.throwIfAborted();
     const path = await uploadNodeFile(workspace, id, file);
     controller.signal.throwIfAborted();
-    if (findNode(node.id) !== node || !nodeTypes?.value?.["remote-imageNode"]) throw new Error("画布节点已变化，请重新保存");
+    if (findNode(node.id) !== node || !nodeTypes?.value?.["remote-imageGenerationNode"]) throw new Error("画布节点已变化，请重新保存");
     const x = node.computedPosition.x + node.dimensions.width + 80;
     let y = node.computedPosition.y;
     for (const other of [...getNodes.value].sort((left, right) => left.computedPosition.y - right.computedPosition.y)) {
@@ -342,7 +343,7 @@ async function saveMark() {
     }
     await batchHistory(async () => {
       controller.signal.throwIfAborted();
-      addNodes([{ id, type: "remote-imageNode", position: { x, y }, data: { label: `${node.data.label || "图片"} - 标记`, outputs: { image: { dataType: "IMAGE", value: { url: path, mimeType: "image/png" } } } } }]);
+      addNodes([{ id, type: "remote-imageGenerationNode", position: { x, y }, data: { label: `${node.data.label || "图片"} - 标记`, outputs: { image: { dataType: "IMAGE", value: { url: path, mimeType: "image/png" } } } } }]);
       addEdges([{ id: crypto.randomUUID(), source: node.id, sourceHandle: "image", target: id, targetHandle: "in" }]);
       committed = true;
     });
@@ -350,7 +351,7 @@ async function saveMark() {
   } catch (error) {
     if (!controller.signal.aborted) showNodeError(error, "标记保存失败");
   } finally {
-    if (!committed && workspace) await workspace.remove(`assets/${id}`, true).catch(error => {
+    if (!committed && workspace) await workspace.remove(files.nodeMediaOutputDirectory(id, "image"), true).catch(error => {
       if (error?.response?.data?.data?.code !== "ENOENT") showNodeError(error, "标记临时文件清理失败");
     });
     operation = undefined;
@@ -387,7 +388,7 @@ async function createInpaint(input: InpaintDraftInput, signal: AbortSignal) {
     const mask = await uploadNodeFile(workspace, nodeId, await toFile(layer));
     requestSignal.throwIfAborted();
     // ACT: 编辑素材放入子目录，避免混入只扫描节点目录顶层的生成历史。
-    const directory = `assets/${nodeId}/inpaint`;
+    const directory = `${files.nodeMediaOutputDirectory(nodeId, "image")}/inpaint`;
     await workspace.mkdir(directory);
     const paths = [original, guide, mask].map(path => `${directory}/${path.split("/").at(-1)}`);
     for (const [index, path] of [original, guide, mask].entries()) {
@@ -401,12 +402,13 @@ async function createInpaint(input: InpaintDraftInput, signal: AbortSignal) {
       ratio: typeof node.data.ratio === "string" ? node.data.ratio : "16:9",
       inpaint: { source: node.data.outputs?.image?.value?.url ?? "", original: paths[0]!, guide: paths[1]!, mask: paths[2]!, images: input.images ?? [] },
     }, requestSignal);
+    if (input.generate) await getNodeTools().call({ nodeId, name: "node:generateImage", args: {} }, requestSignal);
     committed = true;
     cancel();
     return result;
   } finally {
     if (canvas) canvas.width = canvas.height = 0;
-    if (!committed) await workspace.remove(`assets/${nodeId}`, true).catch(error => {
+    if (!committed) await workspace.remove(files.nodeMediaOutputDirectory(nodeId, "image"), true).catch(error => {
       if (error?.response?.data?.data?.code !== "ENOENT") showNodeError(error, "重绘临时文件清理失败");
     });
     operation = undefined;

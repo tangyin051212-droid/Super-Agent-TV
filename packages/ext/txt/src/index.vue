@@ -136,7 +136,7 @@ function onKeydown(event: KeyboardEvent) {
   outline: none;
   color: var(--el-text-color-primary);
   background: transparent;
-  font: 14px/1.7 Consolas, "SFMono-Regular", monospace;
+  font: 14px/1.7 var(--ui-code-font-family, Consolas, "SFMono-Regular", monospace);
   tab-size: 2;
   }
 }

@@ -16,7 +16,7 @@
       :activateCanvas="activateCanvas"
       :resolveCanvasContext="resolveCanvasContext"
       :flushCanvases="flushSave" />
-    <uploadPluginDialog v-if="pendingUpload" :plugin="pendingUpload.plugin" :pluginFile="pendingUpload.file" :token="toonflowAccountToken" @closed="pendingUpload = undefined" />
+    <uploadPluginDialog v-if="pendingUpload" :plugin="pendingUpload.plugin" :pluginFile="pendingUpload.file" :token="''" @closed="pendingUpload = undefined" />
   </div>
 </template>
 
@@ -27,7 +27,6 @@ import { waitForControlValue } from "@/lib/mcpControl";
 import canvasPanel from "./index.vue";
 import useWorkspaceFiles from "@/lib/workspaceFiles";
 import { useWorkspaceStore } from "@/stores/workspace";
-import { toonflowAccountToken } from "@/stores/settings";
 import uploadPluginDialog from "@/components/settings/panels/pluginMarket/uploadPluginDialog.vue";
 import { providePluginUpload } from "@/components/settings/panels/pluginMarket/marketUpload";
 import { createCanvasMention, mentionNodeOutputs, queryMentionNodes, type MentionCanvasSource } from "@toonflow/server/agent/mentionSources";
@@ -35,7 +34,7 @@ import type { NodeDocumentState } from "@toonflow/nodes-scaffold/nodeDocument";
 import { copyCanvasFiles, findRemainingCanvas, readCanvasFiles, type DocumentNode, type DocumentNodeOptions } from "./canvasFiles";
 
 const props = withDefaults(defineProps<{ active?: boolean; settingsVisible?: boolean }>(), { active: true, settingsVisible: false });
-const selectedTool = defineModel<"move" | "hand" | "select">("selectedTool", { default: "move" });
+const selectedTool = defineModel<"move" | "hand">("selectedTool", { default: "move" });
 type CanvasInstance = InstanceType<typeof canvasPanel>;
 const entries = shallowRef<{ key: string; fileName?: string }[]>([{ key: crypto.randomUUID() }]);
 const activeKey = ref(entries.value[0]!.key);

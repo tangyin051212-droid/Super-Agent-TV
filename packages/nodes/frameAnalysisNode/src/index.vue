@@ -411,7 +411,7 @@ async function processVideo() {
   progressLabel.value = "准备本地分析";
   errorMessage.value = "";
   preview?.pause();
-  const directory = `assets/${id}/analysis${crypto.randomUUID().replaceAll("-", "")}`;
+  const directory = `${files.nodeMediaOutputDirectory(id, "video")}/analysis${crypto.randomUUID().replaceAll("-", "")}`;
   let workspace: WorkspaceFiles | undefined;
   let directoryCreated = false;
   let committed = false;
@@ -423,7 +423,7 @@ async function processVideo() {
     workspace = files.getWorkspaceFiles();
     const ffmpeg = await loadFfmpeg(current.signal);
     current.signal.throwIfAborted();
-    for (const parent of ["assets", `assets/${id}`]) {
+    for (const parent of files.nodeMediaOutputDirectory(id, "video").split("/").map((_, index, all) => all.slice(0, index + 1).join("/"))) {
       await workspace.mkdir(parent).catch(error => { if (error?.response?.data?.data?.code !== "EEXIST") throw error; });
     }
     current.signal.throwIfAborted();

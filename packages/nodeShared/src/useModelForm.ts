@@ -1,6 +1,7 @@
 import { computed, watch, type Ref } from "vue";
 import formCreate, { type Rule } from "@form-create/element-ui";
 import { findNodeModel, type NodeMediaModel } from "@toonflow/nodes-scaffold/runtime";
+import { defaultImageSize, defaultMediaRatio, pickImageSize } from "./smartMediaDefaults";
 
 export function useModelForm(data: Ref<{ model: string; other: Record<string, unknown> }>, model: Ref<NodeMediaModel | undefined>) {
   let previousModel = data.value.model;
@@ -29,15 +30,13 @@ export function getModelFormValues(model: NodeMediaModel, values: Record<string,
 
 export function useImageModelForm(data: Ref<{ model: string; other: Record<string, unknown>; size: string; ratio: string }>, model: Ref<NodeMediaModel | undefined>) {
   useModelForm(data, model);
-  const sizeOptions = computed(() => model.value?.imageSizes?.length ? model.value.imageSizes : ["2K"]);
-  const ratioOptions = computed(() => model.value?.imageRatios?.length ? model.value.imageRatios : ["16:9"]);
+  const sizeOptions = computed(() => model.value?.imageSizes?.length ? model.value.imageSizes : [defaultImageSize]);
+  const ratioOptions = computed(() => model.value?.imageRatios?.length ? model.value.imageRatios : [defaultMediaRatio]);
   watch(model, choice => {
     if (!choice) return;
-    // ACT: 现有分辨率使用 K 单位；出现其他单位时再统一换算，未知名称排在数值选项之后。
-    if (!sizeOptions.value.includes(data.value.size)) data.value.size = sizeOptions.value.toSorted((left, right) =>
-      (Number.parseFloat(left) || Infinity) - (Number.parseFloat(right) || Infinity)
-    )[0]!;
-    if (!ratioOptions.value.includes(data.value.ratio)) data.value.ratio = ratioOptions.value.includes("16:9") ? "16:9" : ratioOptions.value[0]!;
+    // 分辨率默认 1K：模型不支持时取最接近 1K 的档位。
+    if (!sizeOptions.value.includes(data.value.size)) data.value.size = pickImageSize(sizeOptions.value);
+    if (!ratioOptions.value.includes(data.value.ratio)) data.value.ratio = ratioOptions.value.includes(defaultMediaRatio) ? defaultMediaRatio : ratioOptions.value[0]!;
   }, { flush: "sync" });
   return { sizeOptions, ratioOptions };
 }

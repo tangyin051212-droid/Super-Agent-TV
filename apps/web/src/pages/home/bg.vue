@@ -4,7 +4,7 @@
 
 <script setup lang="ts">
 import { onBeforeUnmount, onMounted, ref, watch } from "vue";
-import logoUrl from "@toonflow/assets/logo.svg";
+import { brandLogoUrl } from "@/lib/appearance";
 
 type FogPoint = { x: number; y: number; nx: number; ny: number; ink: number; halo: number; variation: number; pixelIndex: number };
 type LogoMask = { pixels: Uint8ClampedArray; halo: Uint8ClampedArray };
@@ -214,11 +214,13 @@ onMounted(() => {
     logo = sampleLogo();
     resize();
   };
-  image.src = logoUrl;
+  watch(brandLogoUrl, url => {
+    image.src = url;
+  }, { immediate: true });
   resizeObserver = new ResizeObserver(resize);
   resizeObserver.observe(canvas);
   themeObserver = new MutationObserver(updateColor);
-  themeObserver.observe(document.documentElement, { attributes: true, attributeFilter: ["class", "style"] });
+  themeObserver.observe(document.documentElement, { attributes: true, attributeFilter: ["class", "style", "theme-mode", "data-theme"] });
   canvas.parentElement!.addEventListener("pointermove", (event) => {
     if (event.pointerType === "touch" || reducedMotion.matches) return;
     const bounds = canvas.getBoundingClientRect();
@@ -253,5 +255,10 @@ onBeforeUnmount(() => {
   pointer-events: none;
   color: var(--el-text-color-primary);
   opacity: 0.6;
+
+  html.warm & {
+    color: #9e654b;
+    opacity: 0.48;
+  }
 }
 </style>

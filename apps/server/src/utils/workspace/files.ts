@@ -1,9 +1,19 @@
 import { constants, copyFile, cp, lstat, mkdir, open, readdir, rename, rm, rmdir, unlink, realpath, writeAtomic } from "@toonflow/file";
+import { ASSET_ROOT, LEGACY_ASSET_ROOT } from "@toonflow/asset-paths";
 import { createHmac, randomBytes } from "node:crypto";
 import { dirname, isAbsolute, relative, resolve, sep } from "node:path";
 import type { Request } from "express";
 import { resolveWorkspace } from "@/utils/workspace";
 import { t, translateError, translateMessage } from "@/lib/i18n";
+
+/**
+ * 资产目录与 Agent 会话目录名。
+ * 新资产命名规则用中文「资产」，旧项目仍用 assets，两者都必须排除在画布发现之外，
+ * 否则其中的 .json 会被误判为画布。
+ */
+function isAssetDirectoryName(name: string) {
+  return name === ASSET_ROOT || name.toLowerCase() === LEGACY_ASSET_ROOT || name === ".agent";
+}
 
 export async function writeWorkspaceFile(path: string, content: string | Uint8Array, exclusive = false) {
   await writeAtomic(path, content, { exclusive });
@@ -62,7 +72,8 @@ async function hasCanvasFile(path: string, excludedPath?: string): Promise<boole
   if (!info) return false;
   if (info.isDirectory()) {
     for (const entry of await readdir(path, { withFileTypes: true })) {
-      if (entry.isDirectory() && ["assets", ".agent"].includes(entry.name.toLowerCase())) continue;
+      // 资产目录与 Agent 会话目录不参与画布发现：新布局用中文「资产」，旧布局用 assets。
+      if (entry.isDirectory() && isAssetDirectoryName(entry.name)) continue;
       if ((entry.isFile() || entry.isDirectory()) && await hasCanvasFile(resolve(path, entry.name), excludedPath)) return true;
     }
     return false;
@@ -88,7 +99,7 @@ export async function removeWorkspaceFile(directory: string, path: string, recur
   const info = await lstat(path);
   if (info.isDirectory() && !recursive) return rmdir(path);
   directory = await realpath(directory);
-  const ignored = relative(directory, path).split(sep).some(part => ["assets", ".agent"].includes(part.toLowerCase()));
+  const ignored = relative(directory, path).split(sep).some(part => isAssetDirectoryName(part));
   if (ignored || !await hasCanvasFile(path)) return rm(path, { recursive });
   const key = process.platform === "win32" ? directory.toLowerCase() : directory;
   // ACT: 单进程内仅协调画布删除，避免锁根目录影响 Agent 会话及并行素材清理；多进程需共享此锁。
@@ -130,14 +141,29 @@ export async function resolveWorkspacePath(root: string, path: string, allowMiss
 }
 
 // ACT: 桌面和独立 Server 均为单进程；锁防止并发文件操作互相覆盖。
-const busyFiles = new Set<string>();
-export function lockWorkspaceFiles(paths: string[]) {
+const busyFiles = new Map<string, number>();
+
+/**
+ * 加业务锁。
+ * @param paths 需要保护的路径
+ * @param subtree 为 true 时同时阻止操作这些路径的父目录或子路径（删除、改名目录等结构性操作）
+ *
+ * 默认只拒绝同一路径的并发写入：并发生成时一个任务写 <输出目录>/<文件>，
+ * 另一个任务或画布保存只需创建父目录或写入兄弟文件，互不覆盖。
+ * 旧实现一律把父子判为重叠，会让并发任务以 409 失败并丢失已提交任务。
+ */
+export function lockWorkspaceFiles(paths: string[], subtree = false) {
   const keys = paths.map(path => process.platform === "win32" ? resolve(path).toLowerCase() : resolve(path));
-  if (keys.some(path => [...busyFiles].some(busy => isWithin(path, busy) || isWithin(busy, path)))) {
-    throw Object.assign(new Error("文件正在使用，请等待操作完成"), { status: 409, code: "EBUSY" });
-  }
-  keys.forEach(path => busyFiles.add(path));
-  return () => keys.forEach(path => busyFiles.delete(path));
+  const conflict = keys.some(path => [...busyFiles.keys()].some(busy => subtree
+    ? isWithin(path, busy) || isWithin(busy, path)
+    : busy === path));
+  if (conflict) throw Object.assign(new Error("文件正在使用，请等待操作完成"), { status: 409, code: "EBUSY" });
+  keys.forEach(path => busyFiles.set(path, (busyFiles.get(path) ?? 0) + 1));
+  return () => keys.forEach(path => {
+    const count = (busyFiles.get(path) ?? 1) - 1;
+    if (count > 0) busyFiles.set(path, count);
+    else busyFiles.delete(path);
+  });
 }
 
 // ACT: 媒体元素不能附带工作区请求头，用进程内随机密钥签名已授权的文件地址；无状态、随进程重启失效，多实例部署需改为共享密钥。

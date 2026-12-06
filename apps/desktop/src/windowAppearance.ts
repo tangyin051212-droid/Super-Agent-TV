@@ -26,9 +26,10 @@ export default function registerWindowAppearance(window: BrowserWindow) {
     if (dwm.symbols.DwmSetWindowAttribute(handle, 20, ptr(dark), dark.byteLength) < 0) {
       dwm.symbols.DwmSetWindowAttribute(handle, 19, ptr(dark), dark.byteLength);
     }
-    // ACT: 精确颜色仅 Windows 11 支持；Windows 10 保留上面的系统深浅色，亮色恢复系统默认。
+    const customFrame = detail.dark || ("opaque" in detail && detail.opaque === true);
+    // ACT: 精确颜色仅 Windows 11 支持；Windows 10 保留上面的系统深浅色，普通亮色恢复系统默认，不透明主题同步暖纸色。
     for (const [index, color] of [background, text].entries()) {
-      const value = new Uint32Array([detail.dark ? color[0] | color[1] << 8 | color[2] << 16 : 0xffffffff]);
+      const value = new Uint32Array([customFrame ? color[0] | color[1] << 8 | color[2] << 16 : 0xffffffff]);
       dwm.symbols.DwmSetWindowAttribute(handle, 35 + index, ptr(value), value.byteLength);
     }
     // ACT: Windows 10 的 DWM 会缓存非客户区样式；仅刷新标题栏激活绘制，不改变窗口焦点或尺寸。

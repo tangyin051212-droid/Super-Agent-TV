@@ -51,7 +51,7 @@ const project = useNodeProject();
 // ACT: 导出包交付到画布（导出面板“导出到画布”、总Agent的editorExport）：本节点右侧找一块空地，左边一列放整场的（场景微缩图、分镜总览、
 // 分镜脚本文本、预演小样视频），右边每镜一行：分镜图、四视图（图片节点 outputs.image）、白模视频（视频节点 outputs.video），可直接连到图生图、图生视频、视频参考节点。
 const flow = useVueFlow();
-const imageNode = "remote-imageNode", videoNode = "remote-videoNode", textNode = "remote-textNode";
+const imageNode = "remote-imageGenerationNode", videoNode = "remote-videoGenerationNode", textNode = "remote-textNode";
 const exportCanvas = {
   check(needs: { image: boolean; video: boolean }) {
     if (needs.image && !flow.nodeTypes?.value?.[imageNode]) throw new Error("请先启用图片节点插件，再把图片导出到画布（也可以点“下载”打包）");

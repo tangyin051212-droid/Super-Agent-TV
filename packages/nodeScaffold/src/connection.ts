@@ -54,6 +54,10 @@ export const validateConnection: ValidConnectionFunc = (connection, context) => 
   const source = sourceHandles.find(item => item?.id === connection.sourceHandle && item.type === "source");
   const target = targetHandles.find(item => item?.id === connection.targetHandle && item.type === "target");
   if (!source || !target || !isTypeCompatible(source.dataType, target.dataType)) return false;
+  // 自由画布后面只能连接图片节点
+  if (sourceNode.type === "remote-freeCanvasNode" && targetNode.type !== "remote-imageNode" && targetNode.type !== "remote-imageGenerationNode") {
+    return false;
+  }
 
   try {
     // VueFlow 已统一正向和反向拖线的端点；基础校验通过后，仅执行接收端的附加规则。

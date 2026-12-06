@@ -1,6 +1,5 @@
 <template>
   <div class="canvasSelectionPreview" role="img" :aria-label="translate('框选与多选')">
-    <div class="pointerTool" inert><canvasToolButtons :buttons="['pointer']" selectedTool="select" /></div>
     <div class="canvasNodes" aria-hidden="true">
       <div class="selection">
         <div class="canvasNode selected"><icon-photo :size="17" /></div>
@@ -13,7 +12,6 @@
 
 <script setup lang="ts">
 import { translate } from "@toonflow/i18n/vue";
-import canvasToolButtons from "@/pages/workspace/components/canvasToolButtons.vue";
 </script>
 
 <style scoped lang="scss">
@@ -24,13 +22,6 @@ import canvasToolButtons from "@/pages/workspace/components/canvasToolButtons.vu
   border: 1px solid var(--el-border-color-light);
   border-radius: var(--ui-radius);
   background: var(--canvasGridBackground, var(--el-fill-color-extra-light));
-
-  .pointerTool {
-    display: inline-flex;
-    border: 1px solid var(--el-border-color-light);
-    border-radius: var(--ui-radius);
-    background: var(--el-bg-color-overlay);
-  }
 
   .canvasNodes {
     display: grid;

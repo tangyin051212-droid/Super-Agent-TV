@@ -5,7 +5,10 @@
         <template #content>
           <section class="welcomeMessage" aria-label="开始新对话">
             <div class="welcomeHeader">
-              <span class="welcomeIcon" aria-hidden="true"><span class="welcomeLogo" :style="{ maskImage: `url(${logoUrl})` }" /></span>
+              <span class="welcomeIcon" aria-hidden="true">
+                <img v-if="isWarmTheme" class="welcomeWarmLogo" :src="brandLogoUrl" alt="" />
+                <span v-else class="welcomeLogo" :style="{ maskImage: `url(${brandLogoUrl})` }" />
+              </span>
               <div>
                 <p class="welcomeLabel">你好，我是 Toonflow 助手</p>
                 <h3>从一个想法开始</h3>
@@ -90,7 +93,7 @@
 import { computed, nextTick, onUpdated, ref, watch, type ComponentPublicInstance } from "vue";
 import { defaultRangeExtractor, observeElementRect, useVirtualizer } from "@tanstack/vue-virtual";
 import { IconArrowDown, IconArrowFork, IconArrowUpRight, IconAtom, IconCalendarClock, IconChevronDown, IconChevronRight, IconCopy, IconCornerDownRight, IconMovie, IconPencil, IconPhoto, IconTrash, IconUsersGroup, IconVector, IconX } from "@tabler/icons-vue";
-import logoUrl from "@toonflow/assets/logo.svg";
+import { brandLogoUrl, isWarmTheme } from "@/lib/appearance";
 import browserPanel from "@toonflow/tool-browser/panel";
 import { isBrowserTool } from "@toonflow/tool-browser/client";
 import type { AgentToolCall } from "@toonflow/server/agent/types";
@@ -288,6 +291,17 @@ const welcomeSuggestions = [
             mask-position: center;
             mask-repeat: no-repeat;
           }
+
+          .welcomeWarmLogo {
+            width: 28px;
+            height: 28px;
+            object-fit: contain;
+          }
+
+          html.warm & {
+            background: color-mix(in srgb, var(--ui-skill-color) 14%, #f5f3ee);
+            border: 1px solid color-mix(in srgb, var(--ui-skill-color) 28%, #d9d1c2);
+          }
         }
 
         .welcomeLabel { margin: 0 0 4px; font-size: 12px; color: var(--el-text-color-secondary); }
@@ -405,6 +419,11 @@ const welcomeSuggestions = [
         padding: 6px 10px;
         border-radius: calc(var(--ui-radius) * 1.25);
         background: color-mix(in srgb, var(--el-text-color-secondary) 12%, var(--el-bg-color));
+
+        html.warm & {
+          background: #eae4d8;
+          border: 1px solid #dad2c3;
+        }
       }
     }
 

@@ -7,6 +7,7 @@ import * as mediaGeneration from "@/utils/media/generation";
 import * as mediaSchemas from "@/utils/media/schemas";
 import * as mediaTasks from "@/utils/media/tasks";
 import * as mediaProvider from "@/utils/media/provider";
+import * as mediaKeyPool from "@/utils/media/keyPool";
 import * as builtinProvider from "@/utils/media/builtin";
 import * as mediaBilling from "@/utils/media/billing";
 import * as mediaPreview from "@/utils/media/preview";
@@ -43,6 +44,9 @@ import * as mentionFiles from "@/agent/mentionFiles";
 import * as channel from "@/utils/channel";
 import * as multiTenant from "@/utils/multiTenant";
 import * as pluginServer from "@/utils/pluginServer";
+import * as muse from "@/utils/muse";
+import * as doubao from "@/utils/doubao";
+import * as comfy from "@/utils/comfy";
 
 export default {
   assets,
@@ -54,6 +58,7 @@ export default {
   mediaSchemas,
   mediaTasks,
   mediaProvider,
+  mediaKeyPool,
   builtinProvider,
   mediaBilling,
   mediaPreview,
@@ -93,4 +98,7 @@ export default {
   channel,
   multiTenant,
   pluginServer,
+  muse,
+  doubao,
+  comfy,
 };

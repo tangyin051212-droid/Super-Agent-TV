@@ -1,6 +1,6 @@
 <template>
   <footer class="variationFooter">
-    <modelSelect :modelValue="selectedModel ? settings.model : ''" :empty="!models.length" class="modelSelect" filterable :loading="modelsLoading" :disabled="busy" placeholder="选择图片模型" :aria-label="`${label}模型`" noDataText="请先在设置中添加图片模型" placement="top-start" @update:modelValue="settings.model = $event" @visibleChange="(visible: boolean) => visible && refreshModels()">
+    <modelSelect :modelValue="selectedModel ? settings.model : ''" :empty="!visibleModels.length" class="modelSelect" filterable :loading="modelsLoading" :disabled="busy" placeholder="选择图片模型" :aria-label="`${label}模型`" noDataText="请先在设置中添加图片模型" placement="top-start" @update:modelValue="settings.model = $event" @visibleChange="(visible: boolean) => visible && refreshModels()">
       <template #label="{ label }"><modelLabel :label="label" :providerId="selectedModel?.providerId" :modelId="selectedModel?.modelId" /></template>
       <el-option-group v-for="provider in modelGroups" :key="provider.id" :label="provider.label">
         <el-option v-for="model in provider.models" :key="model.modelId" :label="model.label" :value="getNodeModelKey(model)">
@@ -9,13 +9,13 @@
       </el-option-group>
     </modelSelect>
     <el-popover trigger="click" placement="top" :width="220" :disabled="busy || !selectedModel" :showArrow="false">
-      <template #reference><el-button class="sizeButton" text :disabled="busy || !selectedModel" :aria-label="`${label}输出设置`">{{ settings.ratio || '比例' }} · {{ settings.size || '分辨率' }}</el-button></template>
+      <template #reference><el-button class="sizeButton" text :disabled="busy || !selectedModel" :aria-label="`${label}输出设置`"><icon-adjustments-horizontal :size="16" />{{ settings.ratio || '比例' }} · {{ settings.size || '分辨率' }}</el-button></template>
       <div class="variationSettings nodrag nopan nowheel" @pointerdown.stop @mousedown.stop @wheel.stop @keydown.stop>
         <label>分辨率<el-select v-model="settings.size" :disabled="busy" :aria-label="`${label}分辨率`"><el-option v-for="size in sizeOptions" :key="size" :label="size" :value="size" /></el-select></label>
         <label>比例<el-select v-model="settings.ratio" :disabled="busy" :aria-label="`${label}比例`" @change="ratioFromSource = false"><el-option v-for="ratio in ratioOptions" :key="ratio" :label="ratio" :value="ratio" /></el-select></label>
       </div>
     </el-popover>
-    <el-button type="primary" :icon="IconSparkles" :loading="generating" :disabled="busy || modelsLoading || !source || !selectedModel || !prompt.trim()" @click="generate">{{ buttonLabel ?? '生成图片' }}</el-button>
+    <el-button class="variationSubmit" type="primary" :icon="IconArrowUp" :loading="generating" :disabled="busy || modelsLoading || !source || !selectedModel || !prompt.trim()" :aria-label="buttonLabel ?? '生成图片'" :title="buttonLabel ?? '生成图片'" @click="generate" />
   </footer>
 </template>
 
@@ -23,9 +23,10 @@
 import { computed, onMounted, onScopeDispose, ref, watch } from "vue";
 import { useNode, useVueFlow } from "@vue-flow/core";
 import { ElButton, ElOption, ElOptionGroup, ElPopover, ElSelect } from "element-plus";
-import { IconSparkles } from "@tabler/icons-vue";
+import { IconArrowUp } from "@tabler/icons-vue";
 import { getNodeModelKey, useNodeAi, useNodeModelSelection, useNodeToolsContext, type NodeMediaModel, type NodeMediaValue } from "@toonflow/nodes-scaffold/runtime";
 import { groupNodeModels } from "@toonflow/node-shared/groupNodeModels";
+import { compatibleModels, type CompatibleModel } from "@toonflow/node-shared/modelCompatibility";
 import modelLabel from "@toonflow/node-shared/modelLabel";
 import modelSelect from "@toonflow/node-shared/modelSelect";
 import { showNodeError } from "@toonflow/node-shared/showNodeError";
@@ -50,8 +51,15 @@ const createVariation = useImageVariationNode();
 const models = ref<NodeMediaModel[]>([]);
 const modelsLoading = ref(false);
 const busy = computed(() => props.disabled || generating.value);
-const modelGroups = computed(() => groupNodeModels(models.value));
+const visibleModels = computed<NodeMediaModel[]>(() => compatibleModels<CompatibleModel>(models.value, { image: 1, video: 0, audio: 0 }, "image") as NodeMediaModel[]);
+const modelGroups = computed(() => groupNodeModels(visibleModels.value));
 const selectedModel = useNodeModelSelection(models, computed({ get: () => props.settings.model, set: value => { props.settings.model = value; } }));
+watch(visibleModels, list => {
+  if (!list.length || !props.settings.model) return;
+  if (list.some(item => getNodeModelKey(item) === props.settings.model)) return;
+  const fallback = list[0];
+  if (fallback) props.settings.model = getNodeModelKey(fallback);
+}, { flush: "sync" });
 const sizeOptions = computed(() => selectedModel.value?.imageSizes?.length ? selectedModel.value.imageSizes : ["2K"]);
 const ratioOptions = computed(() => selectedModel.value?.imageRatios?.length ? selectedModel.value.imageRatios : ["16:9"]);
 let generationController: AbortController | undefined;
@@ -63,7 +71,6 @@ function nearestRatio() {
   const numeric = ratioOptions.value.map(value => ({ value, number: value.split(":").map(Number).reduce((width, height) => width / height) })).filter(item => Number.isFinite(item.number) && item.number > 0);
   return props.aspectRatio && numeric.length ? numeric.sort((left, right) => Math.abs(Math.log(left.number / props.aspectRatio)) - Math.abs(Math.log(right.number / props.aspectRatio)))[0]!.value : ratioOptions.value[0]!;
 }
-
 watch(selectedModel, choice => {
   if (!choice) return;
   if (!sizeOptions.value.includes(props.settings.size)) props.settings.size = sizeOptions.value.toSorted((left, right) => (Number.parseFloat(left) || Infinity) - (Number.parseFloat(right) || Infinity))[0]!;
@@ -119,14 +126,9 @@ async function generate() {
 </script>
 
 <style scoped lang="scss">
-.variationFooter {
-  display: flex; align-items: center; gap: 8px; margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--el-border-color-lighter);
-  .modelSelect { flex: 1; min-width: 0; }
-  .sizeButton { max-width: 180px; overflow: hidden; }
-  > .el-button { margin-left: 0; flex-shrink: 0; }
-}
-.variationSettings {
-  display: grid; gap: 12px;
-  label { display: grid; gap: 6px; font-size: 12px; }
-}
+.variationFooter { display: flex; flex: 1; align-items: center; justify-content: flex-end; gap: 6px; min-width: 0; margin: 0; padding: 0; border: 0; }
+.modelSelect { flex: 1; min-width: 0; }
+.sizeButton { display: inline-flex; gap: 5px; max-width: 150px; margin: 0; padding: 0 6px; font-size: 11px; }
+.variationSubmit { width: 36px; height: 36px; flex-shrink: 0; margin: 0; padding: 0; border-radius: 50%; }
+.variationSettings { display: grid; gap: 12px; label { display: grid; gap: 6px; font-size: 12px; } }
 </style>

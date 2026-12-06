@@ -3,17 +3,23 @@
     <template #reference>
       <el-button class="settingsButton" text size="small" :disabled="disabled" :aria-expanded="settingsVisible" aria-label="图片生成设置">
         <span class="ratioShape" :style="ratioStyle(ratio)" aria-hidden="true" />
-        <span>{{ ratio }} · {{ size }} · 1张</span>
+        <span>{{ [ratio, size, "1张"].filter(Boolean).join(" · ") }}</span>
         <component :is="settingsVisible ? IconChevronDown : IconChevronUp" :size="14" aria-hidden="true" />
       </el-button>
     </template>
     <div class="generationSettings nodrag nopan nowheel" @pointerdown.stop @mousedown.stop @dblclick.stop @keydown.stop @wheel.stop>
-      <div class="sectionLabel">分辨率</div>
-      <el-radio-group v-model="size" class="sizeOptions" :disabled="disabled" aria-label="图片分辨率">
-        <el-radio-button v-for="item in sizes" :key="item" :value="item">{{ item }}</el-radio-button>
-      </el-radio-group>
-      <div class="sectionLabel">比例</div>
-      <div class="ratioOptions" role="group" aria-label="图片比例">
+      <template v-if="sizes.length > 1">
+        <div class="sectionLabel">分辨率</div>
+        <el-radio-group v-model="size" class="sizeOptions" :disabled="disabled" aria-label="图片分辨率">
+          <el-radio-button v-for="item in sizes" :key="item" :value="item">{{ item }}</el-radio-button>
+        </el-radio-group>
+      </template>
+      <div v-else-if="sizes.length === 1" class="singleRatio singleSize">
+        <span class="sectionLabel">分辨率</span>
+        <span class="fixedValue">{{ sizes[0] }}</span>
+      </div>
+      <div v-if="ratios.length > 1" class="sectionLabel">比例</div>
+      <div v-if="ratios.length > 1" class="ratioOptions" role="group" aria-label="图片比例">
         <el-button
           v-for="item in ratios"
           :key="item"
@@ -27,6 +33,10 @@
             <span>{{ item }}</span>
           </span>
         </el-button>
+      </div>
+      <div v-else-if="ratios.length === 1" class="singleRatio">
+        <span class="sectionLabel">比例</span>
+        <span class="fixedValue">{{ ratios[0] }}</span>
       </div>
       <modelForm v-model="other" :rules="model?.rules" :disabled="disabled" />
     </div>
@@ -130,6 +140,23 @@ function ratioStyle(value: string) {
         font-size: 12px;
       }
     }
+  }
+
+  .singleRatio {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    .sectionLabel { margin: 0; }
+    &.singleSize { margin-bottom: 12px; }
+  }
+
+  .fixedValue {
+    padding: 8px 12px;
+    border: 1px solid var(--el-border-color-lighter);
+    border-radius: var(--el-border-radius-base);
+    background: var(--el-fill-color-light);
+    color: var(--el-text-color-regular);
+    font-size: 12px;
   }
 }
 </style>

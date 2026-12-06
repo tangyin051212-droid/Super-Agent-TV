@@ -113,6 +113,12 @@ function formatToolData(value: unknown) {
     }
 
     &[data-status="error"] .toolState { color: var(--el-color-danger); }
+
+    html.warm & {
+      &[data-status="success"] .toolState {
+        color: color-mix(in srgb, var(--ui-diff-added) 72%, #1d1b16);
+      }
+    }
   }
 
   .toolDetails {
@@ -158,7 +164,7 @@ function formatToolData(value: unknown) {
         overscroll-behavior: contain;
         white-space: pre;
         overflow-wrap: normal;
-        font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
+        font-family: var(--ui-code-font-family, ui-monospace, SFMono-Regular, Consolas, monospace);
         color: var(--el-text-color-primary);
         background: var(--el-fill-color-light);
         border: 1px solid var(--el-border-color-lighter);

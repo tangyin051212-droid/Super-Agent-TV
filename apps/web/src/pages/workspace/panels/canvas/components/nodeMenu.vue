@@ -186,6 +186,10 @@ const filteredNodes = computed(() => {
   const port = (handle.node.data.handles as NodeHandle[] | undefined)?.find((item) => item.id === handle.id && item.type === handle.type);
   if (!port) return [];
   return nodes.filter((node) => {
+    if (handle.type === "source" && handle.node.type === "remote-freeCanvasNode"
+      && node.type !== "remote-imageNode" && node.type !== "remote-imageGenerationNode") {
+      return false;
+    }
     const handles = (flow.nodeTypes?.value?.[node.type] as { handles?: NodeHandle[] } | undefined)?.handles;
     return handles?.some((item) => item.type !== port.type && isTypeCompatible(port.dataType, item.dataType));
   });
@@ -372,7 +376,8 @@ async function runCommand(command: unknown) {
   if (handle && flow.findNode(handle.node.id) !== handle.node) return;
   if (group.some(source => flow.findNode(source.id) !== source)) return;
   const id = crypto.randomUUID();
-  addNodes({ id, type: node.type, position: { ...nodePosition }, data: { label: node.label } });
+  // 新建节点默认 440×272（原 220×136 的 2 倍）。
+  addNodes({ id, type: node.type, position: { ...nodePosition }, style: { width: "440px", height: "272px" }, data: { label: node.label } });
   if (!handle && !group.length) {
     flow.removeSelectedElements();
     flow.nodesSelectionActive.value = false;

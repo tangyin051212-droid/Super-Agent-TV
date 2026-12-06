@@ -32,17 +32,18 @@
     "element-plus": "^2.14.5"
   },
   "dependencies": {
-    "@toonflow/asr": "workspace:*",
-    "@toonflow/file": "workspace:*",
-    "@toonflow/ffmpeg": "workspace:*",
-    "@toonflow/i18n": "workspace:*",
-    "@toonflow/plugin-server": "workspace:*",
     "@earendil-works/pi-agent-core": "0.85.1",
     "@earendil-works/pi-ai": "0.85.1",
     "@tabler/icons-vue": "^3.46.0",
+    "@toonflow/asr": "workspace:*",
+    "@toonflow/asset-paths": "workspace:*",
+    "@toonflow/ffmpeg": "workspace:*",
+    "@toonflow/file": "workspace:*",
+    "@toonflow/i18n": "workspace:*",
+    "@toonflow/plugin-server": "workspace:*",
     "@vitejs/plugin-vue": "^6.0.8",
-    "vite": "^8.2.2",
     "eventsource-parser": "3.1.1",
+    "vite": "^8.2.2",
     "zod": "^4.6.2"
   },
   "devDependencies": {

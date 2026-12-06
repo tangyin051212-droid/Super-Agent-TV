@@ -69,6 +69,7 @@ import markdownPreview from "./markdownPreview.vue";
 import referenceItem from "@toonflow/node-shared/referenceItem";
 import promptInput from "@toonflow/node-shared/promptInput";
 import { useNodeDocumentState, type NodeDocumentContext } from "@toonflow/nodes-scaffold/nodeDocument";
+import { nodeTextPath } from "@toonflow/asset-paths";
 
 type PromptModel = NonNullable<InstanceType<typeof promptInput>["$props"]["modelValue"]>;
 
@@ -110,7 +111,9 @@ const selectedModel = useNodeModelSelection(models, model);
 const modelGroups = computed(() => groupNodeModels(models.value));
 const textReady = ref(false);
 const textReloading = ref(false);
-const textPath = `assets/${node.id}/content.md`;
+// ACT: 已有 textPath 时沿用（兼容未迁移的旧项目）；新节点按「资产/<画布名>/<nodeId>/content.md」落盘。
+// 迁移会把旧路径与 data.textPath 一并改写为新布局。
+const textPath = data.value.textPath ?? nodeTextPath(files.resolveCanvasId(), node.id);
 let textFiles: ReturnType<typeof files.getWorkspaceFiles>;
 let textLoading: Promise<void> | undefined;
 let textSaving = Promise.resolve();
@@ -149,7 +152,10 @@ nodeEvent.on("save", async (reason) => {
   } while (pending !== textSaving);
   if (reason === "reload" && generating.value) throw new Error("文本正在生成，请完成后再刷新节点");
 });
-onMounted(() => { if (!task.value) textLoading = loadText(); });
+// ACT: 首次加载必须在 setup 阶段启动，使 save 监听注册的同一刻 textLoading 就有值。
+// 否则画布在挂载前触发保存（如 MCP 新增节点后立即落盘）时 await 到 undefined，
+// textReady 仍为 false 就会误报「文本尚未加载」。
+if (!task.value) textLoading = loadText();
 watch(task, (current, previous) => { if (!current && previous && data.value.textPath) textLoading = loadText(true); });
 async function loadText(fromDisk = false) {
   textReloading.value = true;
@@ -162,8 +168,9 @@ async function loadText(fromDisk = false) {
     const value = fromDisk ? textSnapshot!.text : data.value.textSnapshot !== undefined ? data.value.textSnapshot : textSnapshot?.text ?? outputs.value.text.value;
     if (typeof value !== "string") throw new Error("文本内容无效");
     if (!data.value.textPath && !fromDisk) {
-      for (const directory of ["assets", `assets/${node.id}`]) {
-        await textFiles.mkdir(directory).catch((error: { response?: { data?: { data?: { code?: string } } } }) => {
+      const parts = textPath.split("/").filter(Boolean);
+      for (let index = 1; index < parts.length; index++) {
+        await textFiles.mkdir(parts.slice(0, index).join("/")).catch((error: { response?: { data?: { data?: { code?: string } } } }) => {
           if (error.response?.data?.data?.code !== "EEXIST") throw error;
         });
       }

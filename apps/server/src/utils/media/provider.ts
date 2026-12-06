@@ -5,7 +5,7 @@ import { lstat, mkdir, readFile, readdir, unlink, writeAtomicSync } from "@toonf
 import { homedir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { createContext, SourceTextModule } from "node:vm";
-import type { AudioConvertOptions, Provider, ProviderTaskData, ProviderTools } from "@toonflow/providers";
+import type { AudioConvertOptions, Provider, ProviderProgress, ProviderTaskData, ProviderTools } from "@toonflow/providers";
 import { parse, parseExpression } from "@babel/parser";
 import { z } from "zod";
 import { getRuntimePlatform } from "@/lib/platform";
@@ -14,6 +14,10 @@ import { isEnabled } from "@/utils/multiTenant/mode";
 import { accountProviderSchema, getAccountProvider, getAccountToken, providerSchema } from "@/utils/ai/provider";
 import type { ProviderSources } from "@/utils/channel/types";
 import { convertAudio } from "@/utils/media/audioProcessor";
+import { createProviderKeyPool, splitApiKeys } from "@/utils/media/keyPool";
+import { safeFetch } from "@/utils/media/safeFetch";
+import { generateMuseImage, generateMuseVideo } from "@/utils/muse";
+import { generateDoubaoImage, generateDoubaoVideo } from "@/utils/doubao";
 import { createWorkspaceFfmpeg } from "@/utils/ffmpeg";
 import { lockWorkspaceFiles, writeWorkspaceFile } from "@/utils/workspace/files";
 
@@ -78,7 +82,10 @@ function mediaErrorMessage(value: unknown, config: Record<string, unknown>, dept
   while (pending.length) {
     const [value, sensitive] = pending.pop()!;
     if (typeof value === "string") {
-      if (sensitive && value.trim()) secrets.add(value);
+      if (sensitive && value.trim()) {
+        secrets.add(value);
+        for (const item of splitApiKeys(value)) if (item.length >= 6) secrets.add(item);
+      }
       continue;
     }
     if (!value || typeof value !== "object" || seen.get(value) === true || seen.get(value) === sensitive) continue;
@@ -98,9 +105,9 @@ function mediaErrorMessage(value: unknown, config: Record<string, unknown>, dept
 
 function parseTaskData(value: unknown, config: Record<string, unknown>): ProviderTaskData {
   const maxSize = 1024 * 1024;
-  const secretFields = /^(?:apiKey|secret|token|password|authorization|cookie|credential|privateKey|accessKey|accessToken|refreshToken|clientSecret|secretAccessKey|sessionToken|bearerToken|signature)$/i;
+  const secretFields = /^(?:(?:backup)?apiKeys?|secret|token|password|authorization|cookie|credential|privateKey|accessKey|accessToken|refreshToken|clientSecret|secretAccessKey|sessionToken|bearerToken|signature)$/i;
   const secrets = Object.entries(config).filter(([key, item]) => secretFields.test(key.replace(/[-_]/g, "")) && typeof item === "string" && item.trim())
-    .map(([, item]) => (item as string).trim().replace(/^Bearer\s+/i, "")).filter(Boolean);
+    .flatMap(([, item]) => splitApiKeys(item)).filter(secret => secret.length >= 6);
   const ancestors = new Set<object>();
   let size = 0;
   function copy(item: unknown, depth = 0): ProviderTaskData[string] {
@@ -572,7 +579,7 @@ export async function refreshMediaProviderModels(fileName: string, revision: str
   if (!provider.modelsUrl) invalid("供应商未配置 modelsUrl");
   const apiKey = getMediaProviderApiKey(provider.id);
   const modelsUrl = new URL(provider.modelsUrl);
-  const response = await fetch(modelsUrl, {
+  const response = await safeFetch(modelsUrl, {
     headers: { Accept: "application/json", ...(apiKey ? { Authorization: `Bearer ${apiKey}` } : {}) },
     signal: AbortSignal.timeout(30000), redirect: "error",
   });
@@ -623,8 +630,70 @@ export async function deleteMediaProvider(fileName: string, revision: string) {
   } finally { release(); }
 }
 
-export async function loadMediaProviderSource(source: string, config: Record<string, unknown> = {}, signal?: AbortSignal, fetchRequest = fetch, cwd?: string,
-  saveTaskData?: (data: ProviderTaskData) => Promise<void>, platformAccount = false) {
+function parseProgressPercent(value: unknown): number | undefined {
+  if (typeof value === "number" && Number.isFinite(value)) {
+    if (value < 0) return undefined;
+    if (value > 0 && value <= 1) return Math.min(99, Math.round(value * 100));
+    if (value <= 100) return Math.min(99, Math.round(value));
+    return undefined;
+  }
+  if (typeof value === "string") {
+    const match = /^\s*(\d+(?:\.\d+)?)\s*%?\s*$/.exec(value);
+    if (!match) return undefined;
+    const num = Number(match[1]);
+    if (!Number.isFinite(num) || num < 0 || num > 100) return undefined;
+    if (num > 0 && num <= 1 && !value.includes("%")) return Math.min(99, Math.round(num * 100));
+    return Math.min(99, Math.round(num));
+  }
+  return undefined;
+}
+
+function sniffResponseProgress(result: unknown): ProviderProgress | null {
+  if (!result || typeof result !== "object") return null;
+  const root = result as Record<string, unknown>;
+  const states = [root, root.data, root.task, root.result].filter((item): item is Record<string, unknown> => !!item && typeof item === "object");
+
+  let percent: number | undefined;
+  let stage: ProviderProgress["stage"] | undefined;
+  let message: string | undefined;
+
+  for (const state of states) {
+    if (percent === undefined) {
+      for (const field of ["progress", "percentage", "percent", "process", "task_progress", "taskProgress"]) {
+        const parsed = parseProgressPercent(state[field]);
+        if (parsed !== undefined) { percent = parsed; break; }
+      }
+    }
+    const rawStatus = String(state.status ?? state.state ?? state.task_status ?? state.taskStatus ?? "").trim().toLowerCase();
+    if (!stage && rawStatus) {
+      if (["queued", "pending", "submitted", "waiting", "in_queue", "created", "not_start"].includes(rawStatus)) {
+        stage = "queued";
+        message = "正在排队";
+      } else if (["processing", "running", "in_progress", "generating", "rendering", "started", "executing"].includes(rawStatus)) {
+        stage = "generating";
+        message = "生成中";
+      } else if (["succeeded", "completed", "finished", "done", "success"].includes(rawStatus)) {
+        stage = "downloading";
+        percent ??= 92;
+        message = "生成完成，正在获取结果…";
+      }
+    }
+  }
+
+  if (!stage && percent !== undefined) {
+    stage = percent === 0 ? "queued" : "generating";
+    message = stage === "queued" ? "正在排队" : "生成中";
+  }
+  if (!stage) return null;
+  return {
+    stage,
+    ...(percent !== undefined ? { percent, exact: true } : {}),
+    ...(message ? { message } : {}),
+  };
+}
+
+export async function loadMediaProviderSource(source: string, config: Record<string, unknown> = {}, signal?: AbortSignal, fetchRequest = safeFetch, cwd?: string,
+  saveTaskData?: (data: ProviderTaskData) => Promise<void>, platformAccount = false, reportProgress?: (progress: ProviderProgress) => void) {
   signal?.throwIfAborted();
   const { id, value, terminal } = parseProvider(source);
   if (platformAccount && id !== "toonflow") invalid("账号媒体供应商 ID 必须为 toonflow", 403);
@@ -663,6 +732,14 @@ export async function loadMediaProviderSource(source: string, config: Record<str
   const definition = (module.namespace as { default: Provider }).default;
   const rules = Array.isArray(definition.rules) ? definition.rules : [];
   const providerConfig = { ...Object.fromEntries(rules.map(rule => [rule.field, rule.value])), ...structuredClone(config) };
+  const emitProgress = reportProgress
+    ? (progress: ProviderProgress) => {
+        if (!progress || typeof progress !== "object") return;
+        const validStages = new Set(["preparing", "submitting", "queued", "generating", "downloading", "saving"]);
+        if (!validStages.has(progress.stage)) return;
+        reportProgress(progress);
+      }
+    : undefined;
   const provider = {
     ...definition,
     // 查询上下文使用原始注入 fetch，避免继承某次生成请求的取消信号。
@@ -671,7 +748,11 @@ export async function loadMediaProviderSource(source: string, config: Record<str
     config: providerConfig,
     signal,
     saveTaskData: typeof definition.resumeTask === "function" && saveTaskData
-      ? async (data: ProviderTaskData) => { await saveTaskData(parseTaskData(data, providerConfig)); } : undefined,
+      ? async (data: ProviderTaskData) => {
+          await saveTaskData(parseTaskData(data, providerConfig));
+          emitProgress?.({ stage: "queued", percent: 15, message: "任务已提交，正在排队…" });
+        } : undefined,
+    reportProgress: emitProgress,
     tool: {
       fetch: signal ? Object.assign((input: Parameters<typeof fetch>[0], init?: RequestInit) => {
         signal.throwIfAborted();
@@ -680,6 +761,15 @@ export async function loadMediaProviderSource(source: string, config: Record<str
       }, { preconnect: fetchRequest.preconnect }) as typeof fetch : fetchRequest,
       hash: Bun.hash,
       errorMessage: (value: unknown) => mediaErrorMessage(value, providerConfig),
+      keyPool: createProviderKeyPool(id),
+      muse: id === "muse" && !isEnabled() ? {
+        generateImage: params => generateMuseImage({ ...params, signal, onProgress: emitProgress }),
+        generateVideo: params => generateMuseVideo({ ...params, signal, onProgress: emitProgress }),
+      } : undefined,
+      doubao: id === "doubao" && !isEnabled() ? {
+        generateImage: params => generateDoubaoImage({ ...params, signal, onProgress: emitProgress }),
+        generateVideo: async params => [await generateDoubaoVideo({ ...params, signal, onProgress: emitProgress })],
+      } : undefined,
       image: Bun.Image,
       media: createMediaTools(fetchRequest),
       audio: { convert: (input: Uint8Array, options: AudioConvertOptions) => convertAudio(input, options, signal) },
@@ -726,6 +816,10 @@ export async function loadMediaProviderSource(source: string, config: Record<str
                   .includes(String(state.status ?? state.state ?? "").toLowerCase()));
                 const failed = taskFailed || states.some(state => state.success === false || (typeof state.code === "number" && state.code >= 400 && state.code < 600));
                 if (failed) failure = { message: mediaErrorMessage(result, provider.config), taskFailed: taskFailed && (data.code === undefined || data.code === 200) };
+                else if (emitProgress) {
+                  const sniffed = sniffResponseProgress(result);
+                  if (sniffed) emitProgress(sniffed);
+                }
               }
               return result;
             } });

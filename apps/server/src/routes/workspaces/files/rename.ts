@@ -13,7 +13,7 @@ export default router.post("/", validateFields({ directory: z.string().min(1).ma
   u.workspaceFile.protectWorkspaceRoot(source.directory, source.path);
   u.workspaceFile.protectWorkspaceRoot(target.directory, target.path);
   target.path = resolve(dirname(target.path), basename(resolve(source.directory, req.body.target)));
-  const release = u.workspaceFile.lockWorkspaceFiles([source.path, target.path]);
+  const release = u.workspaceFile.lockWorkspaceFiles([source.path, target.path], true);
   try { await u.workspaceFile.renameWorkspaceFile(source.path, target.path); }
   finally { release(); }
   res.json(success());

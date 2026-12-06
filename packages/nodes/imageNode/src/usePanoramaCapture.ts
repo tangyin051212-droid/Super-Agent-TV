@@ -36,7 +36,7 @@ export function usePanoramaCapture(source: () => string) {
         throw new Error("截图内容无效，请重新截图");
       }
       if (!source() || findNode(node.id) !== node) throw new Error("原图片节点已变化，请重新打开全景预览");
-      if (!nodeTypes?.value?.["remote-imageNode"]) throw new Error("请先启用图片节点插件");
+      if (!nodeTypes?.value?.["remote-imageGenerationNode"]) throw new Error("请先启用图片节点插件");
       const grouped = payload.images.length > 1;
       if (grouped && !nodeTypes?.value?.canvasGroup) throw new Error("当前画布不支持分组");
       workspace = files.getWorkspaceFiles();
@@ -47,11 +47,11 @@ export function usePanoramaCapture(source: () => string) {
         const path = await uploadNodeFile(workspace, id, new File([image.blob], "panorama.png", { type: "image/png" }));
         controller.signal.throwIfAborted();
         createdNodes.push({
-          id, type: "remote-imageNode", position: { x: 0, y: 0 },
+          id, type: "remote-imageGenerationNode", position: { x: 0, y: 0 },
           data: { label: `${node.data.label || "图片"} · ${image.label}`, outputs: { image: { dataType: "IMAGE", value: { url: path, mimeType: "image/png" } } } },
         });
       }
-      if (findNode(node.id) !== node || !nodeTypes?.value?.["remote-imageNode"] || (grouped && !nodeTypes?.value?.canvasGroup)) {
+      if (findNode(node.id) !== node || !nodeTypes?.value?.["remote-imageGenerationNode"] || (grouped && !nodeTypes?.value?.canvasGroup)) {
         throw new Error("画布节点已变化，请重新截图");
       }
       const columns = grouped ? payload.columns : 1;
@@ -98,7 +98,7 @@ export function usePanoramaCapture(source: () => string) {
       if (!controller.signal.aborted) showNodeError(error, "全景截图保存失败");
     } finally {
       if (!committed && workspace) {
-        const cleanup = await Promise.allSettled(pendingIds.map(id => workspace!.remove(`assets/${id}`, true)));
+        const cleanup = await Promise.allSettled(pendingIds.map(id => workspace!.remove(files.nodeMediaOutputDirectory(id, "image"), true)));
         const failure = cleanup.find(result => result.status === "rejected" && result.reason?.response?.data?.data?.code !== "ENOENT");
         if (failure?.status === "rejected") showNodeError(failure.reason, "全景截图中断，临时图片清理失败");
       }

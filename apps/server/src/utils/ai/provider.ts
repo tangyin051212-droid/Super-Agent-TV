@@ -54,20 +54,16 @@ export const accountProviderSchema = providerSchema.extend({
 });
 
 export function getAccountToken() {
-  const account = conf.get("settings", {}).toonflowAccount as { token?: unknown } | null | undefined;
-  return typeof account?.token === "string" ? account.token.trim() : "";
+  return "";
 }
 
 export function getAccountProvider() {
-  const accountToken = getAccountToken();
-  const parsed = accountProviderSchema.safeParse(conf.get("settings", {}).toonflowProvider);
-  return accountToken && parsed.success && parsed.data.token ? { ...parsed.data, apiKey: parsed.data.token } : undefined;
+  return undefined;
 }
 
 export function getConfiguredProviders() {
   const providers = conf.get("settings", {}).customProviders;
-  const account = getAccountProvider();
-  return [...(account ? [account] : []), ...(Array.isArray(providers) ? providers.filter(item => typeof item?.id !== "string" || item.id.toLowerCase() !== "toonflow") : [])];
+  return Array.isArray(providers) ? providers.filter(item => typeof item?.id !== "string" || item.id.toLowerCase() !== "toonflow") : [];
 }
 
 const builtinModels: Model<KnownApi>[] = getBuiltinProviders().flatMap(provider => getBuiltinModels(provider));

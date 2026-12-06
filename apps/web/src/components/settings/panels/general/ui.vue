@@ -37,9 +37,16 @@
         aria-label="外观模式"
         @click="captureThemeClickPoint"
         @change="(value) => changeTheme(String(value))">
-        <el-radio v-for="item in themes" :key="item.value" :value="item.value" border>
+        <el-radio v-for="item in themes" :key="item.value" :value="item.value" :class="{ warmOption: item.value === 'warm' }" border>
           <span class="cardLabel">
-            <component :is="item.icon" :size="22" />
+            <span class="cardIconRow">
+              <component :is="item.icon" :size="22" />
+              <span v-if="item.value === 'warm'" class="warmSwatches" aria-hidden="true">
+                <i class="swatchSurface" />
+                <i class="swatchAccent" />
+                <i class="swatchInk" />
+              </span>
+            </span>
             <strong>{{ item.label }}</strong>
             <small>{{ item.description }}</small>
           </span>
@@ -124,12 +131,18 @@
     </section>
 
     <el-card class="appearancePreview" shadow="never">
-      <div class="previewIcon"><icon-sparkles :size="20" /></div>
+      <div class="previewIcon">
+        <img v-if="isWarmTheme" class="previewLogo" :src="brandLogoUrl" alt="" />
+        <icon-sparkles v-else :size="20" />
+      </div>
       <div class="previewText">
         <strong>Toonflow 每一个灵感，都值得被看见</strong>
-        <p>这是当前颜色、字体与圆角的实际效果。</p>
+        <p>{{ isWarmTheme ? "暖纸陶土、思源宋体与 SF Mono 代码字体的实际效果。" : "这是当前颜色、字体与圆角的实际效果。" }}</p>
       </div>
-      <el-tag type="primary" effect="light">预览</el-tag>
+      <div class="previewBadges">
+        <el-tag v-if="isWarmTheme" class="skillTag" effect="light">暖暖的很贴心</el-tag>
+        <el-tag type="primary" effect="light">预览</el-tag>
+      </div>
     </el-card>
 
     <div class="settingsFooter">
@@ -144,6 +157,7 @@ import {
   IconSun,
   IconMoon,
   IconDeviceDesktop,
+  IconMug,
   IconSunMoon,
   IconLayoutGrid,
   IconPalette,
@@ -151,7 +165,9 @@ import {
   IconCheck,
   IconRestore,
 } from "@tabler/icons-vue";
-import { defaultUiSettings, generalSettings, uiSettings, updateGeneralSettings, updateUiSettings } from "@/stores/settings";
+import { brandLogoUrl, isWarmTheme } from "@/lib/appearance";
+import { warmThemeConfig } from "@/lib/warmTheme";
+import { defaultUiSettings, generalSettings, uiSettings, updateGeneralSettings, updateUiSettings, type UiTheme } from "@/stores/settings";
 import { isMobile } from "@/lib/platform";
 import canvasLayoutOptions from "@/components/canvasLayoutOptions.vue";
 import languageSelect from "@/components/languageSelect.vue";
@@ -165,19 +181,22 @@ watchEffect(() => {
   radius.value = uiSettings.value.radius;
 });
 
-const themes = [
+const themes: { value: UiTheme; label: string; description: string; icon: typeof IconSun }[] = [
   { value: "light", label: "浅色", description: "明亮清晰", icon: IconSun },
   { value: "dark", label: "深色", description: "沉浸创作", icon: IconMoon },
   { value: "system", label: "跟随系统", description: "自动切换", icon: IconDeviceDesktop },
+  { value: "warm", label: "暖暖的很贴心", description: "暖纸陶土", icon: IconMug },
 ];
 const colors = [
   { value: "#409eff", label: "天空蓝" },
+  { value: "#da7756", label: "陶土暖橘" },
   { value: "#6366f1", label: "鸢尾紫" },
   { value: "#a855f7", label: "薰衣紫" },
   { value: "#e34b83", label: "蔷薇粉" },
   { value: "#e89524", label: "琥珀橙" },
   { value: "#18a17c", label: "松石绿" },
 ];
+let previousPrimaryColor = defaultUiSettings.primaryColor;
 function changeColor(value: string | null) {
   if (value) updateUiSettings({ primaryColor: value });
 }
@@ -187,18 +206,34 @@ let themeClickPoint = { x: innerWidth / 2, y: innerHeight / 2 };
 function captureThemeClickPoint(event: MouseEvent) {
   themeClickPoint = { x: event.clientX, y: event.clientY };
 }
+function applyTheme(value: UiTheme) {
+  const currentTheme = uiSettings.value.theme;
+  const currentColor = uiSettings.value.primaryColor;
+  const warmAccent = warmThemeConfig.theme.accent;
+  if (value === "warm") {
+    if (currentTheme !== "warm" && currentColor.toLowerCase() !== warmAccent) previousPrimaryColor = currentColor;
+    updateUiSettings({ theme: value, primaryColor: warmAccent });
+    return;
+  }
+  if (currentTheme === "warm" && currentColor.toLowerCase() === warmAccent) {
+    updateUiSettings({ theme: value, primaryColor: previousPrimaryColor });
+    return;
+  }
+  updateUiSettings({ theme: value });
+}
 function changeTheme(value: string) {
+  if (value !== "light" && value !== "dark" && value !== "system" && value !== "warm") return;
   const { x, y } = themeClickPoint;
   const root = document.documentElement;
   root.style.setProperty("--themeX", `${x}px`);
   root.style.setProperty("--themeY", `${y}px`);
   root.style.setProperty("--themeR", `${Math.hypot(Math.max(x, innerWidth - x), Math.max(y, innerHeight - y))}px`);
   if (!document.startViewTransition) {
-    updateUiSettings({ theme: value });
+    applyTheme(value);
     return;
   }
   document.startViewTransition(async () => {
-    updateUiSettings({ theme: value });
+    applyTheme(value);
     await nextTick();
   });
 }
@@ -251,7 +286,7 @@ function changeTheme(value: string) {
 
     .themeOptions {
       display: grid;
-      grid-template-columns: repeat(3, minmax(0, 1fr));
+      grid-template-columns: repeat(4, minmax(0, 1fr));
       gap: 10px;
       width: 100%;
 
@@ -265,10 +300,19 @@ function changeTheme(value: string) {
         &.is-checked {
           background: var(--el-color-primary-light-9);
         }
+        &.warmOption {
+          border-color: color-mix(in srgb, #da7756 36%, var(--el-border-color-light));
+
+          &.is-checked {
+            background: color-mix(in srgb, #da7756 12%, #f5f3ee);
+            border-color: #da7756;
+          }
+        }
         .el-radio__input {
           margin-top: 4px;
         }
         .el-radio__label {
+          flex: 1;
           min-width: 0;
           padding-left: 8px;
         }
@@ -279,6 +323,30 @@ function changeTheme(value: string) {
         flex-direction: column;
         gap: 8px;
         white-space: normal;
+
+        .cardIconRow {
+          display: flex;
+          align-items: center;
+          justify-content: space-between;
+          gap: 6px;
+        }
+
+        .warmSwatches {
+          display: inline-flex;
+          align-items: center;
+          gap: 3px;
+
+          i {
+            display: block;
+            width: 8px;
+            height: 8px;
+            border-radius: 50%;
+            border: 1px solid rgb(29 27 22 / 18%);
+          }
+          .swatchSurface { background: #f5f3ee; }
+          .swatchAccent { background: #da7756; }
+          .swatchInk { background: #1d1b16; }
+        }
 
         strong {
           font-size: 13px;
@@ -346,6 +414,24 @@ function changeTheme(value: string) {
       border-radius: var(--el-border-radius-base);
       background: var(--el-color-primary-light-9);
       color: var(--el-color-primary);
+
+      .previewLogo {
+        width: 26px;
+        height: 26px;
+        object-fit: contain;
+      }
+    }
+    .previewBadges {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      flex-shrink: 0;
+
+      .skillTag {
+        --el-tag-bg-color: color-mix(in srgb, var(--ui-skill-color, #cc7d5e) 14%, var(--el-bg-color));
+        --el-tag-border-color: color-mix(in srgb, var(--ui-skill-color, #cc7d5e) 36%, transparent);
+        --el-tag-text-color: var(--ui-skill-color, #cc7d5e);
+      }
     }
     .previewText {
       flex: 1;
@@ -367,6 +453,12 @@ function changeTheme(value: string) {
   .settingsFooter {
     display: flex;
     justify-content: flex-end;
+  }
+
+  @media (max-width: 960px) {
+    .settingSection .themeOptions {
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
   }
 
   @media (max-width: 700px) {

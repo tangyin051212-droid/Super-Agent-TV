@@ -6,7 +6,7 @@
       </el-button>
     </el-tooltip>
     <el-tooltip v-else-if="button === 'pointer'" :content="toolHint" :placement="placement" :showArrow="false" :hideAfter="0" :enterable="false" :triggerKeys="[]">
-      <el-button class="toolButton" text :type="selectedTool === 'move' ? 'default' : 'primary'" :aria-label="toolHint" @click="selectedTool = currentTool.next">
+      <el-button class="toolButton" text :type="selectedTool === 'hand' ? 'primary' : 'default'" :aria-label="toolHint" @click="selectedTool = selectedTool === 'hand' ? 'move' : 'hand'">
         <component :is="currentTool.icon" :size="18" aria-hidden="true" />
       </el-button>
     </el-tooltip>
@@ -51,13 +51,12 @@
 <script setup lang="ts">
 import { markMessages, translate } from "@toonflow/i18n/vue";
 import { computed, ref, watch } from "vue";
-import { IconPointer, IconHandStop, IconMarquee2, IconPlus, IconSearch, IconFolders, IconHelp, IconBook, IconBug, IconBrandWechat, IconBriefcase } from "@tabler/icons-vue";
+import { IconPointer, IconHandStop, IconPlus, IconSearch, IconFolders, IconHelp, IconBook, IconBug, IconBrandWechat, IconBriefcase } from "@tabler/icons-vue";
 import { QRCode } from "tdesign-vue-next";
-import { touchScreen } from "@/lib/platform";
 import { currentUser } from "@/stores/multiTenant";
 
 export type CanvasToolButton = "add" | "pointer" | "search" | "assets" | "help";
-export type CanvasPointerTool = "move" | "hand" | "select";
+export type CanvasPointerTool = "move" | "hand";
 const props = withDefaults(defineProps<{
   buttons: readonly CanvasToolButton[];
   placement?: "top" | "right" | "bottom";
@@ -67,13 +66,13 @@ const props = withDefaults(defineProps<{
 const emit = defineEmits<{ add: []; search: [] }>();
 const selectedTool = defineModel<CanvasPointerTool>("selectedTool", { default: "move" });
 const assetsVisible = defineModel<boolean>("assetsVisible", { default: false });
+// 移动与选择已合并：拖动节点或空白处平移视角，按住 Ctrl 拖动框选。
 const canvasTools = markMessages({
-  move: { label: "移动", icon: IconPointer, next: "hand" },
-  hand: { label: "抓手工具", icon: IconHandStop, next: touchScreen ? "select" : "move" },
-  select: { label: "框选与多选", icon: IconMarquee2, next: "move" },
+  move: { label: "移动（拖动节点、拖动空白平移、Ctrl 拖动框选）", icon: IconPointer },
+  hand: { label: "抓手工具", icon: IconHandStop },
 } as const);
 const currentTool = computed(() => canvasTools[selectedTool.value]);
-const toolHint = computed(() => `${translate(currentTool.value.label)} → ${translate(canvasTools[currentTool.value.next].label)}`);
+const toolHint = computed(() => selectedTool.value === "hand" ? translate("抓手工具 → 移动") : translate("移动 → 抓手工具"));
 
 const hasHelp = computed(() => props.buttons.includes("help"));
 const helpVisible = ref(false);

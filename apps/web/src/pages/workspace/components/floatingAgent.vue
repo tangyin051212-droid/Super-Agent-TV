@@ -51,7 +51,8 @@ import agent from "@/components/agent/index.vue";
 
 const visible = defineModel<boolean>({ default: false });
 const emit = defineEmits<{ resize: [width: number] }>();
-const docked = ref(false);
+// 画布 Agent 默认吸附在右侧屏幕边缘，可从左侧拖出成为悬浮窗口。
+const docked = ref(true);
 const viewport = reactive({ width: window.innerWidth, height: window.innerHeight });
 const gap = computed(() => Math.min(15, viewport.width / 2, viewport.height / 2));
 const maxWidth = computed(() => Math.max(0, docked.value ? viewport.width * 0.45 : viewport.width - gap.value * 2));
@@ -204,6 +205,12 @@ onBeforeUnmount(() => {
   background: color-mix(in srgb, var(--el-bg-color-overlay) 70%, transparent);
   backdrop-filter: blur(6px);
   box-shadow: var(--el-box-shadow-light);
+
+  html.warm & {
+    border-color: var(--el-border-color);
+    background: var(--el-bg-color-overlay);
+    backdrop-filter: none;
+  }
 
   &.docked {
     border-width: 0 0 0 1px;

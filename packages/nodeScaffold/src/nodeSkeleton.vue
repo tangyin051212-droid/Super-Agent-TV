@@ -107,7 +107,8 @@
         @keydown.enter.stop.prevent="editLabel">
         {{ label }}
       </span>
-      <span v-if="titleDetail && !processingTask?.cancel" class="titleDetail" dir="ltr">{{ titleDetail }}</span>
+      <span v-if="progress && !processingTask?.cancel" class="titleProgress" dir="ltr">{{ progress.text }}</span>
+      <span v-else-if="titleDetail && !processingTask?.cancel" class="titleDetail" dir="ltr">{{ titleDetail }}</span>
       <div v-if="processingTask?.cancel" class="nodeActions processingActions nodrag nopan" @pointerdown.stop @mousedown.stop @dblclick.stop>
         <el-button text :icon="IconPlayerStop" :loading="processingTask.cancelling" :disabled="processingTask.cancelling"
           :title="processingTask.cancelling ? '正在取消…' : '取消处理'" :aria-label="processingTask.cancelling ? '正在取消…' : '取消处理'" @click.stop="processingTask.cancel()" />
@@ -147,6 +148,25 @@
           <div v-if="processingTask" class="processingContent" inert><slot /></div>
           <slot v-else />
         </template>
+        <div v-if="progress && !loading" class="generationProgressOverlay" role="status" aria-live="polite">
+          <div class="progressCard">
+            <div class="circularProgress" :class="{ indeterminate: progress.indeterminate }" role="img" :aria-label="progress.text">
+              <svg viewBox="0 0 48 48" aria-hidden="true">
+                <circle class="progressRingTrack" cx="24" cy="24" r="19" />
+                <circle class="progressRingValue" cx="24" cy="24" r="19" :style="{ strokeDashoffset: `${119.38 * (1 - (progress.indeterminate ? 0.25 : Math.max(0, Math.min(100, progress.percent ?? 0)) / 100))}` }" />
+              </svg>
+              <span v-if="!progress.indeterminate && progress.percent !== undefined" class="progressPercent">{{ Math.round(progress.percent) }}<small>%</small></span>
+              <icon-loader2 v-else class="progressRingIcon" :size="19" aria-hidden="true" />
+            </div>
+            <div class="progressHeader">
+              <span class="progressText">{{ progress.text }}</span>
+            </div>
+            <div class="progressMeta">
+              <span v-if="progress.detail" class="progressDetail" :title="progress.detail">{{ progress.detail }}</span>
+              <span class="progressElapsed">{{ formatElapsed(progress.elapsedSec) }}</span>
+            </div>
+          </div>
+        </div>
       </el-card>
       <div
         v-for="group in handleGroups"
@@ -223,6 +243,7 @@ import { useNodeEvent } from "./nodeEvent";
 import type { NodeConnectionFeedback, NodeData, NodeHandle } from "./connection";
 import type { NodeOutput } from "./values";
 import type { NodeDocumentContext } from "./nodeDocument";
+import type { NodeGenerationProgress } from "./nodeAi";
 
 defineOptions({ inheritAttrs: false });
 
@@ -238,6 +259,7 @@ const props = withDefaults(
       titleDetail?: string;
       loading?: boolean;
       processing?: boolean | { text: string; cancelling?: boolean; cancel?: () => void };
+      progress?: NodeGenerationProgress | null;
       readOnly?: boolean;
       previewReady?: boolean;
       topWidth?: string | number;
@@ -262,12 +284,27 @@ const props = withDefaults(
 );
 const processingTask = computed(() => typeof props.processing === "object" ? props.processing : undefined);
 const interactive = computed(() => !props.readOnly && !processingTask.value);
-const loadingOptions = computed(() => processingTask.value ? { text: processingTask.value.text } : props.processing);
+// 有进度圆环时不再叠加旧的转圈遮罩，避免两套加载动画重叠。
+const loadingOptions = computed(() => processingTask.value && !props.progress ? { text: processingTask.value.text } : props.progress ? false : props.processing);
+
+function formatElapsed(seconds: number) {
+  const safe = Math.max(0, Math.floor(seconds || 0));
+  const m = Math.floor(safe / 60);
+  const s = safe % 60;
+  return `${String(m).padStart(2, "0")}:${String(s).padStart(2, "0")}`;
+}
 const handleGroups = computed(() => [
   { type: "target" as const, position: Position.Left, items: props.handles.filter((item) => item.type === "target") },
   { type: "source" as const, position: Position.Right, items: props.handles.filter((item) => item.type === "source") },
 ]);
-const cardHeight = computed(() => Math.max(100, ...handleGroups.value.map((group) => (group.items.length + 1) * 44)));
+const cardHeight = computed(() =>
+  Math.max(
+    // 默认卡片按 440×272（原 220×136 的 2 倍）：标题栏约 28px + 卡片 244px = 272px。
+    // 端口较多时按端口所需高度自动撑开。
+    244,
+    ...handleGroups.value.map((group) => (group.items.length + 1) * 44),
+  ),
+);
 const { id: nodeId, node } = useNode();
 const documentContext = inject<NodeDocumentContext | undefined>("nodeDocument", undefined);
 const documentTarget = computed(() => interactive.value ? documentContext?.targets.get(nodeId) : undefined);
@@ -279,8 +316,8 @@ function mountDocument(target: HTMLElement) {
   const element = skeletonElement.value;
   if (!documentContext || !element || !target.isConnected) throw new Error("节点视图尚未就绪");
   if (!documentTarget.value) canvasSize.value = {
-    width: `${element.offsetWidth || node.dimensions.width || 220}px`,
-    height: `${element.offsetHeight || node.dimensions.height || 128}px`,
+    width: `${element.offsetWidth || node.dimensions.width || 440}px`,
+    height: `${element.offsetHeight || node.dimensions.height || 272}px`,
   };
   const lease = Symbol();
   documentLease = lease;
@@ -347,7 +384,7 @@ const {
 } = useVueFlow();
 const batchHistory = inject<((action: () => Promise<void>) => Promise<void>) | undefined>("batchCanvasHistory", undefined);
 // 卡片边框 2px 与内边距 16px 之外的内容区按媒体比例铺满；拖动卡片高度不能低于端口所需高度。
-const mediaMinWidth = computed(() => Math.max(160, (cardHeight.value - 18) * (props.mediaAspect || 0) + 18));
+const mediaMinWidth = computed(() => Math.max(320, (cardHeight.value - 18) * (props.mediaAspect || 0) + 18));
 // 媒体节点只取保存的宽度，高度由比例计算，未缩放时内容高 240。
 // 高度写在 cardContainer：el-card 自带全属性过渡，直接改卡片高度会让缩放滞后。
 const mediaWidth = computed(() => {
@@ -493,9 +530,10 @@ function zoomCanvas(event: WheelEvent) {
   d3Zoom.value.scaleBy(d3Selection.value, 2 ** wheelDelta(event), [event.clientX - bounds.left, event.clientY - bounds.top]);
 }
 
+const pickingImageReference = inject<{ value: boolean }>("canvasImageReferencePicking", { value: false });
 const slotsHiddenByInteraction = ref(false);
 // ACT: 多选只操作节点；未选中的节点仍可通过 v-model 主动打开槽位。
-const slotsVisible = computed(() => !slotsHiddenByInteraction.value && (!node.selected || getSelectedNodes.value.length <= 1));
+const slotsVisible = computed(() => !slotsHiddenByInteraction.value && !pickingImageReference.value && (!node.selected || getSelectedNodes.value.length <= 1));
 onSelectionStart(() => {
   slotsHiddenByInteraction.value = true;
 });
@@ -727,11 +765,20 @@ watch(
 
 .nodeSkeleton {
   position: relative;
-  width: 220px;
+  /* 默认卡片 440×272（原 220×136 的 2 倍），圆角使用节点专用大圆角。 */
+  --node-card-radius: 16px;
+  width: 440px;
   color: var(--el-text-color-primary);
   text-align: left;
 
   .nodeContextMenu { position: absolute; }
+
+  /* 新建节点默认就是圆角矩形，且不受 el-card 全局小圆角影响。 */
+  .cardContainer .contentCard,
+  .cardContainer .contentCard.el-card {
+    border-radius: var(--node-card-radius);
+    overflow: hidden;
+  }
 
   &.resized {
     display: flex;
@@ -793,7 +840,8 @@ watch(
   &:hover .titleBar,
   .titleBar:has(:focus-visible) {
     .nodeActions { visibility: visible; }
-    .titleDetail:has(+ .nodeActions) { visibility: hidden; }
+    .titleDetail:has(+ .nodeActions),
+    .titleProgress:has(+ .nodeActions) { visibility: hidden; }
   }
 
   &:hover,
@@ -863,9 +911,23 @@ watch(
     }
 
     .titleDetail,
+    .titleProgress,
     .nodeActions {
       grid-area: 1 / 3;
       justify-self: end;
+    }
+
+    .titleProgress {
+      padding: 1px 6px;
+      border-radius: 999px;
+      background: color-mix(in srgb, var(--el-color-primary) 14%, transparent);
+      color: var(--el-color-primary);
+      font-size: 11px;
+      font-weight: 500;
+      line-height: 16px;
+      font-variant-numeric: tabular-nums;
+      white-space: nowrap;
+      pointer-events: none;
     }
 
     .nodeActions {
@@ -934,6 +996,109 @@ watch(
 
     .contentCard > :deep(.el-loading-mask) {
       pointer-events: none;
+    }
+
+    .contentCard {
+      position: relative;
+    }
+
+    .generationProgressOverlay {
+      position: absolute;
+      inset: 0;
+      z-index: 6;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding: 12px;
+      border-radius: inherit;
+      background: color-mix(in srgb, var(--el-bg-color-overlay) 82%, transparent);
+      backdrop-filter: blur(6px);
+      pointer-events: none;
+
+      /* 删除额外矩形卡片：仅保留圆环、百分比与必要阶段说明，直接浮在遮罩上。 */
+      .progressCard {
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        gap: 10px;
+        width: min(280px, 100%);
+      }
+
+      .circularProgress {
+        position: relative;
+        display: grid;
+        place-items: center;
+        width: 64px;
+        height: 64px;
+        color: var(--el-color-primary);
+
+        svg { width: 100%; height: 100%; transform: rotate(-90deg); overflow: visible; }
+        circle { fill: none; stroke-width: 3; }
+        .progressRingTrack { stroke: color-mix(in srgb, var(--el-color-primary) 16%, var(--el-fill-color-darker)); }
+        .progressRingValue {
+          stroke: currentColor;
+          stroke-linecap: round;
+          stroke-dasharray: 119.38;
+          transition: stroke-dashoffset 320ms ease-out;
+        }
+        &.indeterminate .progressRingValue {
+          transform-origin: center;
+          animation: progressRingSpin 1.2s linear infinite;
+        }
+        .progressPercent { position: absolute; font-size: 15px; font-weight: 600; font-variant-numeric: tabular-nums; }
+        .progressPercent small { font-size: 10px; font-weight: 400; }
+        .progressRingIcon { position: absolute; animation: nodeLoading 1s linear infinite; }
+      }
+
+      .progressHeader {
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        gap: 7px;
+        width: 100%;
+        min-width: 0;
+        text-align: center;
+      }
+
+      .progressSpinner {
+        flex-shrink: 0;
+        color: var(--el-color-primary);
+        animation: nodeLoading 1s linear infinite;
+        @media (prefers-reduced-motion: reduce) {
+          animation: none;
+        }
+      }
+
+      .progressText {
+        font-size: 13px;
+        font-weight: 600;
+        color: var(--el-text-color-primary);
+        font-variant-numeric: tabular-nums;
+        overflow-wrap: anywhere;
+      }
+
+      .progressMeta {
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        gap: 8px;
+        width: 100%;
+        min-width: 0;
+        font-size: 11px;
+        color: var(--el-text-color-secondary);
+        font-variant-numeric: tabular-nums;
+      }
+
+      .progressDetail {
+        min-width: 0;
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+      }
+
+      .progressElapsed {
+        flex-shrink: 0;
+      }
     }
 
     .processingCard {
@@ -1081,6 +1246,18 @@ watch(
 @keyframes nodeLoading {
   to {
     transform: rotate(360deg);
+  }
+}
+@keyframes progressRingSpin {
+  to { transform: rotate(360deg); }
+}
+
+@keyframes progressIndeterminate {
+  0% {
+    transform: translateX(-110%);
+  }
+  100% {
+    transform: translateX(260%);
   }
 }
 </style>

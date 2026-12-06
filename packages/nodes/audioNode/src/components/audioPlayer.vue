@@ -138,6 +138,8 @@ watch(playbackSrc, async (value, _previous, onCleanup) => {
     const buffer = await context.decodeAudioData(content);
     controller.signal.throwIfAborted();
     peaks.value = getWaveformPeaks(Array.from({ length: buffer.numberOfChannels }, (_, index) => buffer.getChannelData(index)));
+    // 某些浏览器能解码 WAV/MP3，却暂时不给 <audio> 元数据；用解码后的真实时长恢复播放与定位。
+    if (!duration.value && Number.isFinite(buffer.duration) && buffer.duration > 0) duration.value = buffer.duration;
     emit("decoded", buffer);
   } catch {
     // ACT: 浏览器能播放但不能解码的格式仍保留播放和定位，波形区域提示不可用。
@@ -170,7 +172,10 @@ function readMetadata(event: Event) {
 
 function isCurrent(event: Event) {
   const target = event.currentTarget as HTMLAudioElement;
-  return !!playbackSrc.value && target.currentSrc === playbackSrc.value;
+  if (!playbackSrc.value) return false;
+  const source = new URL(playbackSrc.value, document.baseURI).href;
+  // blob 转码预览的 currentSrc 已规范化为绝对地址；原始相对 URL 则按 src 属性比较。
+  return target.currentSrc === source || target.getAttribute("src") === playbackSrc.value;
 }
 
 function readPreview(event: Event) {
@@ -246,7 +251,6 @@ function toggleMute() {
 
 function mediaError(event: Event) {
   if (!isCurrent(event)) return;
-  failed.value = true;
   stopProgress();
   mediaPreview.handleError(event);
 }

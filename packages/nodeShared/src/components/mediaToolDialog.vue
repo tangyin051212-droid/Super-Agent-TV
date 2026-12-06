@@ -268,6 +268,8 @@ async function process(selected: MediaTool, source: NodeMediaValue, current: Abo
       if (cancelling.value) return translate("正在取消…");
       return progress.value === undefined ? translate("正在处理…") : `${progress.value}%`;
     },
+    get percent() { return cancelling.value ? undefined : progress.value; },
+    get label() { return resultTitle; },
     get cancelling() { return cancelling.value; },
     cancel,
   };
@@ -288,13 +290,17 @@ async function process(selected: MediaTool, source: NodeMediaValue, current: Abo
       const mime = output.mimeType.split(";")[0].trim().toLowerCase();
       const kind = subtitleFormat(mime) ? "text" : /^(image|audio|video)\/[a-z\d.+-]+$/.exec(mime)?.[1];
       if (!kind) throw new Error("此处理结果缺少对应的节点类型");
-      const type = `remote-${kind}Node`;
-      if (!nodeTypes?.value?.[type]) throw new Error(`请先启用${kindLabels[kind]}节点插件`);
+      // 旧 imageNode/videoNode/audioNode 已并入对应生成节点（画布加载时迁移改写类型），
+      // 运行时只注册 `remote-<kind>GenerationNode`；文本节点仍叫 remote-textNode。
+      const type = kind === "text" ? "remote-textNode" : `remote-${kind}GenerationNode`;
+      const fallbackType = `remote-${kind}Node`;
+      const resolvedType = nodeTypes?.value?.[type] ? type : nodeTypes?.value?.[fallbackType] ? fallbackType : type;
+      if (!nodeTypes?.value?.[resolvedType]) throw new Error(`请先启用${kindLabels[kind]}节点插件`);
       const label = output.label ? translate(output.label) : resultTitle;
       const existing = destinations[index];
       if (existing) {
-        if (existing.type === type && existing.data?.label === label) continue;
-        existing.type = type;
+        if (existing.type === resolvedType && existing.data?.label === label) continue;
+        existing.type = resolvedType;
         existing.data = { label };
         resultHost.add(existing, state);
         continue;

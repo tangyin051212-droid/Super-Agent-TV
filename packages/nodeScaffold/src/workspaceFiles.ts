@@ -1,4 +1,5 @@
 import { inject, ref, toValue, watch, type MaybeRefOrGetter } from "vue";
+import { ASSET_ROOT, nodeMediaDirectory, nodeTextDirectory, type MediaKind } from "@toonflow/asset-paths";
 import type { NodeMediaValue } from "./values";
 import { useNodePreviewReady } from "./useNodePreviewReady";
 
@@ -22,13 +23,29 @@ function getNodeDirectory(nodeId: string) {
   return `assets/${nodeId}`;
 }
 
-export async function uploadNodeFile(files: WorkspaceFiles, nodeId: string, file: File) {
-  const directory = getNodeDirectory(nodeId);
-  for (const path of ["assets", directory]) {
+/** 按需创建多级目录，已存在时忽略 EEXIST。 */
+async function ensureDirectories(files: WorkspaceFiles, directories: string[]) {
+  for (const path of directories) {
     await files.mkdir(path).catch((error: { response?: { data?: { data?: { code?: string } } } }) => {
       if (error.response?.data?.data?.code !== "EEXIST") throw error;
     });
   }
+}
+
+/** 逐级列出从根到目标目录的路径，供 ensureDirectories 顺序创建。 */
+function ancestorDirectories(directory: string) {
+  const parts = directory.split("/").filter(Boolean);
+  return parts.map((_, index) => parts.slice(0, index + 1).join("/"));
+}
+
+/** 新资产布局下的节点目录：文本归子画布根，媒体归类型目录。 */
+export function resolveNodeDirectory(canvasId: string, nodeId: string, kind?: MediaKind) {
+  return kind ? nodeMediaDirectory(canvasId, nodeId, kind) : nodeTextDirectory(canvasId, nodeId);
+}
+
+export async function uploadNodeFile(files: WorkspaceFiles, nodeId: string, file: File, options?: { canvasId?: string; kind?: MediaKind }) {
+  const directory = options?.canvasId ? resolveNodeDirectory(options.canvasId, nodeId, options.kind) : getNodeDirectory(nodeId);
+  await ensureDirectories(files, ancestorDirectories(directory));
   const extension = file.name.match(/\.[a-zA-Z0-9]{1,10}$/)?.[0].toLowerCase() ?? "";
   const path = `${directory}/${crypto.randomUUID()}${extension}`;
   await files.write(path, file, true);
@@ -43,24 +60,45 @@ export function useNodeFiles() {
   // 宿主未提供素材库（如无权限的账号）时为 undefined，节点据此隐藏入口；取消选择或节点已移除时返回 undefined。
   const pickAsset = inject<((nodeId: string, kind: "image" | "video" | "audio") => Promise<File | undefined>) | undefined>("pickNodeAsset", undefined);
   const pickAssets = inject<PickNodeAssets | undefined>("pickNodeAssets", undefined);
+  const getCanvasId = inject<(() => string) | undefined>("canvasId", undefined);
+
+  function resolveCanvasId() {
+    const canvasId = getCanvasId?.();
+    if (!canvasId) throw new Error("当前画布尚未加载");
+    return canvasId;
+  }
 
   function getWorkspaceFiles() {
     if (!createFiles) throw new Error("当前画布未提供工作区文件能力");
     return createFiles();
   }
 
-  function uploadFile(nodeId: string, file: File) {
+  function uploadFile(nodeId: string, file: File, kind?: MediaKind) {
     // ACT: 多步上传共用开始时的工作区，避免切换项目后写入另一目录。
-    return uploadNodeFile(getWorkspaceFiles(), nodeId, file);
+    return uploadNodeFile(getWorkspaceFiles(), nodeId, file, { canvasId: resolveCanvasId(), kind });
+  }
+
+  /** 新布局下节点资产分散在文本目录与三种媒体目录，删除时全部清理。 */
+  function nodeAssetDirectories(nodeId: string) {
+    const canvasId = resolveCanvasId();
+    return [
+      nodeTextDirectory(canvasId, nodeId),
+      nodeMediaDirectory(canvasId, nodeId, "image"),
+      nodeMediaDirectory(canvasId, nodeId, "audio"),
+      nodeMediaDirectory(canvasId, nodeId, "video"),
+    ];
   }
 
   async function removeNodeFiles(nodeId: string) {
-    const directory = getNodeDirectory(nodeId);
     // ACT: 支持撤销的画布保留节点素材，不随节点删除物理文件。
     if (retainNodeFiles) return;
-    await getWorkspaceFiles().remove(directory, true).catch((error: { response?: { data?: { data?: { code?: string } } } }) => {
-      if (error.response?.data?.data?.code !== "ENOENT") throw error;
-    });
+    const files = getWorkspaceFiles();
+    // 同时清理旧布局目录，兼容尚未迁移的项目。
+    for (const directory of [...nodeAssetDirectories(nodeId), getNodeDirectory(nodeId)]) {
+      await files.remove(directory, true).catch((error: { response?: { data?: { data?: { code?: string } } } }) => {
+        if (error.response?.data?.data?.code !== "ENOENT") throw error;
+      });
+    }
   }
 
   function useFileUrl(file: MaybeRefOrGetter<NodeMediaValue | undefined>, onError: (error: unknown) => void) {
@@ -95,5 +133,15 @@ export function useNodeFiles() {
     return fileUrl;
   }
 
-  return { getWorkspaceFiles, uploadFile, removeNodeFiles, useFileUrl, pickAsset, pickAssets };
+  /** 节点媒体输出目录：`资产/<画布名>/<类型>/<nodeId>` */
+  function nodeMediaOutputDirectory(nodeId: string, kind: MediaKind) {
+    return nodeMediaDirectory(resolveCanvasId(), nodeId, kind);
+  }
+
+  /** 节点文本目录：`资产/<画布名>/<nodeId>` */
+  function nodeTextOutputDirectory(nodeId: string) {
+    return nodeTextDirectory(resolveCanvasId(), nodeId);
+  }
+
+  return { getWorkspaceFiles, uploadFile, removeNodeFiles, useFileUrl, pickAsset, pickAssets, resolveCanvasId, nodeMediaOutputDirectory, nodeTextOutputDirectory };
 }

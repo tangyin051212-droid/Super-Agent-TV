@@ -632,7 +632,7 @@ onBeforeUnmount(() => { lifetime.abort(new Error("编辑器已关闭")); editor.
       overflow: auto;
       background: transparent;
       color: var(--el-text-color-primary);
-      font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
+      font-family: var(--ui-code-font-family, ui-monospace, SFMono-Regular, Consolas, monospace);
       font-size: 14px;
       line-height: 24px;
       tab-size: 2;
@@ -767,7 +767,7 @@ onBeforeUnmount(() => { lifetime.abort(new Error("编辑器已关闭")); editor.
           padding: 2px 5px;
           border-radius: 4px;
           background: var(--el-fill-color);
-          font-family: monospace;
+          font-family: var(--ui-code-font-family, monospace);
           font-size: 0.9em;
         }
         pre {

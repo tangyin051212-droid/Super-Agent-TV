@@ -3,6 +3,7 @@
     v-bind="nodeProps"
     :titleDetail="resolution"
     :processing="nodeProcessing"
+    :progress="running ? displayProgress : actions?.processing ? { stage: 'preparing', text: actions.processingText || '正在分离音频', indeterminate: true, elapsedSec: actions.processingElapsedSec || 0 } : null"
     v-model:bottomVisible="node.selected"
     :topVisible="node.selected"
     topWidth="max-content"
@@ -45,6 +46,11 @@
         @loadedmetadata="resizeVideo" />
       <div v-else class="videoEmpty" role="img" aria-label="暂无生成视频">
         <icon-camera-ai :size="48" stroke="1.25" aria-hidden="true" />
+        <div v-if="!generating && !deleting" class="emptyActions">
+          <el-button class="nodrag nopan" :icon="IconUpload" text :loading="uploading" title="上传视频" aria-label="上传视频" @dblclick.stop @click.stop="fileInput?.click()">上传</el-button>
+          <el-button v-if="files.pickAsset" class="nodrag nopan" :icon="IconFolder" text :disabled="uploading" title="从素材库选择视频" aria-label="从素材库选择视频" @dblclick.stop @click.stop="selectAsset">从素材库选择</el-button>
+        </div>
+        <input ref="fileInput" class="fileInput" type="file" accept="video/*" aria-label="选择视频" :disabled="uploading || generating || deleting" @change="uploadVideo" />
       </div>
     </mediaNodePreview>
     <template #bottom>
@@ -83,7 +89,7 @@
         <promptInput v-if="!data.retake || (sourceFile && trackClips.length)" v-model="editorModel" :text="data.retake ? combinedPromptText : data.prompt" @update:text="value => { if (!data.retake) data.prompt = value; }" :references="promptReferences" :materials="materialMentions" :selectMaterial="selectMaterialReference" :selectAsset="selectAssetReference" expandable />
         <div class="promptFooter">
           <modelSelect
-            :empty="!models.length"
+            :empty="!visibleModels.length"
             :modelValue="selectedModel ? data.model : ''"
             class="modelSelect"
             filterable
@@ -91,7 +97,7 @@
             :disabled="generating || deleting"
             placeholder="选择模型"
             aria-label="生成模型"
-            noDataText="请先在设置中添加视频模型"
+            :noDataText="noModelText"
             placement="top-start"
             @update:modelValue="selectModel"
             @visibleChange="(visible: boolean) => visible && loadModels().catch((error) => showNodeError(error, '模型读取失败'))">
@@ -116,6 +122,7 @@
             v-model:other="data.other"
             :ratios="ratioOptions"
             :retake="data.retake"
+            :matchedModes="matchingModes"
             :model="selectedModel"
             :disabled="generating || deleting || !selectedModel" />
           <div class="generationActions">
@@ -140,9 +147,11 @@
 import mediaNodePreview from "@toonflow/node-shared/mediaNodePreview";
 import { computed, nextTick, onMounted, onScopeDispose, ref, shallowRef, watch } from "vue";
 import { ElButton, ElCard, ElOption, ElOptionGroup, ElDropdown, ElDropdownMenu, ElDropdownItem } from "element-plus";
-import { IconCameraAi, IconSparkles, IconArrowUp, IconPlayerStop, IconPlayerPlay, IconPlayerPause, IconTrash, IconTransfer, IconMusic, IconLayersSubtract, IconScissors, IconMovie, IconPhotoScan, IconPlayerSkipBack, IconPlayerSkipForward } from "@tabler/icons-vue";
+import { IconCameraAi, IconSparkles, IconArrowUp, IconPlayerStop, IconPlayerPlay, IconPlayerPause, IconTrash, IconTransfer, IconMusic, IconLayersSubtract, IconScissors, IconMovie, IconPhotoScan, IconPlayerSkipBack, IconPlayerSkipForward, IconUpload, IconFolder } from "@tabler/icons-vue";
 import { findNodeModel, getNodeModelIdentity, getNodeModelKey, nodeSkeleton, nodeTools, useNode, useNodeModelMemory, useNodeModelSelection, z, type NodeMediaModel, type NodeMediaResult, type NodeVideoRequest, type NodeHandle } from "@toonflow/nodes-scaffold/runtime";
 import { groupNodeModels } from "@toonflow/node-shared/groupNodeModels";
+import { compatibleModels, matchingModes as computeMatchingModes, noCompatibleModelText, type ReferenceCounts } from "@toonflow/node-shared/modelCompatibility";
+import { defaultMediaRatio, defaultVideoDuration, defaultVideoResolution, pickDuration, pickRatio, pickResolution, readMediaAspect } from "@toonflow/node-shared/smartMediaDefaults";
 import { getVideoRatios } from "@toonflow/providers";
 import modelLabel from "@toonflow/node-shared/modelLabel";
 import modelSelect from "@toonflow/node-shared/modelSelect";
@@ -173,7 +182,7 @@ defineOptions({
   ] satisfies NodeHandle[],
 });
 const { id, node, nodeProps, nodeEvent, outputs, files, ai, ffmpeg, updateNodeInternals } = useNode({
-  label: "视频生成",
+  label: "视频",
   onModelsChanged: () => void refreshProviderModels(),
 });
 type PromptModel = NonNullable<InstanceType<typeof promptInput>["$props"]["modelValue"]>;
@@ -191,10 +200,11 @@ if (data.value.retake) {
 data.value.prompt ??= "";
 data.value.promptModel ??= [];
 data.value.model ??= "";
-data.value.resolution ??= "";
+data.value.resolution ??= defaultVideoResolution;
 data.value.mode ??= "";
 data.value.generateAudio ??= true;
-data.value.ratio ??= "9:16";
+data.value.ratio ??= defaultMediaRatio;
+data.value.duration ??= defaultVideoDuration;
 data.value.other ??= {};
 const { refList, referenceMentions, materialMentions, selectMaterialReference, selectAssetReference, setReferencePreview, removeReference } = useNodeReferences();
 const models = shallowRef<NodeMediaModel[]>([]);
@@ -207,6 +217,7 @@ const player = ref<InstanceType<typeof videoPlayer>>();
 const actions = ref<InstanceType<typeof videoActions>>();
 const videoAspect = ref(0);
 const resolution = ref("");
+const fileInput = ref<HTMLInputElement>();
 const sourceFile = computed(() => {
   if (!data.value.retake) return;
   const videos = refList.value.filter(item => item.dataType === "VIDEO");
@@ -428,19 +439,12 @@ const mediaCounts = computed(() => ({
   audio: refList.value.filter((item) => item.dataType === "AUDIO").length,
 }));
 const matchingModes = computed(() => getMatchingModes(selectedModel.value));
+// 只展示与当前引用组合兼容的模型：纯文生视频模型在接入参考素材后隐藏，需要参考图的模型在无素材时隐藏。
+const visibleModels = computed(() => compatibleModels(models.value, mediaCounts.value, "video"));
+const noModelText = computed(() => models.value.length ? noCompatibleModelText(mediaCounts.value) || "请先在设置中添加视频模型" : "请先在设置中添加视频模型");
 
-function getMatchingModes(choice?: NodeMediaModel) {
-  return (choice?.mode ?? []).filter((mode) => {
-    const { image, video, audio } = mediaCounts.value;
-    if (Array.isArray(mode)) return image + video + audio > 0 && Object.entries(mediaCounts.value).every(([type, count]) =>
-      count <= Number(mode.find((item) => item.startsWith(`${type}Reference:`))?.split(":")[1] ?? 0)
-    );
-    if (mode === "text") return image + video + audio === 0;
-    if (video || audio) return false;
-    if (mode === "singleImage") return image === 1;
-    if (mode === "startEndRequired") return image === 2;
-    return ["endFrameOptional", "startFrameOptional"].includes(mode) && image >= 1 && image <= 2;
-  });
+function getMatchingModes(choice?: NodeMediaModel): NonNullable<NodeVideoRequest["mode"]>[] {
+  return computeMatchingModes(choice, mediaCounts.value, "video") as NonNullable<NodeVideoRequest["mode"]>[];
 }
 
 function getDurations(choice: NodeMediaModel) {
@@ -461,11 +465,6 @@ function getResolutions(choice: NodeMediaModel, duration?: number) {
     .sort((left, right) => (Number.parseFloat(left) || Infinity) - (Number.parseFloat(right) || Infinity));
 }
 
-function selectRatio(ratios: string[], current: string) {
-  if (ratios.includes(current)) return current;
-  return ratios.includes("9:16") ? "9:16" : ratios[0] ?? "";
-}
-
 // 重拍片段要拼回原片，比例跟随原视频，取模型支持的最接近比例。
 function sourceRatio(ratios: string[]) {
   if (!sourceAspect.value) return;
@@ -476,28 +475,58 @@ function sourceRatio(ratios: string[]) {
   return ratios.filter(ratio => Number.isFinite(distance(ratio))).sort((left, right) => distance(left) - distance(right))[0];
 }
 
-// ACT: 引用改变时只替换不适用的模式；普通媒体优先作为参考，避免自动变成首尾帧。
+// ACT: 已选模式仍适用时保留。ComfyUI 接入单张图时默认走首帧图生视频。
 watch([selectedModel, matchingModes, () => data.value.mode], ([choice, matches]) => {
   if (!choice || matches.some((item) => JSON.stringify(item) === data.value.mode)) return;
   const modes = choice.mode ?? [];
-  const mode = matches.find(Array.isArray) ?? matches.find((item) => item === "singleImage")
+  const counts = mediaCounts.value;
+  const singleImageMode = choice.providerId === "comfyui" && counts.image === 1 && !counts.video && !counts.audio
+    ? matches.find(item => item === "endFrameOptional") ?? matches.find(item => item === "singleImage")
+    : undefined;
+  const mode = singleImageMode ?? matches.find(Array.isArray) ?? matches.find((item) => item === "singleImage")
     ?? matches.find((item) => item === "endFrameOptional") ?? matches[0]
     ?? modes.find((item) => JSON.stringify(item) === data.value.mode) ?? modes.find(Array.isArray) ?? modes[0];
   data.value.mode = mode === undefined ? "" : JSON.stringify(mode);
 }, { flush: "sync" });
+// 参考图（首帧/参考图）决定出图比例；没有参考图时默认 16:9，时长默认 5 秒，分辨率默认 720P。
+const referenceImage = computed(() => {
+  const first = refList.value.find(item => item.dataType === "IMAGE" && item.value?.url);
+  return first?.dataType === "IMAGE" ? first.value : undefined;
+});
+const referenceImageUrl = files.useFileUrl(referenceImage, () => {});
+const referenceAspect = ref(0);
+let aspectRequest = 0;
+watch(referenceImageUrl, async url => {
+  const request = ++aspectRequest;
+  const reference = referenceImage.value;
+  if (!url || !reference) {
+    referenceAspect.value = 0;
+    return;
+  }
+  const aspect = await readMediaAspect({ url, mimeType: reference.mimeType });
+  if (request === aspectRequest) referenceAspect.value = aspect ?? 0;
+}, { immediate: true, flush: "post" });
 // ACT: 参数在节点内归一化，未选中、未挂载底部设置时也可由 Agent 直接生成。
-watch([selectedModel, () => data.value.duration, () => data.value.resolution, () => data.value.ratio, clipLength, sourceAspect], ([choice]) => {
+watch([selectedModel, () => data.value.duration, () => data.value.resolution, () => data.value.ratio, clipLength, sourceAspect, referenceAspect], ([choice]) => {
   if (!choice) return;
   const durations = getDurations(choice);
   // 重拍的时长跟随当前片段，只用来筛选可选的分辨率和比例。
   if (data.value.retake) data.value.duration = requestDuration(clipLength.value, choice) ?? durations[0];
-  else if (!durations.includes(data.value.duration!)) data.value.duration = durations[0];
+  else if (!durations.includes(data.value.duration!)) data.value.duration = pickDuration(durations);
   const resolutions = getResolutions(choice, data.value.duration);
-  if (!resolutions.includes(data.value.resolution)) data.value.resolution = resolutions[0] ?? "";
-  data.value.ratio = (data.value.retake && sourceRatio(ratioOptions.value)) || selectRatio(ratioOptions.value, data.value.ratio);
+  if (!resolutions.includes(data.value.resolution)) data.value.resolution = pickResolution(resolutions);
+  data.value.ratio = (data.value.retake && sourceRatio(ratioOptions.value))
+    || pickRatio(referenceAspect.value || sourceAspect.value, ratioOptions.value, data.value.ratio);
   if (choice.audio !== "optional") data.value.generateAudio = choice.audio === true;
 }, { flush: "sync" });
-const modelGroups = computed(() => groupNodeModels(models.value));
+const modelGroups = computed(() => groupNodeModels(visibleModels.value));
+// 引用变化导致当前模型不再兼容时，自动切到第一个兼容模型，避免保留不可用的选择。
+watch(visibleModels, list => {
+  if (!data.value.model || !models.value.length) return;
+  if (findNodeModel(list, data.value.model)) return;
+  const fallback = findNodeModel(list, modelMemory.get()) ?? list[0];
+  data.value.model = fallback ? getNodeModelKey(fallback) : "";
+}, { flush: "sync" });
 function getGenerationPrompt(prompt: string, references = refList.value) {
   return [
     prompt.trim(),
@@ -542,12 +571,20 @@ const generationState = useNodeGeneration(outputs, () => generationController?.a
     return clips.every(clip => typeof clip?.source === "string") ? applyRetake(results, clips as RetakeRecovery[], signal) : Promise.resolve(results[0] ?? []);
   },
 });
-const { generating, running, costBlocked, pendingRecovery, cancelling } = generationState;
+const { generating, running, progress, costBlocked, pendingRecovery, cancelling } = generationState;
 // 重拍从点击开始到拼接完成都遮罩节点并说明当前阶段；遮罩时底部面板隐藏，改由标题栏停止。
 const retakeStage = ref("");
 watch(generating, value => { if (!value) retakeStage.value = ""; });
+// 重拍与普通生成统一走进度圆环；重拍时把截取/拼接阶段作为说明文字。
+const displayProgress = computed(() => {
+  if (!progress.value) return null;
+  if (!data.value.retake || !retakeStage.value) return progress.value;
+  return { ...progress.value, detail: [retakeStage.value, progress.value.detail].filter(Boolean).join(" · ") };
+});
 const nodeProcessing = computed(() => !data.value.retake || !generating.value ? running.value || uploading.value : {
-  text: retakeStage.value || "正在重拍片段…",
+  text: retakeStage.value
+    ? (progress.value ? `${retakeStage.value} · ${progress.value.text}` : retakeStage.value)
+    : (progress.value?.text || "正在重拍片段…"),
   cancelling: cancelling.value,
   cancel: () => void generationState.cancel().catch(error => showNodeError(error, "停止生成失败")),
 });
@@ -586,7 +623,7 @@ function getGenerationInput(prompt: string, duration = data.value.duration): Omi
     ratio: data.value.ratio || undefined,
     generateAudio: choice.audio === "optional" ? data.value.generateAudio : choice.audio,
     other: Object.keys(data.value.other).length ? { ...data.value.other } : undefined,
-    outputDirectory: `assets/${id}`,
+    outputDirectory: files.nodeMediaOutputDirectory(id, "video"),
     images: frameMode.value ? undefined : images,
     firstFrame,
     lastFrame,
@@ -659,6 +696,18 @@ async function refreshProviderModels(event?: Event) {
   }
 }
 
+function uploadVideo(event: Event) {
+  const input = event.target as HTMLInputElement;
+  const file = input.files?.[0];
+  input.value = "";
+  if (file) void setVideoFile(file);
+}
+
+async function selectAsset() {
+  const file = await files.pickAsset?.("video");
+  if (file) await setVideoFile(file);
+}
+
 async function setVideoFile(file: File, canCommit?: () => boolean): Promise<string | void> {
   if (canCommit && !canCommit()) return;
   if (actions.value?.processing || generating.value || deleting.value || uploading.value || disposed) return;
@@ -692,7 +741,7 @@ function loadModels() {
     models.value = items.filter(item => item.type === "video" && (!data.value.retake || (item.providerId.toLowerCase() === "toonflow" && item.modelId === "Seedance 2.5")));
     // ACT: 只给空配置选默认模型（优先上次手动选择的），保留暂时不可用的旧选择及其参数。
     if (!data.value.model || (data.value.retake && !findNodeModel(models.value, data.value.model))) {
-      const choice = findNodeModel(models.value, modelMemory.get()) ?? modelGroups.value[0]?.models[0];
+      const choice = findNodeModel(visibleModels.value, modelMemory.get()) ?? modelGroups.value[0]?.models[0];
       data.value.model = choice ? getNodeModelKey(choice) : "";
     }
   }).finally(() => {
@@ -747,12 +796,12 @@ async function startGeneration() {
     retakeStage.value = `正在截取 ${retake.clips.length} 个片段…`;
     const workspace = files.getWorkspaceFiles();
     const engine = await ffmpeg(controller.signal);
-    for (const path of ["assets", `assets/${id}`]) {
+    for (const path of files.nodeMediaOutputDirectory(id, "video").split("/").map((_, index, all) => all.slice(0, index + 1).join("/"))) {
       await workspace.mkdir(path).catch(error => { if (error?.response?.data?.data?.code !== "EEXIST") throw error; });
     }
     const items: { input: NodeVideoRequest; recoveryData: RetakeRecovery }[] = [];
     for (const [index, clip] of retake.clips.entries()) {
-      const videoPath = `assets/${id}/retake${crypto.randomUUID()}.mp4`;
+      const videoPath = `${files.nodeMediaOutputDirectory(id, "video")}/retake${crypto.randomUUID()}.mp4`;
       const duration = inputs[index]!.duration!;
       await processVideo(engine, retake.source, { action: "trim", videoPath, ...clip, stretchTo: duration }, controller.signal);
       items.push({ input: { ...inputs[index]!, videos: [{ path: videoPath, mimeType: "video/mp4" }], directory }, recoveryData: { source: retake.source, ...clip, duration } });
@@ -776,7 +825,7 @@ async function applyRetake(results: NodeMediaResult[][], clips: RetakeRecovery[]
     if (result?.mediaType !== "video") throw new Error("供应商未返回视频");
     return { ...clips[index]!, path: result.path };
   });
-  const videoPath = `assets/${id}/retake${crypto.randomUUID()}.mp4`;
+  const videoPath = `${files.nodeMediaOutputDirectory(id, "video")}/retake${crypto.randomUUID()}.mp4`;
   retakeStage.value = "正在拼接视频…";
   await spliceVideo(await ffmpeg(signal), clips[0]!.source, replacements, videoPath, signal);
   return [{ mediaType: "video", path: videoPath, mimeType: "video/mp4" }];
@@ -818,11 +867,34 @@ function getConfig() {
       generateAudio: data.value.generateAudio,
       other: data.value.other,
     },
-    models: models.value,
+    models: visibleModels.value,
     ratios: ratioOptions.value,
     matchingModes: matchingModes.value,
   };
 }
+
+nodeTools.register({
+  name: "setVideo",
+  description: "选择工作区内已有的视频文件作为此节点的输出，path 使用工作区相对路径；与 setPrompt、generateVideo 共用同一节点",
+  parameters: z.strictObject({
+    path: z.string().min(1).max(4096),
+    mimeType: z.string().regex(/^video\/[a-zA-Z0-9.+-]+$/),
+  }),
+  async execute({ path, mimeType }, { signal }) {
+    signal?.throwIfAborted();
+    if (generating.value || deleting.value || uploading.value || actions.value?.processing) throw new Error("视频处理中，请稍后重试");
+    uploading.value = true;
+    try {
+      const content = await files.getWorkspaceFiles().read(path);
+      signal?.throwIfAborted();
+      if (!content.byteLength || content.byteLength > 100 * 1024 * 1024) throw new Error("视频不能为空且不能超过 100 MB");
+      outputs.value.video = { dataType: "VIDEO", value: { url: path, mimeType } };
+      return outputs.value.video;
+    } finally {
+      uploading.value = false;
+    }
+  },
+});
 
 nodeTools.register({
   name: "getConfig",
@@ -860,13 +932,13 @@ nodeTools.register({
     if (!choice) throw new Error("请选择 getConfig 返回的有效视频模型");
     const durations = getDurations(choice);
     if (args.duration !== undefined && !durations.includes(args.duration)) throw new Error(`当前模型不支持时长 ${args.duration}，可选：${durations.join("、")}`);
-    const duration = args.duration ?? (durations.includes(data.value.duration!) ? data.value.duration : durations[0]);
+    const duration = args.duration ?? (durations.includes(data.value.duration!) ? data.value.duration : pickDuration(durations));
     const resolutions = getResolutions(choice, duration);
     if (args.resolution !== undefined && !resolutions.includes(args.resolution)) throw new Error(`当前时长不支持分辨率 ${args.resolution}，可选：${resolutions.join("、")}`);
-    const resolution = args.resolution ?? (resolutions.includes(data.value.resolution) ? data.value.resolution : resolutions[0] ?? "");
+    const resolution = args.resolution ?? (resolutions.includes(data.value.resolution) ? data.value.resolution : pickResolution(resolutions));
     const ratios = getVideoRatios(choice.durationResolutionMap, duration, resolution);
     if (args.ratio !== undefined && !ratios.includes(args.ratio)) throw new Error(`当前模型不支持比例 ${args.ratio}，可选：${ratios.join("、")}`);
-    const ratio = args.ratio ?? selectRatio(ratios, data.value.ratio);
+    const ratio = args.ratio ?? pickRatio(referenceAspect.value || sourceAspect.value, ratios, data.value.ratio);
     if (args.mode !== undefined && !getMatchingModes(choice).some((item) => JSON.stringify(item) === JSON.stringify(args.mode))) throw new Error("所选模式不受当前模型支持或不适用于当前引用，请根据模型能力及已连接素材选择");
     if (args.generateAudio !== undefined && choice.audio !== "optional" && args.generateAudio !== (choice.audio === true)) throw new Error("当前模型不支持切换声音，请查看 getConfig 返回的 audio 能力");
     const other = getModelFormValues(choice, choice === selectedModel.value ? data.value.other : {}, args.other);
@@ -925,8 +997,22 @@ nodeTools.register({
   .videoEmpty {
     display: grid;
     place-items: center;
+    gap: 8px;
     min-height: 144px;
     color: var(--el-text-color-placeholder);
+  }
+
+  .fileInput {
+    display: none;
+  }
+
+  .emptyActions {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 4px;
+
+    .el-button { margin: 0; }
   }
 
 }

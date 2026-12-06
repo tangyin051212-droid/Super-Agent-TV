@@ -32,7 +32,8 @@
     "dompurify": "3.4.16"
   },
   "dependencies": {
-    "@tabler/icons-vue": "^3.46.0"
+    "@tabler/icons-vue": "^3.46.0",
+    "@toonflow/asset-paths": "workspace:*"
   },
   "devDependencies": {
     "@toonflow/node-shared": "workspace:*",

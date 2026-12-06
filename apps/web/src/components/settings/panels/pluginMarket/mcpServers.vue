@@ -480,7 +480,7 @@ async function removeServer(server: McpServerConfig) {
     .el-select { width: 100%; }
     .codeInput {
       :deep(.el-input__inner), :deep(.el-textarea__inner) {
-        font-family: "Cascadia Code", "SFMono-Regular", Consolas, monospace;
+        font-family: var(--ui-code-font-family, "Cascadia Code", "SFMono-Regular", Consolas, monospace);
         font-size: 13px;
         line-height: 1.6;
       }

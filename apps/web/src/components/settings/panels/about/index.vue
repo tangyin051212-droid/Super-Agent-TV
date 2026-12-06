@@ -1,7 +1,7 @@
 <template>
   <div class="about">
     <div class="brand">
-      <div class="brandMark"><img class="brandLogo" :src="logoUrl" alt="Toonflow Logo" /></div>
+      <div class="brandMark"><img class="brandLogo" :src="brandLogoUrl" alt="Toonflow Logo" /></div>
       <div class="brandInfo">
         <h3>Toonflow</h3>
         <div class="brandMeta">
@@ -237,7 +237,7 @@ import {
   IconBrandWechat,
   IconQrcode,
 } from "@tabler/icons-vue";
-import logoUrl from "@toonflow/assets/logo.svg";
+import { brandLogoUrl } from "@/lib/appearance";
 import type { Sponsor } from "@toonflow/server/channel";
 import http from "@/lib/http";
 import { saveSettings } from "@/stores/settings";
@@ -412,6 +412,11 @@ async function runUpdate(nextAction: "read" | "check" | "download" | "apply") {
       height: 60px;
       border-radius: calc(var(--ui-radius) * 1.5);
       background: var(--el-fill-color-light);
+
+      html.warm & {
+        background: #f3e7dc;
+        border: 1px solid #e1cebd;
+      }
 
       .brandLogo {
         width: 42px;

@@ -8,32 +8,38 @@
       </el-button>
     </template>
     <div class="generationSettings nodrag nopan nowheel" @pointerdown.stop @mousedown.stop @dblclick.stop @keydown.stop @wheel.stop>
-      <div v-if="modes.length" class="sectionLabel">生成模式</div>
-      <el-select v-if="modes.length" v-model="mode" :disabled="disabled" :teleported="false" aria-label="视频生成模式">
-        <el-option v-for="item in modes" :key="item.value" :value="item.value" :label="item.label" />
+      <div v-if="visibleModes.length" class="sectionLabel">生成模式</div>
+      <el-select v-if="visibleModes.length" v-model="mode" :disabled="disabled" :teleported="false" aria-label="视频生成模式">
+        <el-option v-for="item in visibleModes" :key="item.value" :value="item.value" :label="item.label" />
       </el-select>
       <div v-if="durations.length || resolutions.length" class="outputOptions">
         <div v-if="durations.length" class="outputField">
           <div class="sectionLabel">时长</div>
-          <el-select v-model="duration" :disabled="disabled" :teleported="false" aria-label="视频时长">
+          <el-select v-if="durations.length > 1" v-model="duration" :disabled="disabled" :teleported="false" aria-label="视频时长">
             <el-option v-for="item in durations" :key="item" :value="item" :label="`${item}秒`" />
           </el-select>
+          <div v-else class="fixedValue">{{ durations[0] }}秒</div>
         </div>
         <div v-if="resolutions.length" class="outputField">
           <div class="sectionLabel">分辨率</div>
-          <el-select v-model="resolution" :disabled="disabled" :teleported="false" aria-label="视频分辨率">
+          <el-select v-if="resolutions.length > 1" v-model="resolution" :disabled="disabled" :teleported="false" aria-label="视频分辨率">
             <el-option v-for="item in resolutions" :key="item" :value="item" :label="item" />
           </el-select>
+          <div v-else class="fixedValue">{{ resolutions[0] }}</div>
         </div>
       </div>
-      <div v-if="ratios.length && !retake" class="sectionLabel">视频比例</div>
-      <div v-if="ratios.length && !retake" class="ratioOptions" role="group" aria-label="视频比例">
+      <div v-if="ratios.length > 1 && !retake" class="sectionLabel">视频比例</div>
+      <div v-if="ratios.length > 1 && !retake" class="ratioOptions" role="group" aria-label="视频比例">
         <el-button v-for="item in ratios" :key="item" class="ratioButton" :disabled="disabled" :aria-label="`比例 ${item}`" :aria-pressed="ratio === item" @click="ratio = item">
           <span class="ratioContent">
             <span class="ratioShape" :style="ratioStyle(item)" aria-hidden="true" />
             <span>{{ item }}</span>
           </span>
         </el-button>
+      </div>
+      <div v-else-if="ratios.length === 1 && !retake" class="singleRatio">
+        <span class="sectionLabel">视频比例</span>
+        <span class="fixedValue">{{ ratios[0] }}</span>
       </div>
       <div v-if="model?.audio === 'optional'" class="audioOption">
         <span class="sectionLabel">生成音频</span>
@@ -52,7 +58,7 @@ import type { NodeMediaModel } from "@toonflow/nodes-scaffold/runtime";
 import modelForm from "@toonflow/node-shared/modelForm";
 
 // 片段重拍的时长由选区决定、比例跟随原视频，不提供这两项选择。
-const props = defineProps<{ model?: NodeMediaModel; disabled?: boolean; ratios: string[]; retake?: boolean }>();
+const props = defineProps<{ model?: NodeMediaModel; disabled?: boolean; ratios: string[]; retake?: boolean; matchedModes?: (string | string[])[] }>();
 const settingsVisible = ref(false);
 const duration = defineModel<number | undefined>("duration", { required: true });
 const resolution = defineModel<string>("resolution", { required: true });
@@ -63,10 +69,12 @@ const other = defineModel<Record<string, unknown>>("other", { required: true });
 const modeLabels: Record<string, string> = {
   text: "文生视频", singleImage: "单图参考", startEndRequired: "首尾帧必填", endFrameOptional: "尾帧可选", startFrameOptional: "首帧可选",
 };
-const modes = computed(() => (props.model?.mode ?? []).map(item => ({
+const modes = computed(() => (props.matchedModes ?? props.model?.mode ?? []).map(item => ({
   value: JSON.stringify(item),
   label: Array.isArray(item) ? "混合参考" : modeLabels[item] ?? item,
 })));
+// 只剩一种可选模式时隐藏模式选择：单一能力模型不应该给用户一个没有意义的下拉框。
+const visibleModes = computed(() => modes.value.length > 1 ? modes.value : []);
 const mappings = computed(() => props.model?.durationResolutionMap ?? []);
 const durations = computed(() => props.retake ? [] : [...new Set(mappings.value.flatMap(item => item.duration))].sort((a, b) => a - b));
 const resolutions = computed(() => resolutionsFor(duration.value));
@@ -152,6 +160,22 @@ function ratioStyle(value: string) {
     align-items: center;
     justify-content: space-between;
     margin-top: 14px;
+    .sectionLabel { margin: 0; }
+  }
+
+  .fixedValue {
+    padding: 8px 12px;
+    border: 1px solid var(--el-border-color-lighter);
+    border-radius: var(--el-border-radius-base);
+    background: var(--el-fill-color-light);
+    color: var(--el-text-color-regular);
+    font-size: 12px;
+  }
+
+  .singleRatio {
+    display: flex;
+    align-items: center;
+    gap: 10px;
     .sectionLabel { margin: 0; }
   }
 }

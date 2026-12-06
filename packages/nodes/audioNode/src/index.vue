@@ -2,6 +2,7 @@
   <nodeSkeleton
     v-bind="nodeProps"
     :processing="task"
+    :progress="displayProgress"
     :topVisible="node.selected && !task"
     topWidth="max-content"
     :downloadUrl="outputFile ? previewUrl : ''"
@@ -68,6 +69,7 @@ import { useAudioTranscription } from "@toonflow/node-shared/useAudioTranscripti
 import { getMediaMimeType } from "@toonflow/node-shared/mediaTypes";
 import { isPcmMimeType, type PcmOptions } from "@toonflow/node-shared/pcmPreview";
 import { useMediaToolResult } from "@toonflow/node-shared/mediaTools";
+import { useToolProgress, useEstimatedProgress } from "@toonflow/node-shared/useToolProgress";
 import audioPlayer from "./components/audioPlayer.vue";
 import audioActions from "./components/audioActions.vue";
 import mediaToolMenu from "@toonflow/node-shared/mediaToolMenu";
@@ -93,6 +95,12 @@ const previewFile = computed(() => outputFile.value ?? (preview.value && !isPcmM
 const pcmOptions = ref<Partial<PcmOptions>>({});
 watch(() => outputFile.value?.url, () => { pcmOptions.value = {}; }, { flush: "sync" });
 const { processing: transcribing, transcribe, cancel: cancelTranscription, cancelAndWait: cancelTranscriptionAndWait } = useAudioTranscription(outputFile);
+// 音频节点各模式的加载进度圆环：处理结果任务 > 本地工具处理 > 语音转文字。
+const { progress: taskProgress } = useToolProgress(task);
+const { progress: transcribeProgress } = useEstimatedProgress(transcribing, "正在语音转文字", 15);
+const localProcessing = computed(() => !!actions.value?.processing && !task.value);
+const { progress: localProgress } = useEstimatedProgress(localProcessing, "正在处理音频");
+const displayProgress = computed(() => taskProgress.value ?? localProgress.value ?? transcribeProgress.value);
 const previewUrl = files.useFileUrl(
   previewFile,
   (error) => showError(error, "音频读取失败")

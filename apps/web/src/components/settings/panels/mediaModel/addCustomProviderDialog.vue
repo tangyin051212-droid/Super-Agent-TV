@@ -398,7 +398,7 @@ async function copyPrompt() {
         height: min(28dvh, 240px);
         min-height: 140px;
         padding: 12px;
-        font-family: "Cascadia Code", "SFMono-Regular", Consolas, monospace;
+        font-family: var(--ui-code-font-family, "Cascadia Code", "SFMono-Regular", Consolas, monospace);
         font-size: 13px;
         line-height: 1.7;
       }

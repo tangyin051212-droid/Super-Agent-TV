@@ -33,7 +33,7 @@ export function getCanvasFileType(file: Pick<File, "name" | "type">) {
   const mimeType = !fileType || fileType === "application/octet-stream" ? fileMimeTypes[extension] ?? fileType : fileType;
   const kind = mimeType.startsWith("image/") ? "image" : mimeType.startsWith("audio/") ? "audio" : mimeType.startsWith("video/") ? "video"
     : mimeType.startsWith("text/") || /^application\/(json|xml|javascript|x-ndjson)$/.test(mimeType) ? "text" : undefined;
-  return { mimeType, kind, type: kind ? `remote-${kind}Node` : undefined };
+  return { mimeType, kind, type: kind ? kind === "audio" ? "remote-audioGenerationNode" : `remote-${kind}Node` : undefined };
 }
 
 function clipboardMediaName(type: string, index: number) {
@@ -120,7 +120,7 @@ export async function importCanvasFiles(droppedFiles: File[], position: { x: num
         output = { dataType: kind === "image" ? "IMAGE" : kind === "audio" ? "AUDIO" : "VIDEO", value: { url: copiedPath, mimeType } };
       }
       signal.throwIfAborted();
-      flow.addNodes({ id, type, position: { x: position.x + index * 32, y: position.y + index * 32 },
+      flow.addNodes({ id, type, position: { x: position.x + index * 32, y: position.y + index * 32 }, style: { width: "440px", height: "272px" },
         data: kind === "text" ? { label: file.name, textSnapshot } : { label: file.name, outputs: { [kind]: output } } });
       importedIds.push(id);
     } catch (error) {

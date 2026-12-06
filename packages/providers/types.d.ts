@@ -42,11 +42,25 @@ type ProviderTaskValue = null | boolean | number | string | ProviderTaskValue[] 
 /** 可持久化的恢复数据；不得包含密钥、请求凭据、二进制或运行时对象。 */
 type ProviderTaskData = { [key: string]: ProviderTaskValue };
 
+type ProviderProgressStage = "preparing" | "submitting" | "queued" | "generating" | "downloading" | "saving";
+
+interface ProviderProgress {
+  stage: ProviderProgressStage;
+  /** 0–100 的完成百分比；未知时可省略，由宿主按阶段平滑展示。 */
+  percent?: number;
+  /** 面向用户的中文阶段文案，如 "正在提交"、"正在排队"、"生成中"。 */
+  message?: string;
+  /** true 表示上游返回了精确百分比，前端直接按该数值展示。 */
+  exact?: boolean;
+}
+
 interface ProviderContext<TConfig = Record<string, unknown>> {
   config: TConfig;
   signal?: AbortSignal;
   /** 异步任务接单后立即等待保存；旧宿主缺省此能力，使用可选链调用。 */
   saveTaskData?: (data: ProviderTaskData) => Promise<void>;
+  /** 上报生成阶段与实时进度（仅内存同步给前端展示，不落盘）。 */
+  reportProgress?: (progress: ProviderProgress) => void;
   /** 宿主直接注入工具，供应商无需 import；FFmpeg 为按需安装的插件能力。 */
   tool: ProviderTools;
 }
@@ -87,10 +101,68 @@ interface FfmpegRequiredError extends Error {
   status: 424;
 }
 
+interface ProviderKeyLease {
+  key: string;
+  keyId: string;
+  index: number;
+  release(): void;
+  markExhausted(reason?: string, cooldownMs?: number): void;
+  markRateLimited(reason?: string, cooldownMs?: number): void;
+  markUnavailable(reason?: string, cooldownMs?: number): void;
+}
+
+interface ProviderKeyPool {
+  count(keys: string[]): number;
+  acquire(scope: string, keys: string[], excludedKeyIds?: string[]): ProviderKeyLease | null;
+  acquireById(scope: string, keys: string[], keyId: string): ProviderKeyLease | null;
+}
+
+interface ProviderMuseTools {
+  generateImage(params: {
+    prompt: string;
+    aspectRatio?: string;
+    images?: MediaInput[];
+  }): Promise<MediaAsset[]>;
+  generateVideo(params: {
+    prompt: string;
+    duration?: number;
+    aspectRatio?: string;
+    resolution?: string;
+    extra?: string;
+    images?: MediaInput[];
+    videos?: MediaInput[];
+    audios?: MediaInput[];
+  }): Promise<MediaAsset[]>;
+}
+
+interface ProviderDoubaoTools {
+  generateImage(params: {
+    model: string;
+    prompt: string;
+    ratio?: string;
+    n?: number;
+    images?: MediaInput[];
+  }): Promise<MediaAsset[]>;
+  generateVideo(params: {
+    model: string;
+    prompt: string;
+    ratio?: string;
+    duration?: number;
+    images?: MediaInput[];
+    extra?: string;
+  }): Promise<MediaAsset[]>;
+}
+
 interface ProviderTools {
   fetch: typeof globalThis.fetch;
   /** 提取供应商错误正文中的可读原因，并隐藏配置中的密钥和 URL 查询参数。 */
   errorMessage(value: unknown): string;
+  /** 多 API Key 池调度器：按配置顺序优先使用第一把密钥，同类任务并发或额度不足时自动切换。 */
+  keyPool?: ProviderKeyPool;
+  /** 内置 Muse 引擎桥接：由画布「设置 → Muse 账号」统一管理登录态与账号池。 */
+  muse?: ProviderMuseTools;
+  /** 内置豆包 / Dola 引擎桥接：由画布「设置 → 豆包 / Dola 账号」统一管理登录态与账号池。 */
+  doubao?: ProviderDoubaoTools;
   hash: typeof Bun.hash;
   image: typeof Bun.Image;
   /** 公共图片基础处理工具；供应商可在 processMedia 中按自身模型能力使用。 */

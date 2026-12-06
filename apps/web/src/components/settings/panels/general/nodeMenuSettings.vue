@@ -132,7 +132,7 @@ import axios from "axios";
 import { translate } from "@toonflow/i18n/vue";
 import { computed, onBeforeUnmount, onMounted, ref, watch, type Component } from "vue";
 import { ElMessage, type InputInstance } from "element-plus";
-import { IconBox, IconFolder, IconFolderOpen, IconFolderMinus, IconRestore, IconChevronRight, IconEdit, IconEye, IconEyeOff, IconPlus, IconDragDrop, IconFileText, IconPhoto, IconVideo, IconMusic, IconMusicBolt, IconPhotoAi, IconCameraAi, IconArrowUp, IconArrowDown } from "@tabler/icons-vue";
+import { IconBox, IconFolder, IconFolderOpen, IconFolderMinus, IconRestore, IconChevronRight, IconEdit, IconEye, IconEyeOff, IconPlus, IconDragDrop, IconFileText, IconMusic, IconMusicBolt, IconPhotoAi, IconCameraAi, IconArrowUp, IconArrowDown } from "@tabler/icons-vue";
 import { normalizeNodeMenu, resolveNodeMenu, serializeNodeMenu, type NodeMenuItem } from "@toonflow/server/nodeMenu";
 import { generalSettings, updateGeneralSettings } from "@/stores/settings";
 import { touchScreen } from "@/lib/platform";
@@ -143,8 +143,6 @@ type DropTarget = { parentId: string; index: number; itemId?: string; mode: "bef
 const levelNames = computed(() => [translate("一级"), translate("二级"), translate("三级")]);
 const nodeIcons: Record<string, Component> = {
   "remote-textNode": IconFileText,
-  "remote-imageNode": IconPhoto,
-  "remote-videoNode": IconVideo,
   "remote-audioNode": IconMusic,
   "remote-audioGenerationNode": IconMusicBolt,
   "remote-imageGenerationNode": IconPhotoAi,

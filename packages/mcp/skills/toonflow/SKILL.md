@@ -7,6 +7,17 @@ description: 通过 Toonflow MCP 操作工作区、实时画布、节点、文�
 
 通过已连接的 Toonflow MCP 执行操作，外部 Agent 默认直接调用工具；用户需要委托内置 Agent 时再调用 `runAgent`。
 
+## 快速上手
+
+从零搭出一个可用画布按这四步执行，不要跳步，也不要用 `workspaceFiles` 手写画布 JSON：
+
+1. `getAppState`（参数为空对象 `{}`）取 `connections[0].id` 作为 `connectionId`，并读 `workspaceRoot`。
+2. `createProject`，`target` 填 `{ "connectionId": "…" }`，`args` 给 `name`（在 `workspaceRoot` 下建目录）或 `directory`（尚不存在的绝对路径），可选 `canvasName` 和 `open`。返回的 `directory` 与 `canvasId` 是后续所有调用的目标。
+3. 需要更多画布时 `addCanvas({ "name": "分镜" })`；`target.canvasId` 指向第 2 步的画布。
+4. `getCanvas({ "include": ["nodeTypes"] })` → `addNodes` 一次建全图 → `getCanvasNodes({ "fields": ["ports"] })` 读真实端口 → `connectNodes` 一次连完线 → `arrangeCanvas` 收敛布局。
+
+项目已存在时跳过第 2 步：用 `openProject({ "directory": "…" })` 打开，或直接沿用 `getAppState` 中 `connections[0].state.directory` 指向的当前项目。
+
 ## 定位目标
 
 1. 调用 `getAppState`，读取当前连接、工作区目录和面板状态。
@@ -26,7 +37,7 @@ description: 通过 Toonflow MCP 操作工作区、实时画布、节点、文�
 
    `args` 按该工具的 schema 填写。`getAppState` 本身使用 `{}`。`target` 及其字段可选；连接 ID 定位界面，目录约束工作区。画布工具的 `target.canvasId` 指定实际操作的画布，可以是后台画布；支持该字段的工具也可使用 `args.canvasId`，同时填写时必须一致。省略目标时使用调用开始时的当前画布，修改前建议明确指定目标。普通应用工具中的 `target.canvasId` 仍用于校验当前画布。`switchCanvas` 的 `args.canvasId` 是切换目的地，不要求与 `target.canvasId` 一致。
 
-4. 用户需要打开其他项目时使用 `openProject`，完成后重新获取状态；不要复用旧项目的节点 ID。多个连接且目标不明确时，先依据目录定位，再向用户确认歧义。
+4. 用户需要打开其他项目时使用 `openProject`，完成后重新获取状态；不要复用旧项目的节点 ID。**新建项目用 `createProject`**（不要用 `workspaceFiles` 的 `mkdir` 加手写画布 JSON 代替）：传入 `name`（在 `getAppState` 的 `workspaceRoot` 下建目录）或 `directory`（尚不存在的绝对路径），可选 `canvasName`（初始空白画布名称，默认「画布1」）和 `open`（是否立即打开，默认 `true`）。目录已存在且非空时拒绝创建，避免覆盖已有项目；返回的 `directory` 和 `canvasId` 可直接用于后续画布工具。多个连接且目标不明确时，先依据目录定位，再向用户确认歧义。
 5. 没有前端连接时，市场搜索可直接调用。服务端工作区工具需指定 `target.directory`。Linux 部署只能操作 `data/workspaces` 内的工作区。Vue Flow 和节点函数需要打开的 Toonflow 界面。
 
 ## 操作画布和节点
@@ -36,10 +47,12 @@ description: 通过 Toonflow MCP 操作工作区、实时画布、节点、文�
 - 五个画布读取工具受条数和 64 KiB 体积限制，保持原参数用 `nextCursor` 续读；节点/连线每页最多扫描 2000 项，空结果但 `hasMore: true` 仍需继续，游标失效则重新查询。`totalNodes/totalEdges` 是画布总量而非命中数，`selectedOnly` 按当前选择现场筛选。全图任务分批处理，保留摘要和游标，不把每页详情累积进上下文；完成后只核对受影响节点。
 - `getCanvasNodes` 的业务 `args` 默认只读 `label/type/position`；端口、正文和输出须显式选择 `fields: ["ports", "data", "outputs"]`，选择 `data` 时可用 `dataKeys` 缩小范围。详情和函数查询的 `nodeIds` 每批最多 20 个且不允许重复。`getCanvas/findCanvasNodes` 的 `limit` 最多 100，`getCanvasEdges` 最多 200，`getNodeTools` 最多 50。
 - 顶层 `nextCursor` 仅用于保持原参数继续节点分页。处理节点任一 `truncated` 时，仅查询所属节点，使用该项路径及偏移，不携带原 `cursor`：`text` 用该项 `path` 和 `nextOffset` 作为 `textOffset` 续读，`entries` 改用 `valueOffset`；没有 `nextOffset` 表示该路径已到末尾。`depth/budget` 沿该项 `path` 缩小范围重新查询，不携带旧 `cursor`。对象/数组的 `valueLimit` 最多 100，文本的 `textLimit` 最多 4000；正偏移必须提供 `path`。路径最多 64 层和 2048 JSON UTF-8 字节，每段最多 256 字符；`pathDepthLimit/pathBytesLimit/circular` 不可靠重复请求补齐，`keyTooLong` 可按返回的 `nextOffset` 作为 `valueOffset` 跳过该键继续，但被跳过的值仍未取得。不得把截断或省略字段当作完整内容。
-- 使用 `addCanvas`、`switchCanvas`、`addNode`、`connectNodes` 等实时工具。`addCanvas` 创建并激活新画布；仅在需要改变当前激活画布时使用 `switchCanvas`，后台定向操作不改变显示画布。不要直接写入带 `toonflowCanvas` 标记的 JSON；否则会绕开节点校验、历史记录、素材清理和界面状态。
-- 提示词、模型和生成参数通过 `nodeTools` 调用节点注册的函数。先发现函数名和参数，再调用；不要猜测 `node:setPrompt` 或配置结构存在于所有节点。
+- 使用 `addCanvas`、`switchCanvas`、`addNodes`、`connectNodes` 等实时工具。`addCanvas` 创建并激活新画布；仅在需要改变当前激活画布时使用 `switchCanvas`，后台定向操作不改变显示画布。不要直接写入带 `toonflowCanvas` 标记的 JSON；否则会绕开节点校验、历史记录、素材清理和界面状态。
+- 搭建流程时用 `addNodes` 一次建全图（1–64 个，任一项校验失败则整体不执行，不会留下半批节点），再用 `connectNodes` 一次连完线，最后调用 `arrangeCanvas` 自动布局；不要逐个调用 `addNode`，也不要手工计算每个节点的坐标。
+- `arrangeCanvas` 按节点实际尺寸和连线自动排列并适配视口：`direction` 取 `LR`（默认，从左到右）或 `TB`（从上到下），`spacing` 可指定节点间距（16–640，省略时自动计算），`nodeIds` 指定时只整理这些顶层节点及其连线、其余节点保持原位，`fit` 控制是否自动适配视图。只要精确坐标时用 `moveNodes`，单纯查看用 `fitCanvas`。
+- 提示词、模型和生成参数通过 `nodeTools` 调用节点注册的函数。先发现函数名和参数，再调用；不要猜测 `node:setPrompt` 或配置结构存在于所有节点。对一批节点执行同一函数时用 `batchNodeTools`（1–32 项，`calls` 每项含 `nodeId`、`name`、`args`），`stopOnError` 默认 `true`（任一失败即整体报错），设为 `false` 时逐项返回 `result` 或 `error` 并给出 `failedCount`。
 - 连接前用 `getCanvasNodes` 的 `fields: ["ports"]` 确认真实的 `sourceHandle`、`targetHandle` 和兼容的数据类型。图片或视频引用由连线提供；提示词中的引用标记应与节点实际引用顺序一致，需要核对时用 `getCanvasEdges` 查询目标入边、`getCanvasNodes` 读取目标 `data.referenceOrder` 和源节点输出。
-- 批量操作优先使用支持数组的工具。只在用户需要整理整体布局时使用 `arrangeCanvas`，局部调整使用 `moveNodes`，查看内容使用 `fitCanvas`。
+- 批量操作优先使用支持数组的工具：`addNodes`、`deleteNodes`、`moveNodes`、`renameNodes`、`connectNodes`、`deleteEdges`、`batchNodeTools`；单项也使用数组参数，一次调用即可完成。
 - 整理、视口适配和删除的 ID 回执最多 100 项，另提供 `arrangedCount`、`nodeCount` 或 `removedEdgeCount`；`truncated` 不代表操作只完成了部分，不为获取完整回执而重执行。`nodeTools` 返回具体业务结果，不适用五个读取工具的 64 KiB 上限。
 - 断开、切换项目、画布重命名或节点卸载后，重新发现状态，更新目标 ID，不向旧目标重试修改操作。用户切换显示画布不会改变已明确指定的后台目标；显式调用 `switchCanvas` 后，未指定目标的后续调用使用新激活画布。
 

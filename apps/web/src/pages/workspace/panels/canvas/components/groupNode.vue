@@ -165,7 +165,7 @@ watch(
   width: 100%;
   height: 100%;
   border: 1px solid var(--el-border-color);
-  border-radius: var(--el-border-radius-base);
+  border-radius: 16px;
   background: color-mix(in srgb, var(--groupColor, var(--el-fill-color-light)) var(--groupOpacity, 25%), transparent);
 
   &.selected {

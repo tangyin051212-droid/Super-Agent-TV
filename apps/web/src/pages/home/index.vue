@@ -1,11 +1,10 @@
 <template>
   <div class="home" :class="{ sidebarCollapsed }" :inert="creating || opening || workspaceStore.projectLoadingVisible">
     <bg class="pageBackground" :scrollTop="backgroundScrollTop" />
-    <homeAdvertisementCarousel class="topPromotion" :advertisements="advertisements.banners" placement="banner" :mode="advertisements.bannerMode" :interval="advertisements.bannerInterval" @activate="activateAdvertisement" />
     <aside id="homeSidebar" class="homeSidebar" aria-label="首页侧栏">
       <div class="sidebarHeader">
         <div class="sidebarBrand">
-          <el-image class="sidebarLogo" :src="logoUrl" fit="contain" alt="Toonflow" />
+          <el-image class="sidebarLogo" :src="brandLogoUrl" fit="contain" alt="Toonflow" />
           <span class="brandName">Toonflow</span>
         </div>
         <button class="sidebarToggle" type="button" :aria-label="sidebarCollapsed ? '展开侧栏' : '收起侧栏'" :title="sidebarCollapsed ? '展开侧栏' : '收起侧栏'" :aria-expanded="!sidebarCollapsed" aria-controls="homeSidebar" @click="sidebarCollapsed = !sidebarCollapsed">
@@ -34,7 +33,7 @@
       </nav>
       <div class="sidebarFooter">
         <homeAdvertisementCarousel class="sidebarPromotion" :advertisements="advertisements.sidebar" @activate="activateAdvertisement" />
-        <homeAccount :collapsed="sidebarCollapsed" @openSettings="settingsVisible = true" @openAccount="settingsDialog?.openPanel('account')" @openUpdate="settingsDialog?.openPanel('about')" @openDeviceLink="mobileConnectVisible = true" />
+        <homeAccount :collapsed="sidebarCollapsed" @openSettings="settingsVisible = true" @openUpdate="settingsDialog?.openPanel('about')" @openDeviceLink="mobileConnectVisible = true" />
       </div>
     </aside>
     <el-scrollbar v-show="activeSection !== 'assets'" ref="pageScroll" class="pageScroll" @scroll="backgroundScrollTop = $event.scrollTop">
@@ -67,7 +66,7 @@ import { useRouter } from "vue-router";
 import { ElMessage, ElMessageBox, type ScrollbarInstance } from "element-plus";
 import { IconHome, IconCompass, IconFolder } from "@tabler/icons-vue";
 import type { HomeAdvertisement, HomeAdvertisements } from "@toonflow/server/channel";
-import logoUrl from "@toonflow/assets/logo.svg";
+import { brandLogoUrl } from "@/lib/appearance";
 import { useWorkspaceStore, type Project } from "@/stores/workspace";
 import { currentUser, publicWeb } from "@/stores/multiTenant";
 import useWorkspaceFiles from "@/lib/workspaceFiles";
@@ -108,7 +107,7 @@ const relocationPicker = ref<InstanceType<typeof workspacePicker>>();
 const workspaceStore = useWorkspaceStore();
 
 onMounted(() => {
-  void loadAdvertisements();
+  // 已关闭官方促销/充值横幅拉取，保持首页纯本地离线展示。
 });
 
 onUnmounted(() => {
@@ -310,6 +309,10 @@ async function createProject(request?: NonNullable<typeof workspaceStore.pending
   background: color-mix(in srgb, var(--el-bg-color) 96%, var(--el-text-color-primary));
   transition: grid-template-columns var(--sidebarMotion) ease;
 
+  html.warm & {
+    background: var(--el-bg-color);
+  }
+
   @media (prefers-reduced-motion: reduce) { transition: none; }
 
   .topPromotion { grid-column: 1 / -1; grid-row: 1; z-index: 1; }
@@ -376,6 +379,11 @@ async function createProject(request?: NonNullable<typeof workspaceStore.pending
     border-inline-end: 1px solid var(--el-border-color-lighter);
     background: inherit;
     transition: flex-basis var(--sidebarMotion) ease, width var(--sidebarMotion) ease;
+
+    html.warm & {
+      border-inline-end-color: var(--el-border-color);
+      background: #efeae0;
+    }
 
     .sidebarHeader {
       position: relative;
@@ -471,7 +479,17 @@ async function createProject(request?: NonNullable<typeof workspaceStore.pending
       &:hover:not(:disabled) { background: var(--el-fill-color); color: var(--el-text-color-primary); }
       &:focus-visible { outline: 2px solid var(--el-color-primary); outline-offset: 2px; }
       &:disabled { cursor: wait; opacity: 0.6; }
-      &.active { background: var(--el-fill-color-darker); color: var(--el-text-color-primary); font-weight: 500; }
+      &.active {
+        background: var(--el-fill-color-darker);
+        color: var(--el-text-color-primary);
+        font-weight: 500;
+
+        html.warm & {
+          background: color-mix(in srgb, var(--el-color-primary) 16%, #fbf9f5);
+          color: color-mix(in srgb, var(--el-color-primary) 78%, #1d1b16);
+          box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--el-color-primary) 30%, transparent);
+        }
+      }
     }
 
     .sidebarNav, .sidebarFooter { display: flex; flex-direction: column; gap: 4px; }

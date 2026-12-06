@@ -342,7 +342,7 @@ async function copyText(value: string) {
     .generatedSource {
       flex: 1;
       min-height: 140px;
-      :deep(.el-textarea__inner) { height: 100%; padding: 14px; font-family: Consolas, "Cascadia Code", monospace; font-size: 12px; line-height: 1.7; tab-size: 2; }
+      :deep(.el-textarea__inner) { height: 100%; padding: 14px; font-family: var(--ui-code-font-family, Consolas, "Cascadia Code", monospace); font-size: 12px; line-height: 1.7; tab-size: 2; }
     }
   }
 }

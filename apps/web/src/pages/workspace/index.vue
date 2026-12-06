@@ -63,7 +63,9 @@
             :aria-expanded="agentVisible"
             aria-label="Toonflow Agent"
             aria-controls="agentPanel"
-            @click="agentVisible = !agentVisible"></el-button>
+            @click="agentVisible = !agentVisible">
+            <span v-if="isWarmTheme" class="agentLogo" :style="{ maskImage: `url(${brandLogoUrl})` }" aria-hidden="true" />
+          </el-button>
         </el-tooltip>
       </div>
     </div>
@@ -82,13 +84,12 @@ import { IconVector, IconFileText } from "@tabler/icons-vue";
 import { ElMessage, ElMessageBox } from "element-plus";
 import settings from "@/components/settings/index.vue";
 import modelInstallDialog from "@/components/settings/panels/pluginMarket/modelInstallDialog.vue";
-import modelLoginGuide from "@/components/modelLoginGuide.vue";
-import { generalSettings, multiTenantEnabled, toonflowAccountToken } from "@/stores/settings";
+import { generalSettings } from "@/stores/settings";
+import { brandLogoUrl, isWarmTheme } from "@/lib/appearance";
 import { canvasLayouts } from "@/lib/canvasLayouts";
 import { useWorkspaceStore } from "@/stores/workspace";
 import { registerWorkspaceControl, waitForControlValue } from "@/lib/mcpControl";
 import anonymousData from "@/lib/anonymousData";
-import { useProviderBalances } from "@/lib/providerBilling";
 import canvasPanel from "./panels/canvas/canvasHost.vue";
 import type { DocumentNodeOptions } from "./panels/canvas/canvasFiles";
 import workspaceMenu from "./components/workspaceMenu.vue";
@@ -99,8 +100,7 @@ const documentPanel = defineAsyncComponent(() => import("./panels/document/index
 
 const activePanel = ref<"canvas" | "document">("canvas");
 const canvasLayout = computed(() => canvasLayouts[generalSettings.value.canvasLayoutMode]);
-const selectedTool = ref<CanvasPointerTool>("move");
-const sideButtonEvents = ["mousedown", "mouseup", "auxclick"] as const;
+const selectedTool = ref<CanvasPointerTool>("move");const sideButtonEvents = ["mousedown", "mouseup", "auxclick"] as const;
 // 鼠标侧键会直接触发原生历史导航，需在 DOM 事件阶段拦截，避免生成中的工作区被误关闭。
 function preventSideButtonNavigation(event: MouseEvent) {
   if (event.button === 3 || event.button === 4) event.preventDefault();
@@ -113,7 +113,6 @@ onScopeDispose(() => {
   for (const eventName of sideButtonEvents) window.removeEventListener(eventName, preventSideButtonNavigation, true);
 });
 const workspaceStore = useWorkspaceStore();
-useProviderBalances();
 const panelOptions = [
   { label: "画布", value: "canvas", icon: IconVector },
   { label: "文档", value: "document", icon: IconFileText },
@@ -126,7 +125,6 @@ const modelInstaller = ref<InstanceType<typeof modelInstallDialog>>();
 const workspaceDialogOpen = computed(() => settingsVisible.value || !!modelInstaller.value?.visible);
 provide("openSettingsPanel", (id: string) => settingsDialog.value?.openPanel(id));
 provide("openModelInstaller", (id: string) => modelInstaller.value?.open(id));
-provide("modelLoginGuide", computed(() => !multiTenantEnabled.value && !toonflowAccountToken.value ? modelLoginGuide : undefined));
 const canvasPanelRef = ref<InstanceType<typeof canvasPanel>>();
 watch(() => canvasPanelRef.value?.canvasListReady, ready => {
   workspaceStore.projectLoading = !ready;
@@ -308,7 +306,6 @@ function saveDocumentNode(directory: string, canvasPath: string, nodeId: string,
 
   :deep(.workspaceMenu > .el-card),
   :deep(.canvasMenu),
-  :deep(.balanceCard),
   :deep(.canvasControlsCard),
   .panelSwitcher,
   .cornerSearch,
@@ -317,6 +314,13 @@ function saveDocumentNode(directory: string, canvasPath: string, nodeId: string,
     backdrop-filter: blur(6px);
     border-color: var(--el-border-color-light);
     box-shadow: var(--el-box-shadow-light);
+
+    html.warm & {
+      background: var(--el-bg-color-overlay);
+      backdrop-filter: none;
+      border-color: var(--el-border-color);
+      box-shadow: var(--el-box-shadow-light);
+    }
   }
 
   .canvasPanel {
@@ -371,13 +375,6 @@ function saveDocumentNode(directory: string, canvasPath: string, nodeId: string,
 
   &[data-agent-position="topRight"] {
     .workspaceTools .bottomTools .agentButton { top: 15px; bottom: auto; }
-  }
-  @container canvasWorkspace (min-width: 1041px) {
-    &:has(.cornerSearch) :deep(.balanceMenuPanel),
-    &[data-agent-position="topRight"]:has(.agentButton) :deep(.balanceMenuPanel) {
-      right: 50px;
-      max-width: calc(50% - 140px);
-    }
   }
 
   @container workspaceTools (max-width: 390px) {
@@ -528,6 +525,38 @@ function saveDocumentNode(directory: string, canvasPath: string, nodeId: string,
           mask-size: contain;
           mask-position: center;
           mask-repeat: no-repeat;
+        }
+
+        html.warm & {
+          border-color: color-mix(in srgb, #da7756 58%, #cbc2b2);
+          background: linear-gradient(145deg, #fbf3ea, #f5e6d8 65%, #eed4c2);
+          box-shadow: 0 4px 12px rgb(29 27 22 / 14%), inset 0 1px 0 #fffaf4;
+          color: #fffaf4;
+
+          &::before {
+            background: radial-gradient(ellipse at 24% 18%, #fde2c4, transparent 52%),
+              radial-gradient(ellipse at 85% 84%, #a84d30, transparent 58%),
+              radial-gradient(ellipse at 82% 22%, #f09e77, transparent 50%),
+              linear-gradient(150deg, #e7966e, #da7756 56%, #b65436);
+          }
+
+          &::after {
+            background: radial-gradient(ellipse 14% 18% at 50% 50%, #fff7eb99, #fde0c366 36%, transparent 80%),
+              radial-gradient(ellipse at 30% 18%, #fffbf599, transparent 44%),
+              radial-gradient(ellipse at 65% 95%, #5b251470, transparent 65%);
+            box-shadow: inset 0 0 0 1px #fff7eb66, inset 0 2px 3px #fffaf480, inset 0 -3px 6px #6b2d1a66;
+          }
+
+          &:hover {
+            border-color: #da7756;
+            box-shadow: 0 6px 16px rgb(218 119 86 / 26%), inset 0 1px 0 #fffdf9;
+          }
+
+          .agentLogo {
+            width: 17px;
+            height: 17px;
+            filter: drop-shadow(0 1px 2px rgb(68 27 14 / 38%));
+          }
         }
 
         @media (prefers-reduced-motion: reduce) {

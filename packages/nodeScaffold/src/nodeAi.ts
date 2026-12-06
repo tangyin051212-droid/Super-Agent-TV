@@ -21,7 +21,7 @@ export type NodeMediaModel = Omit<MediaModel, "mode"> & {
   routeId?: string;
   mode?: (string | string[])[];
 };
-type ModelIdentity = { providerId: string; modelId: string; routeId?: string };
+type ModelIdentity = { providerId: string; modelId: string; routeId?: string; legacyModelIds?: string[] };
 
 export function getNodeModelIdentity(model: ModelIdentity) {
   return { providerId: model.providerId, modelId: model.providerId === "multiTenant" ? model.routeId ?? model.modelId : model.modelId };
@@ -43,13 +43,14 @@ export function findNodeModel<T extends ModelIdentity>(models: readonly T[], sel
   if (!identity || typeof identity.providerId !== "string" || !identity.providerId
     || typeof identity.modelId !== "string" || !identity.modelId) return;
   return models.find(model => model.providerId === identity.providerId && (model.modelId === identity.modelId
-    || identity.providerId === "multiTenant" && model.routeId === identity.modelId));
+    || identity.providerId === "multiTenant" && model.routeId === identity.modelId))
+    ?? models.find(model => model.providerId === identity.providerId && model.legacyModelIds?.includes(identity.modelId));
 }
 
 export function useNodeModelSelection<T extends ModelIdentity>(models: MaybeRefOrGetter<readonly T[]>, selection: Ref<string>) {
   const selected = computed(() => findNodeModel(toValue(models), selection.value));
   watch(selected, model => {
-    if (!model || model.providerId !== "multiTenant") return;
+    if (!model || (model.providerId !== "multiTenant" && !model.legacyModelIds?.length)) return;
     const key = getNodeModelKey(model);
     if (selection.value !== key) selection.value = key;
   }, { immediate: true, flush: "sync" });
@@ -135,11 +136,29 @@ const mediaPriceCache = mediaPriceCacheHost[mediaPriceCacheKey] ??= (() => {
 })();
 
 export type NodeMediaResult = NodeImageResult | NodeVideoResult | NodeAudioResult;
+export type NodeMediaProgressStage = "preparing" | "submitting" | "queued" | "generating" | "downloading" | "saving";
+export type NodeMediaTaskProgress = {
+  stage: NodeMediaProgressStage;
+  percent?: number;
+  message?: string;
+  exact?: boolean;
+  updatedAt: number;
+  stageStartedAt: number;
+};
+export type NodeGenerationProgress = {
+  stage: NodeMediaProgressStage;
+  text: string;
+  detail?: string;
+  percent?: number;
+  indeterminate?: boolean;
+  elapsedSec: number;
+};
 type MediaTaskResult = { code: number; data: NodeMediaResult[] | null; message: string };
 export type NodeMediaTaskStatus = {
   taskId: string;
   state?: "running" | "interrupted" | "succeeded" | "failed" | "cancelled";
   resumable?: boolean;
+  progress?: NodeMediaTaskProgress;
   providerData?: unknown;
   nodeId?: string;
   canvasPath?: string;
@@ -162,10 +181,13 @@ function createMediaTasks() {
   const pending = new Map<string, PendingMediaTask>();
   let timer: ReturnType<typeof setTimeout> | undefined;
   let polling = false;
+  let pollFailures = 0;
 
-  function schedule(delay = 1000) {
+  function schedule(delay?: number) {
     if (polling || timer !== undefined || !pending.size) return;
-    timer = setTimeout(poll, delay);
+    // 断线时退避重试：1s→2s→4s→…上限 15s，恢复后立刻回到 1s。
+    const backoff = pollFailures ? Math.min(15000, 1000 * 2 ** Math.min(4, pollFailures)) : 1000;
+    timer = setTimeout(poll, delay ?? backoff);
   }
 
   async function poll() {
@@ -185,6 +207,7 @@ function createMediaTasks() {
               body: JSON.stringify({ directory, taskIds: batch, ...(resume ? { resume: true } : {}) }), signal: AbortSignal.timeout(10000),
             }).then(readResult<NodeMediaTaskStatus[]>);
             const byId = new Map(results.map(result => [result.taskId, result]));
+            pollFailures = 0;
             for (const id of batch) {
               const task = pending.get(id);
               if (!task || task !== waitingTasks.get(id)) continue;
@@ -196,13 +219,14 @@ function createMediaTasks() {
               catch (error) { task.fail(error); continue; }
               if (item.result) task.finish(item.result);
             }
-          } catch (error) {
+          } catch {
+            pollFailures++;
             for (const id of batch) {
               const task = pending.get(id);
               if (!task || task !== waitingTasks.get(id)) continue;
-              // ACT: 状态查询允许 90 秒临时断线，不因几次快速失败取消已经提交的生成。
+              // ACT: 状态查询临时断线只退避重试，绝不取消已提交的服务端任务；
+              // 服务端任务可能仍在执行，取消会导致结果丢失且无法恢复。
               task.failedAt ??= Date.now();
-              if (task.failedAt + 90000 <= Date.now()) task.fail(Object.assign(error instanceof Error ? error : new Error("生成状态查询中断"), { mediaTaskDisconnected: true }));
             }
           }
         }
@@ -432,9 +456,6 @@ export function useNodeAi(options: { onModelsChanged?: () => unknown } = {}) {
     }
     try {
       return await mediaTasks.wait(input.directory, taskId, waitingSignal, options) as { path: string; mimeType: string; mediaType: T }[];
-    } catch (error) {
-      if (!options.taskId && (error as { mediaTaskDisconnected?: boolean })?.mediaTaskDisconnected) void cancelMedia(input.directory, taskId).catch(() => {});
-      throw error;
     } finally {
       waitingSignal.removeEventListener("abort", explicitCancel);
     }

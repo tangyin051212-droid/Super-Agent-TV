@@ -1,4 +1,5 @@
 import { open, opendir, readFile, stat } from "@toonflow/file";
+import { ASSET_ROOT, LEGACY_ASSET_ROOT } from "@toonflow/asset-paths";
 import { basename } from "node:path";
 import u from "@/utils";
 import { createCanvasMention, mentionAssetType, mentionNodeOutputs, mentionRecord, queryMentionNodes,
@@ -61,7 +62,8 @@ export async function listMentionCanvases(directory: string, signal: AbortSignal
       signal.throwIfAborted();
       const relativePath = folder ? `${folder}/${entry.name}` : entry.name;
       if (entry.isDirectory()) {
-        if (entry.name.toLowerCase() !== "assets") folders.push(relativePath);
+        // 资产目录与 Agent 会话目录不参与画布发现：新布局用「资产」，旧布局用 assets。
+        if (entry.name !== ASSET_ROOT && entry.name.toLowerCase() !== LEGACY_ASSET_ROOT && entry.name !== ".agent") folders.push(relativePath);
         continue;
       }
       if (!entry.isFile() || !/\.json$/i.test(entry.name)) continue;

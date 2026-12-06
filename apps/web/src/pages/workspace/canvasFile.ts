@@ -1,27 +1,43 @@
 import axios from "axios";
+import { ASSET_ROOT, LEGACY_ASSET_ROOT, canvasAssetDirectory } from "@toonflow/asset-paths";
 import type useWorkspaceFiles from "@/lib/workspaceFiles";
 
 type CanvasAssetNode = { id: string; data?: unknown };
 
-export function getCanvasAssetDirectories(nodes: CanvasAssetNode[], retainedNodes: CanvasAssetNode[]) {
-  const retained = new Set(retainedNodes.map(node => node.id.toLowerCase()));
-  const pending = retainedNodes.map(node => node.data);
+/** 收集其他画布仍在引用的旧布局节点目录，避免清理时误删共享素材。 */
+function collectRetainedLegacyNodes(nodes: CanvasAssetNode[]) {
+  const retained = new Set<string>();
+  const pending = nodes.map(node => node.data);
   const visited = new WeakSet<object>();
   while (pending.length) {
     const value = pending.pop();
     if (typeof value === "string") {
       const parts = value.replaceAll("\\", "/").split("/").filter(part => part && part !== ".");
-      if (parts[0]?.toLowerCase() === "assets" && parts[1] && !parts.includes("..")) retained.add(parts[1].toLowerCase());
+      if (parts[0]?.toLowerCase() === LEGACY_ASSET_ROOT && parts[1] && !parts.includes("..")) retained.add(parts[1].toLowerCase());
     } else if (value && typeof value === "object" && !visited.has(value)) {
       visited.add(value);
       for (const item of Object.values(value)) pending.push(item);
     }
   }
-  // ACT: 仅清理节点所属目录，不把引用路径当作目录归属，避免误删 assets/generated 等共享目录。
-  return [...new Set(nodes.map(node => node.id))]
-    .filter(id => id && !/[<>:"/\\|?*\x00-\x1f]/.test(id) && !/[. ]$/.test(id)
-      && !/^(con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\.|$)/i.test(id) && !retained.has(id.toLowerCase()))
-    .map(id => `assets/${id}`);
+  return retained;
+}
+
+/**
+ * 删除画布时需要清理的资产目录。
+ * 新布局资产按画布隔离，直接清理该画布的整个资产目录；
+ * 旧布局仍按节点 ID 分散，只清理未被其他画布引用的节点目录。
+ */
+export function getCanvasAssetDirectories(nodes: CanvasAssetNode[], retainedNodes: CanvasAssetNode[], canvasId: string) {
+  const retained = collectRetainedLegacyNodes(retainedNodes);
+  const directories = [canvasAssetDirectory(canvasId)];
+  // ACT: 仅清理节点所属目录，不把引用路径当作目录归属，避免误删共享目录。
+  for (const id of new Set(nodes.map(node => node.id))) {
+    if (!id || /[<>:"/\\|?*\x00-\x1f]/.test(id) || /[. ]$/.test(id)) continue;
+    if (/^(con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\.|$)/i.test(id)) continue;
+    if (retained.has(id.toLowerCase())) continue;
+    directories.push(`${LEGACY_ASSET_ROOT}/${id}`);
+  }
+  return directories;
 }
 
 export async function isCanvasFile(files: Pick<ReturnType<typeof useWorkspaceFiles>, "readText">, path: string, signal?: AbortSignal) {

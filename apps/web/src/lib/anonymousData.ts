@@ -142,16 +142,10 @@ export function registerAnonymousData() {
       events,
       agent,
     };
-    void axios
-      .post("https://api.toonflow.net/web/telemetry/report", data, {
-        adapter: "fetch",
-        fetchOptions: { keepalive: true, referrerPolicy: "no-referrer" },
-        withCredentials: false,
-        withXSRFToken: false,
-        timeout: 10_000,
-        signal: controller.signal,
-      })
-      .catch(() => {});
+    // 纯本地离线运行：禁用向官方遥测接口上报，避免产生无效外部请求。
+    void data;
+    void controller;
+    void axios;
   }
 
   function stop() {

@@ -71,6 +71,13 @@ defineExpose({ selecting: computed(() => !!folderPicker.value?.selecting) });
   backdrop-filter: blur(16px);
   transition: border-color 0.2s, box-shadow 0.2s;
 
+  html.warm & {
+    border-color: var(--el-border-color);
+    background: var(--el-bg-color-overlay);
+    backdrop-filter: none;
+    box-shadow: var(--el-box-shadow-light);
+  }
+
   &:focus-within {
     border-color: color-mix(in srgb, var(--el-color-primary) 55%, transparent);
     box-shadow: 0 30px 60px -30px rgb(0 0 0 / 45%), 0 0 0 4px color-mix(in srgb, var(--el-color-primary) 10%, transparent);

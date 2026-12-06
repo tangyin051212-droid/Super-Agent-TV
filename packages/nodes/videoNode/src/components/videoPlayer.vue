@@ -289,7 +289,7 @@ function loadFrame(source: HTMLVideoElement, time: number, signal: AbortSignal) 
 async function captureFrame(command: "current" | "first" | "last") {
   if (readOnly || !node || !flow || !files || !video.value || !ready.value || capturing.value) return;
   const { addNodes, findNode, getNodes, nodeTypes } = flow;
-  if (!nodeTypes?.value?.["remote-imageNode"]) return void ElMessage.error("请先启用图片节点插件");
+  if (!nodeTypes?.value?.["remote-imageGenerationNode"]) return void ElMessage.error("请先启用图片节点插件");
   capturing.value = true;
   const controller = captureController = new AbortController();
   const id = crypto.randomUUID();
@@ -323,7 +323,7 @@ async function captureFrame(command: "current" | "first" | "last") {
     uploadStarted = true;
     const path = await files.uploadFile(id, new File([blob], "frame.png", { type: "image/png" }));
     controller.signal.throwIfAborted();
-    if (findNode(node.id) !== node || !nodeTypes?.value?.["remote-imageNode"]) throw new Error("画布节点已变化，请重新截帧");
+    if (findNode(node.id) !== node || !nodeTypes?.value?.["remote-imageGenerationNode"]) throw new Error("画布节点已变化，请重新截帧");
     const x = node.computedPosition.x + node.dimensions.width + 40;
     let y = node.computedPosition.y;
     const width = 240 * canvas.width / canvas.height + 18;
@@ -331,7 +331,7 @@ async function captureFrame(command: "current" | "first" | "last") {
       const position = other.computedPosition;
       if (position.x < x + width && position.x + other.dimensions.width > x && position.y < y + 300 && position.y + other.dimensions.height > y) y = position.y + other.dimensions.height + 24;
     }
-    addNodes({ id, type: "remote-imageNode", position: { x, y }, data: { label: name, outputs: { image: { dataType: "IMAGE", value: { url: path, mimeType: "image/png" } } } } });
+    addNodes({ id, type: "remote-imageGenerationNode", position: { x, y }, data: { label: name, outputs: { image: { dataType: "IMAGE", value: { url: path, mimeType: "image/png" } } } } });
     committed = true;
     ElMessage.success("已截取为图片节点");
   } catch (error) {
@@ -339,7 +339,7 @@ async function captureFrame(command: "current" | "first" | "last") {
   } finally {
     if (frameVideo) { frameVideo.removeAttribute("src"); frameVideo.load(); }
     if (uploadStarted && !committed) {
-      await workspace!.remove(`assets/${id}`, true).catch(error => {
+      await workspace!.remove(files.nodeMediaOutputDirectory(id, "video"), true).catch(error => {
         if (error?.response?.data?.data?.code !== "ENOENT") ElMessage.error("截帧中断，临时图片清理失败");
       });
     }

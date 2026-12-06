@@ -17,7 +17,6 @@ export default router.put("/", validateFields({ expectedRevision: z.number().int
   customProviders: z.array(providerSchema.extend({
     id: z.string().min(1).refine(value => value.toLowerCase() !== "toonflow", "toonflow 为账号供应商保留 ID"), label: z.string(),
   })).optional(),
-  toonflowProvider: accountProviderSchema.nullable().optional(),
   multiTenantEnabled: z.boolean().optional(),
   desktopAutoUpdate: z.boolean().optional(),
   desktopUpdateSource: z.enum(["official", "github", "custom"]).optional(),
@@ -49,11 +48,17 @@ export default router.put("/", validateFields({ expectedRevision: z.number().int
     u.removeLegacySettings(settings);
     u.cleanNodeMenuSettings(settings);
     const previousSettings = u.conf.get("settings", {});
-    const previousAccount = previousSettings.toonflowAccount as { token?: unknown } | null | undefined;
-    const nextAccount = settings.toonflowAccount as { token?: unknown } | null | undefined;
-    if (!nextAccount?.token || nextAccount.token !== previousAccount?.token) settings.toonflowProvider = null;
     // 开关只由超管接口修改；保存时读取最新值，避免其他页面的旧快照覆盖。
     settings.multiTenantEnabled = u.multiTenant.isEnabled();
+    const previousMediaConfigs = previousSettings.mediaProviderConfigs && typeof previousSettings.mediaProviderConfigs === "object" && !Array.isArray(previousSettings.mediaProviderConfigs)
+      ? previousSettings.mediaProviderConfigs as Record<string, unknown> : {};
+    const nextMediaConfigs = settings.mediaProviderConfigs && typeof settings.mediaProviderConfigs === "object" && !Array.isArray(settings.mediaProviderConfigs)
+      ? settings.mediaProviderConfigs as Record<string, unknown> : {};
+    for (const providerId of new Set([...Object.keys(previousMediaConfigs), ...Object.keys(nextMediaConfigs)])) {
+      if (JSON.stringify(previousMediaConfigs[providerId]) !== JSON.stringify(nextMediaConfigs[providerId])) {
+        u.mediaKeyPool.resetProviderKeyPool(providerId);
+      }
+    }
     u.conf.set("settings", settings);
     await u.mcpRuntime.reloadMcpRuntime();
     return { customProviders: settings.customProviders ?? [], mediaProviderConfigs: settings.mediaProviderConfigs ?? {}, toonflowProvider: settings.toonflowProvider ?? null,

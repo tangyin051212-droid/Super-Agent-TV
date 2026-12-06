@@ -1,0 +1,10 @@
+import { Router } from "express";
+import u from "@/utils";
+import { success } from "@/lib/responseFormat";
+
+export default Router().post("/", async (req, res) => {
+  u.mcpControl.assertAppRequest(req);
+  if (u.multiTenant.isEnabled()) throw Object.assign(new Error("多租户模式下不支持本地 Muse 登录"), { status: 403 });
+  const state = await u.muse.captureInteractiveLoginNow();
+  res.json(success(state, state.message));
+});

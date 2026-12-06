@@ -230,10 +230,24 @@ export function useCanvasTools(options: {
         const type = options.availableNodes.value.find(node => node.type === args.type);
         if (!type) throw new Error("节点类型未启用或尚未加载，请先查询 getCanvas");
         const id = crypto.randomUUID();
-        flow.addNodes({ id, type: type.type, position: nodePosition(args.position), data: { label: args.label ?? type.label } });
+        // 新建节点默认 440×272（原 220×136 的 2 倍）。
+        flow.addNodes({ id, type: type.type, position: nodePosition(args.position), style: { width: "440px", height: "272px" }, data: { label: args.label ?? type.label } });
         await nextTick();
         signal.throwIfAborted();
         return nodeInfo(id);
+      }
+      case "addNodes": {
+        const { nodes } = canvasSchemas.addNodes.parse(request.args);
+        // ACT: 先整体校验再一次提交，任一项类型无效则不产生半批节点。
+        const entries = nodes.map(entry => {
+          const type = options.availableNodes.value.find(node => node.type === entry.type);
+          if (!type) throw new Error(`节点类型未启用或尚未加载：${entry.type}，请先查询 getCanvas`);
+          return { id: crypto.randomUUID(), type: type.type, position: nodePosition(entry.position), label: entry.label ?? type.label };
+        });
+        flow.addNodes(entries.map(entry => ({ id: entry.id, type: entry.type, position: entry.position, style: { width: "440px", height: "272px" }, data: { label: entry.label } })));
+        await nextTick();
+        signal.throwIfAborted();
+        return { nodes: entries.map(entry => nodeInfo(entry.id)), addedCount: entries.length };
       }
       case "deleteNodes": {
         const { nodeIds } = canvasSchemas.deleteNodes.parse(request.args);
@@ -324,9 +338,17 @@ export function useCanvasTools(options: {
         return { selectedNodeIds: selected.slice(0, 100).map(node => node.id), selectedCount: selected.length, truncated: selected.length > 100 };
       }
       case "arrangeCanvas": {
-        canvasSchemas.arrangeCanvas.parse(request.args);
-        const { arrangedNodeIds, viewport } = await arrangeCanvas(flow, signal, () => options.nodes.value);
-        return { arrangedNodeIds: arrangedNodeIds.slice(0, 100), arrangedCount: arrangedNodeIds.length, truncated: arrangedNodeIds.length > 100, viewport };
+        const args = canvasSchemas.arrangeCanvas.parse(request.args);
+        const { arrangedNodeIds, viewport, direction, spacing, fitted } = await arrangeCanvas(flow, signal, () => options.nodes.value, {
+          nodeIds: args.nodeIds,
+          direction: args.direction,
+          spacing: args.spacing,
+          fit: args.fit,
+        });
+        return {
+          arrangedNodeIds: arrangedNodeIds.slice(0, 100), arrangedCount: arrangedNodeIds.length, truncated: arrangedNodeIds.length > 100,
+          direction, spacing, fitted, viewport,
+        };
       }
       case "fitCanvas": {
         const { nodeIds } = canvasSchemas.fitCanvas.parse(request.args);
@@ -343,6 +365,26 @@ export function useCanvasTools(options: {
         const args = canvasSchemas.nodeTools.parse(request.args);
         if (!isNodeToolAllowed(args.name, agentNodeToolPermissions.value)) throw new Error(`Agent 已禁止调用节点函数 ${args.name}，请在顶部节点工具控制中调整权限`);
         return getNodeTools().call(args, signal);
+      }
+      case "batchNodeTools": {
+        const { calls, stopOnError } = canvasSchemas.batchNodeTools.parse(request.args);
+        // ACT: 权限按整批先行校验，避免执行到中途才发现被禁止的函数。
+        for (const call of calls) {
+          if (!isNodeToolAllowed(call.name, agentNodeToolPermissions.value)) throw new Error(`Agent 已禁止调用节点函数 ${call.name}，请在顶部节点工具控制中调整权限`);
+        }
+        const results: { nodeId: string; name: string; result?: unknown; error?: string }[] = [];
+        let failedCount = 0;
+        for (const call of calls) {
+          signal.throwIfAborted();
+          try {
+            results.push({ nodeId: call.nodeId, name: call.name, result: await getNodeTools().call(call, signal) });
+          } catch (error) {
+            if (stopOnError) throw error;
+            failedCount++;
+            results.push({ nodeId: call.nodeId, name: call.name, error: error instanceof Error ? error.message : String(error) });
+          }
+        }
+        return { results, callCount: calls.length, failedCount };
       }
       default: throw new Error(`未知画布操作：${request.name}`);
     }

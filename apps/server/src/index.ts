@@ -26,12 +26,15 @@ const { initializeMcpRuntime } = await import("./utils/mcp/runtime");
 const { startAutomations, stopAutomations } = await import("./agent/runtime/automations");
 const { startMobileLinkRuntime } = await import("./utils/mobileLink");
 const { startMultiTenantRuntime } = await import("./utils/multiTenant");
+const { startMuseKeepalive, shutdownMuseRuntime } = await import("./utils/muse");
+const { shutdownDoubaoRuntime } = await import("./utils/doubao");
 await startMultiTenantRuntime(app);
 const server = app.listen(realPort, async (error?: Error) => {
   if (error) throw error;
   await initializeMcpRuntime(app, `http://127.0.0.1:${realPort}`, resolve(appDirectory, fromSource ? "packages/mcp/src/stdio.ts" : "build/mcp/stdio.js"));
   await startMobileLinkRuntime(app).catch(error => console.error("设备互联启动失败：", error));
   startAutomations();
+  startMuseKeepalive();
   console.log(`[服务启动成功]: http://localhost:${realPort}`);
   console.log(`[启动耗时]: ${(Date.now() - startTime).toFixed(2)}ms`);
 });
@@ -39,6 +42,8 @@ const server = app.listen(realPort, async (error?: Error) => {
 async function shutdown() {
   server.close();
   await stopAutomations();
+  await shutdownMuseRuntime();
+  await shutdownDoubaoRuntime();
   process.exit(0);
 }
 process.once("SIGINT", shutdown);

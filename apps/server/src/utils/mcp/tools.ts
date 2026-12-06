@@ -99,6 +99,15 @@ function wrapTool(name: string, description: string, schema: object, execute: (a
 
 const uiSchemas = {
   openProject: z.strictObject({ directory: z.string().min(1).max(4096) }),
+  createProject: z.strictObject({
+    directory: z.string().min(1).max(4096).optional()
+      .describe("新项目的绝对路径；省略时在 getAppState 返回的 workspaceRoot 下按 name 创建。"),
+    name: z.string().trim().min(1).max(120).optional()
+      .describe("项目名称，用于在 workspaceRoot 下生成目录；directory 已指定时忽略。"),
+    canvasName: z.string().trim().min(1).max(120).default("画布1")
+      .describe("初始空白画布名称，不含 .json 扩展名。"),
+    open: z.boolean().default(true).describe("创建后是否立即在目标页面打开该项目。"),
+  }).refine(value => Boolean(value.directory || value.name), "需要提供 directory 或 name 之一"),
   switchPanel: z.strictObject({ panel: z.enum(["canvas", "document"]) }),
   getDocument: z.strictObject({}),
   openDocument: z.strictObject({ path: z.string().max(4096).optional(), canvasPath: z.string().max(4096).optional(), nodeId: z.string().max(256).optional(), handleId: z.string().max(256).optional() }),
@@ -108,6 +117,7 @@ const uiSchemas = {
 };
 const uiDescriptions: Record<keyof typeof uiSchemas, string> = {
   openProject: "在目标 Toonflow 页面打开已有工作目录，并等待工作区就绪；操作前获取 getAppState 的 connectionId。",
+  createProject: "新建 Toonflow 项目：创建工作目录并写入一个空白画布 JSON，可选立即在目标页面打开。directory 必须是尚不存在的绝对路径，或省略 directory 只给 name，在 getAppState 的 workspaceRoot 下创建。目录已存在且非空时拒绝创建，避免覆盖已有项目。创建后返回 directory、canvasId 和工作区状态，可继续用画布工具新增节点。",
   switchPanel: "切换工作区的 canvas 画布或 document 文档面板，先保存当前编辑。",
   getDocument: "读取当前文档内容和选择状态。writeDocument 必须携带本次读取的 text 作为 expectedText。",
   openDocument: "打开工作区中的文档文件(path)，或画布中的文本节点(canvasPath、nodeId，可选handleId)。",
@@ -115,6 +125,31 @@ const uiDescriptions: Record<keyof typeof uiSchemas, string> = {
   getSettings: "读取页面当前设置，访问凭证脱敏。",
   updateSettings: "合并保存指定顶层设置项，同时更新页面；不修改 mcp 凭证与 stores 项目列表，嵌套设置应先读取再合并。",
 };
+
+async function prepareProjectDirectory(directory: string, name?: string) {
+  if (name && /[\\/:*?"<>|]/.test(name)) throw new Error("项目名称不能包含路径分隔符或特殊字符");
+  let target = directory;
+  if (!target) {
+    if (!name) throw new Error("需要提供 directory 或 name 之一");
+    const root = await realpath(resolve(dirname(conf.path), "workspaces"));
+    target = resolve(root, name);
+  }
+  if (!isAbsolute(target)) throw new Error("项目目录必须是绝对路径");
+  // ACT: 与 resolveDirectory 一致，服务器部署只能在 data/workspaces 内建项目，避免越权写入任意位置。
+  if (!getRuntimePlatform().local) {
+    const root = await realpath(resolve(dirname(conf.path), "workspaces"));
+    const resolved = resolve(target);
+    if (!isWithin(root, resolved) || resolved === root) throw new Error("服务器部署只能使用 data/workspaces 内的工作区");
+  }
+  const info = await stat(target).catch((error: NodeJS.ErrnoException) => {
+    if (error.code === "ENOENT" || error.code === "ENOTDIR") return null;
+    throw error;
+  });
+  if (info && !info.isDirectory()) throw new Error("项目路径已存在且不是文件夹");
+  if (info && (await readdir(target)).length) throw new Error("该文件夹不为空，请改用 openProject 打开已有项目，或指定空文件夹");
+  if (!info) await mkdir(target, { recursive: true, mode: 0o700 });
+  return realpath(target);
+}
 
 export function redactSecrets(value: unknown): unknown {
   if (Array.isArray(value)) return value.map(redactSecrets);
@@ -167,9 +202,20 @@ export async function getMcpTools(): Promise<McpTool[]> {
   for (const [name, schema] of Object.entries(uiSchemas)) {
     tools.push(wrapTool(name, uiDescriptions[name as keyof typeof uiSchemas], z.toJSONSchema(schema), async (input, target, signal) => {
       const args = schema.parse(input);
-      const { connection, directory } = await resolveTarget(target, !["openProject", "getSettings", "updateSettings"].includes(name));
+      const { connection, directory } = await resolveTarget(target, !["openProject", "createProject", "getSettings", "updateSettings"].includes(name));
       if (!connection) throw new Error("请先打开 Toonflow 桌面或网页");
       if (name === "openProject") await resolveDirectory((args as { directory: string }).directory);
+      if (name === "createProject") {
+        const { directory: requested, name: projectName, canvasName, open } = args as z.infer<typeof uiSchemas.createProject>;
+        const projectDirectory = await prepareProjectDirectory(requested ?? "", projectName);
+        signal.throwIfAborted();
+        const canvasId = `${canvasName}.json`;
+        await writeWorkspaceFile(resolve(projectDirectory, canvasId), `${JSON.stringify({ toonflowCanvas: true, nodes: [], edges: [], viewport: { x: 0, y: 0, zoom: 1 } }, null, 2)}\n`, true);
+        signal.throwIfAborted();
+        if (!open) return { directory: projectDirectory, canvasId, opened: false };
+        const result = await callControl(connection.id, "openProject", { directory: projectDirectory }, signal, projectDirectory);
+        return { directory: projectDirectory, canvasId, opened: true, state: result };
+      }
       const result = await callControl(connection.id, name, args, signal, directory);
       return name === "getSettings" || name === "updateSettings" ? redactSecrets(result) : result;
     }));

@@ -390,7 +390,7 @@ async function save() {
 
       :deep(textarea) {
         height: 100%;
-        font-family: ui-monospace, Consolas, monospace;
+        font-family: var(--ui-code-font-family, ui-monospace, Consolas, monospace);
         line-height: 1.6;
         tab-size: 2;
       }

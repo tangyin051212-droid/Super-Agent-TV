@@ -2,6 +2,9 @@
   <div class="workspaceMenu">
     <el-card shadow="never" :bodyStyle="{ padding: '2px 4px' }">
       <div class="menuContent">
+        <span v-if="isWarmTheme" class="workspaceBrand" title="Toonflow · 暖暖的很贴心" aria-hidden="true">
+          <img class="workspaceLogo" :src="brandLogoUrl" alt="" />
+        </span>
         <el-button class="toolButton" text aria-label="退出项目" title="退出项目" @click="exitVisible = true">
           <icon-logout :size="18" aria-hidden="true" />
         </el-button>
@@ -26,6 +29,7 @@
 import { ref } from "vue";
 import { useRouter } from "vue-router";
 import { IconLogout, IconSettings } from "@tabler/icons-vue";
+import { brandLogoUrl, isWarmTheme } from "@/lib/appearance";
 import { hasDesktopUpdate } from "@/stores/desktopUpdate";
 
 const emit = defineEmits<{ openSettings: [] }>();
@@ -50,6 +54,22 @@ async function exitProject() {
     display: flex;
     align-items: center;
     gap: 2px;
+
+    .workspaceBrand {
+      display: grid;
+      place-items: center;
+      width: 28px;
+      height: 28px;
+      margin-inline-end: 2px;
+      border-inline-end: 1px solid var(--el-border-color-lighter);
+      padding-inline-end: 4px;
+
+      .workspaceLogo {
+        width: 20px;
+        height: 20px;
+        object-fit: contain;
+      }
+    }
 
     .toolButton {
       width: 28px;

@@ -104,6 +104,19 @@ const processing = ref(false);
 const creatingAnalysis = ref(false);
 const toolDialog = ref<InstanceType<typeof mediaToolDialog>>();
 const toolProcessing = computed(() => processing.value || !!toolDialog.value?.busy);
+const processingText = computed(() => action.value === "extractAudio" ? "正在提取并创建音频节点" : action.value === "separate" ? "正在分离音视频" : "正在处理视频");
+const processingElapsedSec = ref(0);
+let processingStartedAt = 0;
+let progressTimer: ReturnType<typeof setInterval> | undefined;
+watch(processing, active => {
+  if (progressTimer !== undefined) clearInterval(progressTimer);
+  progressTimer = undefined;
+  if (!active) return;
+  processingStartedAt = Date.now();
+  processingElapsedSec.value = 0;
+  progressTimer = setInterval(() => { processingElapsedSec.value = Math.floor((Date.now() - processingStartedAt) / 1000); }, 500);
+});
+onBeforeUnmount(() => { if (progressTimer !== undefined) clearInterval(progressTimer); });
 const cancelling = ref(false);
 const preview = ref<HTMLVideoElement>();
 const duration = ref(0);
@@ -152,8 +165,12 @@ function open(value: keyof typeof actionLabels) {
   action.value = value;
   duration.value = start.value = end.value = 0;
   currentTime.value = 0;
+  // 提取声音/分离音视频点击即执行并生成节点，不再打开一个已经自动关闭的空对话框。
+  if (value !== "trim") {
+    void run();
+    return;
+  }
   visible.value = true;
-  if (value !== "trim") run();
 }
 
 async function createVideoChild(retake = false) {
@@ -213,7 +230,7 @@ function openTool(choice: MediaToolSelection) {
   toolDialog.value?.open(choice);
 }
 
-defineExpose({ open, processing: toolProcessing, createFrameAnalysis: () => createVideoChild(), createRetake: () => createVideoChild(true), creatingAnalysis, tools: videoTools, openTool, toolDialog });
+defineExpose({ open, processing: toolProcessing, processingText, processingElapsedSec, createFrameAnalysis: () => createVideoChild(), createRetake: () => createVideoChild(true), creatingAnalysis, tools: videoTools, openTool, toolDialog });
 
 function readDuration(event: Event) {
   if (!handleLoaded(event)) return;
@@ -304,7 +321,9 @@ function run() {
 
 async function process() {
   const operation = action.value;
-  const requiredTypes = operation === "extractAudio" ? ["remote-audioNode"] : operation === "trim" ? ["remote-videoNode"] : ["remote-videoNode", "remote-audioNode"];
+  // 音频已合并到统一「语音生成」节点，避免依赖新建菜单中隐藏的旧 audioNode。
+  const audioType = nodeTypes?.value?.["remote-audioGenerationNode"] ? "remote-audioGenerationNode" : "remote-audioNode";
+  const requiredTypes = operation === "extractAudio" ? [audioType] : operation === "trim" ? ["remote-videoGenerationNode"] : ["remote-videoGenerationNode", audioType];
   if (requiredTypes.some(type => !nodeTypes?.value?.[type])) return void ElMessage.error("请先启用所需的视频或音频节点插件");
   const source = props.file!.url;
   const clipStart = start.value;
@@ -315,8 +334,8 @@ async function process() {
   preview.value?.pause();
   const outputs = requiredTypes.map(type => {
     const id = crypto.randomUUID();
-    const audio = type === "remote-audioNode";
-    return { id, type, audio, path: `assets/${id}/${audio ? "audio.mp3" : "video.mp4"}` };
+    const audio = type === audioType;
+    return { id, type, audio, path: `${files.nodeMediaOutputDirectory(id, audio ? "audio" : "video")}/${audio ? "audio.mp3" : "video.mp4"}` };
   });
   const createdDirectories: string[] = [];
   let workspace: WorkspaceFiles | undefined;
@@ -328,7 +347,7 @@ async function process() {
     await workspace.mkdir("assets").catch(error => { if (error?.response?.data?.data?.code !== "EEXIST") throw error; });
     for (const output of outputs) {
       current.signal.throwIfAborted();
-      const directory = `assets/${output.id}`;
+      const directory = files.nodeMediaOutputDirectory(output.id, "video");
       await workspace.mkdir(directory);
       createdDirectories.push(directory);
     }

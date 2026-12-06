@@ -1,8 +1,3 @@
-import { createNodeConfig } from "@toonflow/nodes-scaffold";
-
-export default createNodeConfig({
-  name: "imageNode",
-  displayName: "图片",
-  author: "Toonflow",
-  github: "https://github.com/HBAI-Ltd/Toonflow-app",
-}, import.meta.url);
+// 图片相关能力已合并到图片生成节点（@toonflow/node-image-generation）。
+// 本包只作为共享组件与工具库被引用，不再单独构建为画布节点插件。
+export {};

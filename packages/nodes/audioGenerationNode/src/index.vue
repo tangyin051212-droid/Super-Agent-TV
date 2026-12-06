@@ -1,7 +1,8 @@
 <template>
   <nodeSkeleton
     v-bind="nodeProps"
-    :processing="running || uploading"
+    :processing="audioGenerating || uploading"
+    :progress="displayProgress"
     :topVisible="node.selected"
     :bottomVisible="node.selected"
     :bottomWidth="660"
@@ -9,7 +10,7 @@
     :downloadUrl="previewUrl"
     :downloadName="outputFile?.url.split(/[\\/]/).at(-1)"
     :fullscreenVisible="false"
-    style="width: 360px">
+    style="width: 720px">
     <template #topActions>
       <el-button :icon="IconTextRecognition" :loading="transcribing" :disabled="busy || !outputFile" text title="语音转文字" aria-label="语音转文字" @click.stop="transcribe">语音转文字</el-button>
       <el-button v-if="transcribing" :icon="IconPlayerStop" text title="取消转文字" aria-label="取消转文字" @click.stop="cancelTranscription">取消</el-button>
@@ -21,14 +22,62 @@
     <div class="audioContent nopan">
       <audioPlayer v-if="previewUrl" ref="player" v-model:pcmOptions="pcmOptions" class="audioPreview" :src="previewUrl" :mimeType="outputFile?.mimeType" @loadedmetadata="updateNodeInternals" />
       <div v-else class="audioEmpty" role="img" aria-label="暂无生成音频"><icon-music-bolt :size="48" stroke="1.25" aria-hidden="true" /></div>
+      <input ref="audioFileInput" class="fileInput" type="file" accept="audio/*" aria-label="选择音频" :disabled="busy" @change="uploadNodeAudio" />
+      <div v-if="!previewUrl" class="emptyAudioActions">
+        <el-button :icon="IconUpload" text :loading="uploading" :disabled="busy" title="上传音频" aria-label="上传音频" @dblclick.stop @click.stop="audioFileInput?.click()">上传</el-button>
+        <el-button v-if="files.pickAsset" :icon="IconFolder" text :disabled="busy" title="从素材库选择音频" aria-label="从素材库选择音频" @dblclick.stop @click.stop="selectNodeAudio">从素材库选择</el-button>
+      </div>
     </div>
     <template #bottom>
       <el-card class="promptCard" shadow="never" :bodyStyle="{ padding: '14px 16px 12px' }">
         <referenceItem v-if="refList.length" v-model="refList" @preview="setReferencePreview" @remove="removeReference" />
-        <promptInput v-model="data.promptModel" v-model:text="data.prompt" :references="referenceMentions" :materials="materialMentions" :selectMaterial="selectMaterialReference" :selectAsset="selectAssetReference" placeholder="描述您想要的音频效果或输入待朗读文本" expandable />
+        <!-- 语音模式（音色设计 / 声音克隆 / 声音替换）：直接调用项目内置的本地 Breeze-TTS-2，无需配置云端音频模型。 -->
+        <div class="voiceModeRow">
+          <el-segmented v-model="voiceMode" :options="voiceModeOptions" size="small" aria-label="语音模式" :disabled="busy" />
+          <el-button v-if="voiceMode === 'design'" :icon="IconWand" text size="small" :disabled="busy" @click="randomInstruction">随机音色</el-button>
+        </div>
+        <el-input
+          v-if="isVoiceMode"
+          v-model="data.text"
+          class="voiceTextInput"
+          type="textarea"
+          :autosize="{ minRows: 2, maxRows: 6 }"
+          :disabled="busy"
+          :placeholder="voiceMode === 'convert' ? '可选：原音频台词文本（留空则自动按原音频替换音色）' : '要朗读的文本'"
+          aria-label="朗读文本" />
+        <el-input
+          v-if="voiceMode === 'design'"
+          v-model="data.instruction"
+          class="voiceInstructionInput"
+          :disabled="busy"
+          placeholder="音色描述，例如：温暖的女声，语速偏慢，清晰自然"
+          aria-label="音色描述" />
+        <div v-if="voiceMode === 'convert'" class="voiceRow">
+          <el-button :icon="IconUpload" :loading="uploading" :disabled="busy" @click="sourceInput?.click()">{{ effectiveSource ? '更换原始音频' : '上传原始音频' }}</el-button>
+          <input ref="sourceInput" class="fileInput" type="file" accept="audio/*" aria-label="选择原始音频" @change="uploadSource" />
+          <span v-if="effectiveSource" class="referenceName">{{ effectiveSource.url.split(/[\\/]/).at(-1) }}</span>
+        </div>
+        <el-select v-if="voiceMode === 'clone' || voiceMode === 'convert'" v-model="data.voiceId" class="voiceSelect" :loading="voicesLoading" :disabled="busy" clearable filterable placeholder="选择已保存音色（不选则使用下方参考音频克隆）" aria-label="已保存音色" @visibleChange="(visible: boolean) => visible && loadVoices()">
+          <el-option v-for="voice in voices" :key="voice.id" :label="voice.description ? `${voice.id} · ${voice.description}` : voice.id" :value="voice.id" />
+        </el-select>
+        <template v-if="voiceMode === 'clone' || voiceMode === 'convert'">
+          <div v-if="!data.voiceId" class="voiceRow">
+            <el-button :icon="IconMicrophone" :loading="uploading" :disabled="busy" @click="referenceInput?.click()">{{ effectiveReference ? '更换参考音频' : '上传参考音频' }}</el-button>
+            <input ref="referenceInput" class="fileInput" type="file" accept="audio/*" aria-label="选择参考音频" @change="uploadReference" />
+            <span v-if="effectiveReference" class="referenceName">{{ effectiveReference.url.split(/[\\/]/).at(-1) }}</span>
+          </div>
+          <el-input v-if="!data.voiceId && effectiveReference" v-model="data.refText" class="refTextInput" :disabled="busy" placeholder="参考音频的准确文本（必须完全一致）" aria-label="参考音频文本" />
+          <div v-if="voiceMode === 'clone' && !data.voiceId && effectiveReference && data.refText?.trim()" class="voiceRow">
+            <el-input v-model="saveVoiceName" size="small" :disabled="busy || savingVoice" placeholder="音色英文 ID（如 narrator）" aria-label="保存音色名称" />
+            <el-button size="small" :loading="savingVoice" :disabled="busy || !saveVoiceName.trim()" @click="saveVoicePreset">保存到音色库</el-button>
+          </div>
+        </template>
+        <div v-if="voiceMode === 'convert'" class="voiceHint">声音替换会保留原录音的台词与节奏，只更换音色。可直接连接上游音频节点或上传原始音频。</div>
+        <promptInput v-if="!isVoiceMode" v-model="data.promptModel" v-model:text="data.prompt" :references="referenceMentions" :materials="materialMentions" :selectMaterial="selectMaterialReference" :selectAsset="selectAssetReference" placeholder="描述您想要的音频效果或输入待朗读文本" expandable />
         <div class="promptFooter">
+          <template v-if="!isVoiceMode">
           <modelSelect
-            :empty="!models.length"
+            :empty="!visibleModels.length"
             :modelValue="selectedModel ? data.model : ''"
             class="modelSelect"
             filterable
@@ -36,7 +85,7 @@
             :disabled="busy"
             placeholder="选择模型"
             aria-label="音频生成模型"
-            noDataText="请先在设置中添加音频模型"
+            :noDataText="noModelText"
             placement="top-start"
             @update:modelValue="selectModel"
             @visibleChange="(visible: boolean) => visible && loadModels().catch(error => showNodeError(error, '模型读取失败'))">
@@ -49,15 +98,17 @@
             </el-option-group>
           </modelSelect>
           <generationSettings v-model:language="data.language" v-model:sampleRate="data.sampleRate" v-model:format="data.format" v-model:other="data.other" :model="selectedModel" :disabled="busy || !selectedModel" />
+          </template>
+          <span class="voiceStatus" role="status">{{ statusText }}</span>
           <div class="generationActions">
-            <mediaPrice v-if="generationInput" :quote="mediaQuote" />
+            <mediaPrice v-if="!isVoiceMode && generationInput" :quote="mediaQuote" />
             <el-button
               class="sendButton"
-              :icon="running ? IconPlayerStop : IconArrowUp"
-              :disabled="costBlocked || cancelling || deleting || uploading || transcribing || actions?.processing || (!generating && !pendingRecovery && (!generationPrompt || !selectedModel))"
-              :title="running ? '停止生成' : pendingRecovery ? '复查任务' : '生成音频'"
-              :aria-label="running ? '停止生成' : pendingRecovery ? '复查任务' : '生成音频'"
-              @click="running ? generationState.cancel().catch(error => showNodeError(error, '停止生成失败')) : startGeneration().catch(error => showNodeError(error, '音频生成失败'))" />
+              :icon="audioGenerating ? IconPlayerStop : IconArrowUp"
+              :disabled="costBlocked || cancelling || deleting || uploading || transcribing || actions?.processing || (!audioGenerating && !pendingRecovery && (isVoiceMode ? !canGenerateVoice : (!generationPrompt || !selectedModel)))"
+              :title="audioGenerating ? '停止生成' : pendingRecovery ? '复查任务' : '生成'"
+              :aria-label="audioGenerating ? '停止生成' : pendingRecovery ? '复查任务' : isVoiceMode ? '生成语音' : '生成音频'"
+              @click="audioGenerating ? generationState.cancel().catch(error => showNodeError(error, '停止生成失败')) : (isVoiceMode ? generateVoice() : startGeneration()).catch(error => showNodeError(error, '生成失败'))" />
           </div>
         </div>
       </el-card>
@@ -67,16 +118,18 @@
 </template>
 
 <script setup lang="ts">
-import { computed, onMounted, onScopeDispose, ref, shallowRef, watch } from "vue";
-import { ElButton, ElCard, ElOption, ElOptionGroup } from "element-plus";
-import { IconArrowUp, IconGauge, IconMusicBolt, IconPlayerStop, IconScissors, IconTransfer, IconTextRecognition } from "@tabler/icons-vue";
+import { computed, nextTick, onMounted, onScopeDispose, ref, shallowRef, watch } from "vue";
+import { ElButton, ElCard, ElInput, ElMessage, ElOption, ElOptionGroup, ElSegmented, ElSelect } from "element-plus";
+import { IconArrowUp, IconGauge, IconMusicBolt, IconPlayerStop, IconScissors, IconTransfer, IconTextRecognition, IconMicrophone, IconUpload, IconWand, IconFolder } from "@tabler/icons-vue";
 import { findNodeModel, getNodeModelIdentity, getNodeModelKey, isTypeCompatible, nodeSkeleton, nodeTools, useNode, useNodeInputs, useNodeModelMemory, useNodeModelSelection, z, type NodeAudioRequest, type NodeHandle, type NodeInputValue, type NodeMediaModel } from "@toonflow/nodes-scaffold/runtime";
 import { groupNodeModels } from "@toonflow/node-shared/groupNodeModels";
+import { compatibleModels, noCompatibleModelText, type ReferenceCounts } from "@toonflow/node-shared/modelCompatibility";
 import modelLabel from "@toonflow/node-shared/modelLabel";
 import modelSelect from "@toonflow/node-shared/modelSelect";
 import { showNodeError } from "@toonflow/node-shared/showNodeError";
 import { useNodeGeneration } from "@toonflow/node-shared/useNodeGeneration";
 import { useAudioTranscription } from "@toonflow/node-shared/useAudioTranscription";
+import { useEstimatedProgress } from "@toonflow/node-shared/useToolProgress";
 import { getMediaMimeType } from "@toonflow/node-shared/mediaTypes";
 import type { PcmOptions } from "@toonflow/node-shared/pcmPreview";
 import { useNodeReferences } from "@toonflow/node-shared/useNodeReferences";
@@ -99,9 +152,14 @@ defineOptions({
     { id: "audio", type: "source", dataType: "AUDIO", label: "音频输出" },
   ] satisfies NodeHandle[],
 });
-const { id, node, nodeProps, nodeEvent, outputs, files, ai, updateNodeInternals } = useNode({ label: "音频生成", onModelsChanged: () => void refreshProviderModels() });
+const { id, node, nodeProps, nodeEvent, outputs, files, ai, updateNodeInternals } = useNode({ label: "语音生成", onModelsChanged: () => void refreshProviderModels() });
 type PromptModel = NonNullable<InstanceType<typeof promptInput>["$props"]["modelValue"]>;
-const data = computed(() => node.data as { prompt: string; promptModel: PromptModel; model: string; language: string; sampleRate: number; format: string; other: Record<string, unknown> });
+const data = computed(() => node.data as {
+  prompt: string; promptModel: PromptModel; model: string; language: string; sampleRate: number; format: string; other: Record<string, unknown>;
+  voiceMode?: "cloud" | "design" | "clone" | "convert";
+  text?: string; instruction?: string; voiceId?: string; refText?: string;
+  reference?: { url: string; mimeType: string }; source?: { url: string; mimeType: string };
+});
 data.value.prompt ??= "";
 data.value.promptModel ??= [];
 data.value.model ??= "";
@@ -109,6 +167,218 @@ data.value.language ??= "zh-CN";
 data.value.sampleRate ??= 24000;
 data.value.format ??= "wav";
 data.value.other ??= {};
+data.value.voiceMode ??= "cloud";
+data.value.text ??= "";
+data.value.instruction ??= "";
+data.value.voiceId ??= "";
+data.value.refText ??= "";
+type VoiceMode = "cloud" | "design" | "clone" | "convert";
+const voiceModeOptions = [
+  { label: "云端音频", value: "cloud" },
+  { label: "音色设计", value: "design" },
+  { label: "声音克隆", value: "clone" },
+  { label: "声音替换", value: "convert" },
+];
+const voiceMode = computed({ get: () => data.value.voiceMode ?? "cloud", set: value => { data.value.voiceMode = value as VoiceMode; } });
+const isVoiceMode = computed(() => voiceMode.value !== "cloud");
+const voiceGenerating = ref(false);
+const audioGenerating = computed(() => generating.value || voiceGenerating.value);
+// 语音模式（本地 Breeze-TTS-2）所需状态：音色库、参考/原始音频、生成进度。
+type Voice = { id: string; description?: string; ref_text?: string; saved?: boolean; seconds?: number };
+const voices = ref<Voice[]>([]);
+const voicesLoading = ref(false);
+const savingVoice = ref(false);
+const saveVoiceName = ref("");
+const sourceInput = ref<HTMLInputElement>();
+const referenceInput = ref<HTMLInputElement>();
+const audioFileInput = ref<HTMLInputElement>();
+const voiceProgress = ref<string>();
+const voiceStartedAt = ref(0);
+const voiceNow = ref(0);
+let voiceTimer: ReturnType<typeof setInterval> | undefined;
+let voiceShownPercent = 0;
+const voiceDisplayProgress = computed(() => {
+  if (!voiceGenerating.value) return null;
+  const elapsedSec = Math.max(0, Math.floor((voiceNow.value - voiceStartedAt.value) / 1000));
+  // 本地 TTS 通常几秒到几十秒：按耗时平滑估算并只前进；保存阶段直接给 99。
+  const saving = voiceProgress.value?.includes("保存");
+  const tau = voiceMode.value === "convert" ? 20 : 10;
+  const estimated = saving ? 99 : Math.min(92, Math.max(4, Math.round(4 + 88 * (1 - Math.exp(-elapsedSec / tau)))));
+  voiceShownPercent = Math.max(voiceShownPercent, estimated);
+  return {
+    stage: (saving ? "saving" : "generating") as "saving" | "generating",
+    text: `${voiceProgress.value || "正在合成语音"} ${voiceShownPercent}%`,
+    percent: voiceShownPercent,
+    indeterminate: false,
+    elapsedSec,
+  };
+});
+watch(voiceGenerating, active => {
+  if (voiceTimer !== undefined) clearInterval(voiceTimer);
+  voiceTimer = undefined;
+  voiceShownPercent = 0;
+  if (!active) return;
+  voiceStartedAt.value = voiceNow.value = Date.now();
+  voiceTimer = setInterval(() => { voiceNow.value = Date.now(); }, 500);
+});
+onScopeDispose(() => { if (voiceTimer !== undefined) clearInterval(voiceTimer); });
+const incomingAudio = computed(() => {
+  const first = refList.value.find(item => item.dataType === "AUDIO" && item.value?.url);
+  return first?.dataType === "AUDIO" ? first.value : undefined;
+});
+const incomingText = computed(() => refList.value
+  .flatMap(item => item.dataType === "STRING" && typeof item.value === "string" && item.value.trim() ? [item.value.trim()] : [])
+  .join("\n"));
+const effectiveText = computed(() => data.value.text?.trim() || incomingText.value);
+const effectiveSource = computed(() => data.value.source ?? incomingAudio.value ?? outputFile.value);
+const effectiveReference = computed(() => data.value.reference ?? (voiceMode.value === "clone" ? incomingAudio.value : undefined));
+const canGenerateVoice = computed(() => {
+  if (voiceMode.value === "design") return !!effectiveText.value;
+  if (voiceMode.value === "clone") return !!effectiveText.value && (!!data.value.voiceId || (!!effectiveReference.value && !!data.value.refText?.trim()));
+  return !!effectiveSource.value && (!!data.value.voiceId || (!!effectiveReference.value && !!data.value.refText?.trim()));
+});
+const statusText = computed(() => {
+  if (voiceProgress.value) return voiceProgress.value;
+  if (voiceMode.value === "convert" && !effectiveSource.value) return "请先连接或上传原始音频";
+  if ((voiceMode.value === "clone" || voiceMode.value === "convert") && !data.value.voiceId && !effectiveReference.value) return "请选择音色或上传参考音频";
+  return "";
+});
+const voiceInstructions = [
+  "温暖的女声，语速偏慢，清晰自然",
+  "沉稳的男声，低音，语速中等，旁白感",
+  "年轻活泼的女声，语调轻快，略带笑意",
+  "严肃的中年男声，语速偏慢，克制有力",
+  "温柔的少女声，气息轻，语速偏慢",
+  "沧桑的老者声，沙哑，缓慢",
+];
+onMounted(() => { void loadVoices(); });
+
+async function loadVoices() {
+  if (voicesLoading.value) return;
+  voicesLoading.value = true;
+  try {
+    const result = await fetch("/api/tts/voices/list", { headers: { "x-toonflow-workspace": "1" } }).then(response => response.json());
+    if (!disposed && result?.code === 200) voices.value = Array.isArray(result.data) ? result.data : [];
+  } catch (error) {
+    if (!disposed) showNodeError(error, "读取音色失败");
+  } finally {
+    voicesLoading.value = false;
+  }
+}
+
+function randomInstruction() {
+  data.value.instruction = voiceInstructions[Math.floor(Math.random() * voiceInstructions.length)]!;
+}
+
+async function uploadReferenceFile(file: File, target: "reference" | "source") {
+  const mimeType = getMediaMimeType(file);
+  if (!mimeType.startsWith("audio/")) return void showNodeError("请选择音频文件", "音频上传失败");
+  if (!file.size || file.size > 100 * 1024 * 1024) return void showNodeError("音频不能为空且不能超过 100 MB", "音频上传失败");
+  uploading.value = true;
+  try {
+    const url = await files.uploadFile(file);
+    data.value[target] = { url, mimeType };
+  } catch (error) {
+    showNodeError(error, "音频上传失败");
+  } finally {
+    uploading.value = false;
+  }
+}
+
+function uploadReference(event: Event) {
+  const input = event.target as HTMLInputElement;
+  const file = input.files?.[0];
+  input.value = "";
+  if (file) void uploadReferenceFile(file, "reference");
+}
+
+function uploadSource(event: Event) {
+  const input = event.target as HTMLInputElement;
+  const file = input.files?.[0];
+  input.value = "";
+  if (file) void uploadReferenceFile(file, "source");
+}
+
+async function saveVoicePreset() {
+  const refAudio = effectiveReference.value;
+  const name = saveVoiceName.value.trim();
+  if (!refAudio || !name || !data.value.refText?.trim() || savingVoice.value) return;
+  savingVoice.value = true;
+  try {
+    const { directory } = await files.getWorkspaceFiles().list();
+    const voice = await postJson<Voice>("/api/tts/voices/save", {
+      directory, name, reference: refAudio.url, mimeType: refAudio.mimeType, refText: data.value.refText.trim(),
+    }, AbortSignal.timeout(120000));
+    data.value.voiceId = voice.id;
+    saveVoiceName.value = "";
+    await loadVoices();
+    ElMessage.success(`音色「${voice.id}」已保存`);
+  } catch (error) {
+    showNodeError(error, "保存音色失败");
+  } finally {
+    savingVoice.value = false;
+  }
+}
+
+async function postJson<T>(url: string, body: unknown, signal: AbortSignal): Promise<T> {
+  const response = await fetch(url, {
+    method: "POST",
+    headers: { "Content-Type": "application/json", "x-toonflow-workspace": "1" },
+    body: JSON.stringify(body),
+    signal,
+  });
+  const result = await response.json() as { code: number; data: T; message?: string };
+  if (!response.ok || result.code !== 200) throw new Error(result.message || "语音请求失败");
+  return result.data;
+}
+
+/** 语音模式生成：音色设计 / 声音克隆走 /api/tts/speak，声音替换走 /api/tts/convert；输出直接写入节点音频。 */
+async function generateVoice() {
+  if (!canGenerateVoice.value || busy.value) return;
+  voiceProgress.value = "正在准备文本与参考音频…";
+  voiceGenerating.value = true;
+  const request = new AbortController();
+  generationController = request;
+  try {
+    const { directory } = await files.getWorkspaceFiles().list();
+    const output = `${files.nodeMediaOutputDirectory(id, "audio")}/voice-${Date.now()}.wav`;
+    voiceProgress.value = voiceMode.value === "convert" ? "正在转换音色并保留原始节奏…" : voiceMode.value === "clone" ? "正在使用参考音频克隆音色…" : "正在按音色描述合成语音…";
+    if (voiceMode.value === "convert") {
+      const source = effectiveSource.value;
+      if (!source) throw new Error("请先连接或上传原始音频");
+      const refAudio = !data.value.voiceId ? effectiveReference.value : undefined;
+      const result = await postJson<{ path: string; mimeType: string }>("/api/tts/convert", {
+        directory, source: source.url, sourceMimeType: source.mimeType, output,
+        voiceId: data.value.voiceId || undefined,
+        reference: refAudio?.url, refMimeType: refAudio?.mimeType,
+        refText: data.value.refText || undefined,
+        text: effectiveText.value || undefined,
+      }, request.signal);
+      outputs.value.audio = { dataType: "AUDIO", value: { url: result.path, mimeType: result.mimeType } };
+    } else {
+      const refAudio = voiceMode.value === "clone" && !data.value.voiceId ? effectiveReference.value : undefined;
+      const result = await postJson<{ path: string; mimeType: string }>("/api/tts/speak", {
+        directory, output,
+        text: effectiveText.value,
+        instruction: voiceMode.value === "design" ? data.value.instruction || undefined : undefined,
+        voiceId: voiceMode.value === "clone" ? data.value.voiceId || undefined : undefined,
+        reference: refAudio?.url,
+        mimeType: refAudio?.mimeType,
+        refText: voiceMode.value === "clone" ? data.value.refText || undefined : undefined,
+      }, request.signal);
+      outputs.value.audio = { dataType: "AUDIO", value: { url: result.path, mimeType: result.mimeType } };
+    }
+    await nextTick();
+    voiceProgress.value = "正在保存并加载音频…";
+    await updateNodeInternals();
+  } catch (error) {
+    if (!request.signal.aborted) showNodeError(error, "语音生成失败");
+  } finally {
+    if (generationController === request) generationController = undefined;
+    voiceGenerating.value = false;
+    voiceProgress.value = undefined;
+  }
+}
 const { refList, referenceMentions, materialMentions, selectMaterialReference, selectAssetReference, setReferencePreview, removeReference } = useNodeReferences();
 const models = shallowRef<NodeMediaModel[]>([]);
 const modelsLoading = ref(false);
@@ -121,6 +391,13 @@ const outputFile = computed(() => outputs.value.audio?.dataType === "AUDIO" ? ou
 const pcmOptions = ref<Partial<PcmOptions>>({});
 watch(() => outputFile.value?.url, () => { pcmOptions.value = {}; }, { flush: "sync" });
 const { processing: transcribing, transcribe, cancel: cancelTranscription, cancelAndWait: cancelTranscriptionAndWait } = useAudioTranscription(outputFile);
+// 各模式统一走进度圆环：云端/本地语音生成 > 音频工具处理 > 语音转文字。
+const localProcessing = computed(() => !!actions.value?.processing && !audioGenerating.value);
+const { progress: localProgress } = useEstimatedProgress(localProcessing, "正在处理音频");
+const { progress: transcribeProgress } = useEstimatedProgress(transcribing, "正在语音转文字", 15);
+const displayProgress = computed(() => audioGenerating.value
+  ? (isVoiceMode.value ? voiceDisplayProgress.value : progress.value)
+  : localProgress.value ?? transcribeProgress.value);
 let disposed = false;
 let generationController: AbortController | undefined;
 let generation: Promise<void> | undefined;
@@ -129,7 +406,21 @@ let modelsRefreshPending = false;
 const selectedModel = useNodeModelSelection(models, computed({ get: () => data.value.model, set: value => { data.value.model = value; } }));
 const modelMemory = useNodeModelMemory("audio");
 useModelForm(data, selectedModel);
-const modelGroups = computed(() => groupNodeModels(models.value));
+// 只展示与当前参考素材兼容的音频模型：纯文本配音模型在接入参考音频/图片后隐藏。
+const referenceCounts = computed<ReferenceCounts>(() => ({
+  image: refList.value.filter(item => item.dataType === "IMAGE").length,
+  video: 0,
+  audio: refList.value.filter(item => item.dataType === "AUDIO").length,
+}));
+const visibleModels = computed(() => compatibleModels(models.value, referenceCounts.value, "audio"));
+const noModelText = computed(() => models.value.length ? noCompatibleModelText(referenceCounts.value) || "请先在设置中添加音频模型" : "请先在设置中添加音频模型");
+const modelGroups = computed(() => groupNodeModels(visibleModels.value));
+watch(visibleModels, list => {
+  if (!data.value.model || !models.value.length) return;
+  if (list.some(item => getNodeModelKey(item) === data.value.model)) return;
+  const fallback = findNodeModel(list, modelMemory.get()) ?? list[0];
+  data.value.model = fallback ? getNodeModelKey(fallback) : "";
+}, { flush: "sync" });
 const generationPrompt = computed(() => [data.value.prompt.trim(), ...refList.value.flatMap((item, index) =>
   item.dataType === "STRING" && item.value?.trim() ? [`参考 ${index + 1}：\n${item.value.trim()}`] : [])].filter(Boolean).join("\n\n"));
 const generationInput = computed<Omit<NodeAudioRequest, "directory"> | undefined>(() => {
@@ -142,15 +433,15 @@ const generationInput = computed<Omit<NodeAudioRequest, "directory"> | undefined
     sampleRate: data.value.sampleRate,
     format: data.value.format,
     other: Object.keys(data.value.other).length ? { ...data.value.other } : undefined,
-    outputDirectory: `assets/${id}`,
+    outputDirectory: files.nodeMediaOutputDirectory(id, "audio"),
     images: refList.value.flatMap(item => item.dataType === "IMAGE" && item.value ? [{ path: item.value.url, mimeType: item.value.mimeType }] : []),
     audios: refList.value.flatMap(item => item.dataType === "AUDIO" && item.value ? [{ path: item.value.url, mimeType: item.value.mimeType }] : []),
   };
 });
 const mediaQuote = useMediaPrice(ai, "audio", () => generationInput.value, () => selectedModel.value?.supportsPrice === true);
 const generationState = useNodeGeneration(outputs, () => generationController?.abort(), { ai, models, quote: mediaQuote });
-const { generating, running, costBlocked, pendingRecovery, cancelling } = generationState;
-const busy = computed(() => generating.value || uploading.value || deleting.value || transcribing.value || !!actions.value?.processing);
+const { generating, running, progress, costBlocked, pendingRecovery, cancelling } = generationState;
+const busy = computed(() => generating.value || voiceGenerating.value || uploading.value || deleting.value || transcribing.value || !!actions.value?.processing);
 watch(busy, value => { if (!value && modelsRefreshPending) void refreshProviderModels(); });
 const previewUrl = files.useFileUrl(outputFile, error => showNodeError(error, "音频读取失败"));
 
@@ -199,7 +490,7 @@ function loadModels() {
     models.value = items.filter(item => item.type === "audio");
     // ACT: 仅空配置选择默认模型（优先上次手动选择的），临时不可用的模型保持原选择，避免静默换供应商。
     if (!data.value.model) {
-      const choice = findNodeModel(models.value, modelMemory.get()) ?? modelGroups.value[0]?.models[0];
+      const choice = findNodeModel(visibleModels.value, modelMemory.get()) ?? modelGroups.value[0]?.models[0];
       data.value.model = choice ? getNodeModelKey(choice) : "";
     }
   }).finally(() => {
@@ -240,8 +531,20 @@ async function startGeneration() {
   return { status: "generating" };
 }
 
-async function setAudioFile(file: File, canCommit?: () => boolean): Promise<string | void> {
-  if (canCommit && !canCommit()) return;
+/** 原「音频」节点的上传 / 素材库能力合并进统一语音节点。 */
+function uploadNodeAudio(event: Event) {
+  const input = event.target as HTMLInputElement;
+  const file = input.files?.[0];
+  input.value = "";
+  if (file) void setAudioFile(file);
+}
+
+async function selectNodeAudio() {
+  const file = await files.pickAsset?.("audio");
+  if (file) await setAudioFile(file);
+}
+
+async function setAudioFile(file: File, canCommit?: () => boolean): Promise<string | void> {  if (canCommit && !canCommit()) return;
   if (busy.value || disposed) return;
   const mimeType = getMediaMimeType(file);
   if (!mimeType.startsWith("audio/")) return void showNodeError("请选择音频文件", "音频替换失败");
@@ -283,7 +586,7 @@ nodeEvent.on("delete", async () => {
 function getConfig() {
   return {
     config: { providerId: selectedModel.value?.providerId ?? "", modelId: selectedModel.value?.modelId ?? "", language: data.value.language, sampleRate: data.value.sampleRate, format: data.value.format, other: { ...data.value.other } },
-    models: models.value,
+    models: visibleModels.value,
     languages: languageOptions,
     sampleRates: sampleRateOptions,
     formats: formatOptions,
@@ -371,9 +674,64 @@ nodeTools.register({
   }
 
   .audioPreview { display: block; width: 100%; border-radius: var(--el-border-radius-base); }
-  .audioEmpty { display: grid; place-items: center; width: 100%; min-height: 144px; color: var(--el-text-color-placeholder); }
+  .audioEmpty { display: grid; place-items: center; width: 100%; min-height: 100px; color: var(--el-text-color-placeholder); }
+
+  .emptyAudioActions {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 4px;
+    margin-bottom: 12px;
+
+    .el-button { margin: 0; }
+  }
+
+  .fileInput { display: none; }
 }
 .promptCard {
+  .voiceModeRow {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    margin-bottom: 10px;
+  }
+
+  .voiceTextInput,
+  .voiceInstructionInput,
+  .refTextInput { margin-bottom: 8px; }
+
+  .voiceSelect { width: 100%; margin-bottom: 8px; }
+
+  .voiceRow {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    margin-bottom: 8px;
+
+    .referenceName {
+      overflow: hidden;
+      color: var(--el-text-color-secondary);
+      font-size: 12px;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+  }
+
+  .voiceHint {
+    margin-bottom: 8px;
+    color: var(--el-text-color-secondary);
+    font-size: 12px;
+    line-height: 1.6;
+  }
+
+  .voiceStatus {
+    color: var(--el-text-color-secondary);
+    font-size: 12px;
+  }
+
+  .fileInput { display: none; }
+
   .promptFooter {
     display: flex;
     align-items: center;

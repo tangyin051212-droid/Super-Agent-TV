@@ -4,7 +4,7 @@ import { showNodeError } from "@toonflow/node-shared/showNodeError";
 import { createMediaPreview } from "@toonflow/node-shared/mediaPreview";
 
 export type ImageInpaint = { source: string; original: string; guide: string; mask: string; images: NonNullable<NodeImageRequest["images"]> };
-export type InpaintDraftInput = { prompt: string; images?: NodeImageRequest["images"] };
+export type InpaintDraftInput = { prompt: string; images?: NodeImageRequest["images"]; generate?: boolean };
 
 const inpaintInstruction = "对父节点提供的第一张原图片进行局部重绘。第二张图片是同一原图的标注图，红色涂抹标出了需要修改的区域；红色仅用于指示选区，不要把标注画进结果。只修改标注区域，保留原图的构图、尺寸比例和区域外内容，返回完整图片。";
 
@@ -34,6 +34,8 @@ export function useImageInpaint(generate?: (input: NodeImageRequest, signal: Abo
     }
     const workspace = files.getWorkspaceFiles();
     const temporaryId = recovered?.[0]?.path.match(/^assets\/([^/]+)\/[^/]+$/)?.[1] ?? crypto.randomUUID();
+    const nodeDirectory = files.nodeMediaOutputDirectory(id, "image");
+    const temporaryDirectory = `${nodeDirectory}/temporary-${temporaryId}`;
     const canvas = document.createElement("canvas");
     const urls: string[] = [];
     let outputPath = "";
@@ -81,7 +83,7 @@ export function useImageInpaint(generate?: (input: NodeImageRequest, signal: Abo
       const request = buildInpaintRequest({
         ...input,
         directory,
-        outputDirectory: generate ? `assets/${id}/generation` : `assets/${temporaryId}`,
+        outputDirectory: generate ? `${nodeDirectory}/generation` : temporaryDirectory,
       }, inpaint);
       const [result] = recovered ?? await (generate ? generate(request, signal, { input, inpaint }) : ai.generateImage(request, signal));
       signal.throwIfAborted();
@@ -95,11 +97,11 @@ export function useImageInpaint(generate?: (input: NodeImageRequest, signal: Abo
       context.drawImage(original, 0, 0);
       const blob = await new Promise<Blob>((resolve, reject) => canvas.toBlob(value => value ? resolve(value) : reject(new Error("图片编码失败")), "image/png"));
       signal.throwIfAborted();
-      outputPath = await uploadNodeFile(workspace, id, new File([blob], "image.png", { type: "image/png" }));
+      outputPath = await uploadNodeFile(workspace, id, new File([blob], "image.png", { type: "image/png" }), { canvasId: files.resolveCanvasId(), kind: "image" });
       signal.throwIfAborted();
       if (findNode(id) !== node) throw new Error("重绘节点已移除");
       // ACT: 可恢复任务原图保留在节点的 generation 子目录，关闭后仍可合成，并随节点素材统一清理。
-      if (!generate) await workspace.remove(`assets/${temporaryId}`, true).catch(error => {
+      if (!generate) await workspace.remove(temporaryDirectory, true).catch(error => {
         if (error?.response?.data?.data?.code !== "ENOENT") showNodeError(error, "重绘临时文件清理失败");
       });
       requested = false;
@@ -110,7 +112,7 @@ export function useImageInpaint(generate?: (input: NodeImageRequest, signal: Abo
       urls.forEach(url => URL.revokeObjectURL(url));
       canvas.width = canvas.height = 0;
       if (outputPath && !committed) await workspace.remove(outputPath).catch(error => showNodeError(error, "重绘临时文件清理失败"));
-      if (requested && !generate) await workspace.remove(`assets/${temporaryId}`, true).catch(error => {
+      if (requested && !generate) await workspace.remove(temporaryDirectory, true).catch(error => {
         if (error?.response?.data?.data?.code !== "ENOENT") showNodeError(error, "重绘临时文件清理失败");
       });
     }

@@ -151,6 +151,15 @@ defineExpose({ handleKeydown });
     width: 24px;
     height: 24px;
     padding: 0;
+
+    html.warm & {
+      color: var(--ui-skill-color);
+
+      &:hover:not(:disabled) {
+        background: color-mix(in srgb, var(--ui-skill-color) 14%, #f5f3ee);
+        color: var(--el-color-primary);
+      }
+    }
   }
 
   .skillPopup {
@@ -178,6 +187,11 @@ defineExpose({ handleKeydown });
           color: var(--el-text-color-secondary);
           font-size: 11px;
           line-height: 16px;
+
+          html.warm & {
+            color: var(--ui-skill-color);
+            font-weight: 600;
+          }
         }
         .menuItem {
           display: grid;
@@ -198,7 +212,13 @@ defineExpose({ handleKeydown });
 
           &.active { background: var(--el-fill-color-light); }
           &:focus-visible { outline: 2px solid var(--el-color-primary); outline-offset: -2px; }
-          .itemIcon { color: var(--el-text-color-regular); }
+          .itemIcon {
+            color: var(--el-text-color-regular);
+
+            html.warm & {
+              color: var(--ui-skill-color);
+            }
+          }
           .itemIdentity {
             display: inline-flex;
             align-items: baseline;

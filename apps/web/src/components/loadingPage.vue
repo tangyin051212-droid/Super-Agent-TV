@@ -5,33 +5,34 @@
         <div class="logoOutline" @animationend="finishDrawing">
           <div ref="logoElement" class="logoPulse" v-html="logoSvg" />
         </div>
-        <img class="logoFill" :src="logoUrl" alt="" @animationend="finishFilling" />
+        <img class="logoFill" :src="brandLogoUrl" alt="" @animationend="finishFilling" />
       </div>
     </div>
   </teleport>
 </template>
 
 <script setup lang="ts">
-import { onBeforeUnmount, ref, watch } from "vue";
-import logoRaw from "@toonflow/assets/logo.svg?raw";
-import logoUrl from "@toonflow/assets/logo.svg";
+import { computed, onBeforeUnmount, ref, watch } from "vue";
+import { brandLogoRaw, brandLogoUrl } from "@/lib/appearance";
 
 const props = defineProps<{ active: boolean }>();
 const visible = defineModel<boolean>("visible", { default: false });
 const drawn = defineModel<boolean>("drawn", { default: false });
-const logoDocument = new DOMParser().parseFromString(logoRaw, "image/svg+xml");
-// ACT: 仅拆分当前 Logo 的绝对 M 轮廓；相对路径需解析命令，填充始终复用原图。
-for (const [index, path] of [...logoDocument.querySelectorAll("path")].entries()) {
-  const contours = path.getAttribute("d")!.match(/M[^M]*/g)!;
-  path.replaceWith(...contours.map(contour => {
-    const outline = path.cloneNode(false) as SVGPathElement;
-    outline.setAttribute("d", contour);
-    outline.setAttribute("pathLength", "1");
-    outline.setAttribute("data-part", String(index));
-    return outline;
-  }));
-}
-const logoSvg = new XMLSerializer().serializeToString(logoDocument.documentElement);
+const logoSvg = computed(() => {
+  const logoDocument = new DOMParser().parseFromString(brandLogoRaw.value, "image/svg+xml");
+  // ACT: 仅拆分当前 Logo 的绝对 M 轮廓；相对路径需解析命令，填充始终复用原图。
+  for (const [index, path] of [...logoDocument.querySelectorAll("path")].entries()) {
+    const contours = path.getAttribute("d")!.match(/M[^M]*/g)!;
+    path.replaceWith(...contours.map(contour => {
+      const outline = path.cloneNode(false) as SVGPathElement;
+      outline.setAttribute("d", contour);
+      outline.setAttribute("pathLength", "1");
+      outline.setAttribute("data-part", String(index));
+      return outline;
+    }));
+  }
+  return new XMLSerializer().serializeToString(logoDocument.documentElement);
+});
 const logoElement = ref<HTMLElement>();
 const filling = ref(false);
 const motionPreference = window.matchMedia("(prefers-reduced-motion: reduce)");
@@ -120,6 +121,15 @@ function finishFilling() {
         animation: logoDraw 0.65s linear both;
       }
       :deep(path[data-part="1"]) { animation-delay: 0.08s; }
+      :deep(path[data-part="2"]) { animation-delay: 0.14s; }
+      :deep(path[data-part="3"]) { animation-delay: 0.2s; }
+
+      html.warm & {
+        :deep(path) { stroke: #1d1b16; }
+        :deep(path[data-part="1"]),
+        :deep(path[data-part="2"]),
+        :deep(path[data-part="3"]) { stroke: #da7756; }
+      }
     }
 
     .logoFill {

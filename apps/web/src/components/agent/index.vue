@@ -104,9 +104,8 @@ const automationSource = computed(() => conversations.value.find(item => item.ke
 const readScope = computed(() => {
   const directory = workspaceStore.project?.directory;
   if (!directory || multiTenantEnabled.value) return;
-  const account = settings.value.toonflowAccount as { info?: { phone?: string; userName?: string } } | null | undefined;
   const host = mobileConnection.value.mode === "remote" ? mobileConnection.value.url ?? "remote" : "local";
-  return "toonflow.automationReadRuns." + JSON.stringify([host, directory, account?.info?.phone || account?.info?.userName || null]);
+  return "toonflow.automationReadRuns." + JSON.stringify([host, directory, null]);
 });
 const unreadRuns = ref(new Map<string, string>());
 function readMarker(key: string) {
@@ -645,6 +644,6 @@ onBeforeUnmount(() => {
   padding-bottom: 8px;
   overflow: hidden;
   font-size: 13px;
-  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
+  font-family: var(--el-font-family, -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif);
 }
 </style>

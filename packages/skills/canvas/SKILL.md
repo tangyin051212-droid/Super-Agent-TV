@@ -1,8 +1,8 @@
 ---
 name: canvas
-description: Toonflow 画布操作手册。使用画布工具创建、切换和重命名画布，添加、移动、重命名、连接和删除节点，自动整理整幅画布、调整视口，以及调用节点注册的函数。用户要求操作当前画布或搭建节点流程时使用。
+description: Toonflow 画布操作手册。使用画布工具创建、切换和重命名画布，批量添加、移动、重命名、连接和删除节点，自动布局局部或整幅画布、调整视口，以及单个或批量调用节点注册的函数。用户要求操作当前画布或搭建节点流程时使用。
 metadata:
-  version: "2.1.0"
+  version: "2.2.0"
   displayName: 画布操作手册
   author: Toonflow
   github: https://github.com/HBAI-Ltd/Toonflow-app
@@ -16,8 +16,9 @@ metadata:
 
 1. 已知节点 ID 时直接读取目标；否则用 `getCanvas({})` 确认激活画布概览，用 `findCanvasNodes` 按名称、类型或选择状态查找。仅在需要添加节点时用 `getCanvas({ include: ["nodeTypes"] })` 查询类型。
 2. 根据用户要求选择下面的操作，逐次等待返回。后续调用使用前一步返回的 ID，不猜测 ID、节点类型、端口或节点函数。
-3. 用 `getCanvasNodes` 按需读取目标字段，`getCanvasEdges` 查询局部连接；需要调整节点内容时，用 `getNodeTools` 读取该节点函数的描述和完整 `parameters`，通过 `nodeTools` 调用。
-4. 完成结构调整后，按需调用 `fitCanvas` 展示结果，再用 `getCanvasNodes` / `getCanvasEdges` 只核对受影响节点、名称与连接。`arrangeCanvas` 已自动适配视口，不必重复调用 `fitCanvas`。只报告工具实际完成的操作。
+3. 用 `getCanvasNodes` 按需读取目标字段，`getCanvasEdges` 查询局部连接；需要调整节点内容时，用 `getNodeTools` 读取该节点函数的描述和完整 `parameters`，通过 `nodeTools` 调用，对一批节点做同一件事时改用 `batchNodeTools`。
+4. 搭建流程时按「`addNodes` 一次建全图 → `connectNodes` 一次连完线 → `arrangeCanvas` 自动布局」的顺序执行，不逐个调用 `addNode`，也不手工计算每个节点的坐标。
+5. 完成结构调整后，按需调用 `fitCanvas` 展示结果，再用 `getCanvasNodes` / `getCanvasEdges` 只核对受影响节点、名称与连接。`arrangeCanvas` 默认已自动适配视口（`fit: false` 时除外），不必重复调用 `fitCanvas`。只报告工具实际完成的操作。
 
 故事或视频制作先读取 [制作阶段与确认](references/videoProduction.md#0-逐阶段协作)。默认只落实当前已确认阶段；先逐步收集信息，再展示阶段成果并询问调整，等用户明确继续。不因用户说“做一个短片”就一次创建全部分镜与生成节点，也不把提问失败、跳过或沉默当作确认。
 
@@ -71,14 +72,15 @@ metadata:
 
 | 工具 | 参数 | 行为与返回 |
 | --- | --- | --- |
-| `addNode` | `{ type, position: { x, y }, label? }` | 新增节点，返回节点信息；函数用 `getNodeTools` 查询。未指定名称时使用类型的 `label`。 |
+| `addNode` | `{ type, position: { x, y }, label? }` | 新增单个节点，返回节点信息；函数用 `getNodeTools` 查询。未指定名称时使用类型的 `label`。需要一次新增多个节点时改用 `addNodes`。 |
+| `addNodes` | `{ nodes: [{ type, position: { x, y }, label? }] }` | 批量新增 1–64 个节点，每项结构同 `addNode`。先整体校验再一次提交，任一项类型无效则不产生半批节点。返回 `nodes`（每项含新节点 ID、类型、名称和位置）与 `addedCount`；后续可用 `connectNodes` 连线、`arrangeCanvas` 自动布局。 |
 | `moveNodes` | `{ moves: [{ nodeId, position: { x, y } }] }` | 批量移动，返回 `nodes` 节点信息。不可拖动的节点会拒绝操作。 |
 | `renameNodes` | `{ renames: [{ nodeId, label }] }` | 批量更新显示名称，返回 `nodes` 节点信息。不改变节点 ID。 |
 | `deleteNodes` | `{ nodeIds: [...] }` | 删除节点及其连接边，返回 `nodeIds`、`removedEdgeCount`、最多 100 项 `removedEdgeIds` 和 `truncated`；截断仅影响回执。 |
 | `connectNodes` | `{ connections: [{ source, sourceHandle, target, targetHandle }] }` | 批量连接输出与输入端口，返回 `{ edges }`。完全相同的连接已存在时返回已有边。 |
 | `deleteEdges` | `{ edgeIds: [...] }` | 删除指定连线，返回 `edgeIds` 及关联节点信息 `nodes`。 |
 | `selectNodes` | `{ nodeIds: [...] }` | 替换当前选择，返回 `selectedCount`、最多 100 项 `selectedNodeIds` 和 `truncated`；空数组取消节点选择。 |
-| `arrangeCanvas` | `{}` | 整理整个当前画布：按真实节点尺寸与连线将顶层节点从左到右排列，子节点随父节点移动，并自动适配视口。返回 `arrangedCount`、最多 100 项 `arrangedNodeIds`、`truncated` 和 `viewport`；不改内容、连线或选择，不触发生成。 |
+| `arrangeCanvas` | `{ direction?, spacing?, nodeIds?, fit? }` | 自动布局：按真实节点尺寸与连线排列顶层节点，子节点随父节点移动。`direction` 取 `LR`（默认，从左到右）或 `TB`（从上到下）；`spacing` 指定节点间距（16–640），省略时按节点实际尺寸自动计算；`nodeIds` 指定时只整理这些顶层节点及其连线，其余节点保持原位；`fit` 默认 `true`，整理后自动适配视口。返回 `arrangedCount`、最多 100 项 `arrangedNodeIds`、`truncated`、`direction`、`spacing`（`nodeGap/rankGap/groupGap`）、`fitted` 和 `viewport`；不改内容、连线或选择，不触发生成。 |
 | `fitCanvas` | `{ nodeIds?: [...] }` | 调整视口，返回 `fitted`、`viewport`、`nodeCount` 和 `truncated`；传入 `nodeIds` 时另返回最多 100 项 `nodeIds`，省略时展示全部节点。 |
 
 上述操作回执的 `truncated` 只表示 ID 列表缩略，不表示操作只完成了预览部分。不要为了取全回执重复执行操作；按需用读取工具核对受影响范围。
@@ -87,9 +89,10 @@ metadata:
 
 - `position` 使用画布坐标，不是屏幕像素坐标；`x`、`y` 必须是有限数字。开启网格吸附时，新增和移动的位置会按网格取整，以返回的 `node.position` 为准。
 - 节点 `label` 去除首尾空白后为 1–200 个字符。
-- `addNode` 只接受当前 `availableNodeTypes` 中的类型，不接受任意 `data` 或自定义节点 ID。需要填写内容或设置节点参数时使用已注册的节点函数。
-- 上述移动、重命名、删除、连接操作每批 1–64 项，单项也使用数组参数。任一项校验失败则整批不执行；执行期间的异常不代表已产生的副作用自动回滚，恢复前仍需回读。
-- 工具顶层参数采用严格对象校验，不传未声明字段。`nodeTools.args` 还要满足具体节点函数的参数定义。
+- `addNode` 与 `addNodes` 只接受当前 `availableNodeTypes` 中的类型，不接受任意 `data` 或自定义节点 ID。需要填写内容或设置节点参数时使用已注册的节点函数。
+- `addNodes` 每批 1–64 项，`batchNodeTools` 每批 1–32 项；上述移动、重命名、删除、连接操作每批 1–64 项，单项也使用数组参数。任一项校验失败则整批不执行；执行期间的异常不代表已产生的副作用自动回滚，恢复前仍需回读。
+- `arrangeCanvas` 的 `spacing` 取 16–640 的画布坐标值；`nodeIds` 最多 200 项，只接受顶层节点作为排列单元，传入子节点 ID 会自动归到其顶层父节点，节点不存在或没有顶层父节点时报错。
+- 工具顶层参数采用严格对象校验，不传未声明字段。`nodeTools.args` 与 `batchNodeTools.calls[].args` 还要满足具体节点函数的参数定义。
 - 节点 ID、画布 ID、边 ID 是不同的标识，不用显示名称代替它们。
 
 ### 连接规则
@@ -114,6 +117,8 @@ metadata:
 - 图片或视频生成前展示实际模型、对象与数量、规格、提示词、参考及费用，等待用户明确批准算力消耗方案；报价未知就说明未知。单张、小样、追加、重生成和可能收费的重试都受授权范围约束，具体批次可一次确认。使用可用的 `askUser`，没有该工具时文字提问等待答复；未回答不能触发生成。未指定供应商时默认按工具返回顺序选择实际可用且满足需求的 Toonflow 模型，用户明确指定或已确认的选择优先，不能把节点自动默认值当成用户选择；没有适用的 Toonflow 模型时先说明并确认替代供应商或模型。
 - 返回值由节点函数决定；无返回值时为 `null`。五个画布读取工具的 64 KiB 上限不适用于 `nodeTools` 业务函数执行结果。执行成功不自动代表媒体生成成功，须检查返回内容及最新节点状态。
 - 新建节点后可立即用返回的节点 ID 查询 `getNodeTools` 并调用，不必结束当前轮对话。
+- 对一批节点执行同一操作时用 `batchNodeTools({ calls: [{ nodeId, name, args }] })`，每批 1–32 项，不要对每个节点重复调用 `nodeTools`。每项的 `nodeId`、`name`、`args` 要求与 `nodeTools` 完全相同，仍须先读 `getNodeTools` 的 `parameters` 再填写，不猜测函数名或参数。`stopOnError` 默认 `true`，任一项失败即停止并整体报错，不产生部分结果；设为 `false` 时继续执行其余调用，`results` 中每项含 `nodeId`、`name` 以及 `result` 或 `error`，并返回 `callCount` 与 `failedCount`。
+- 权限按整批先行校验，任一项函数被禁止则整批不执行。批量调用前仍遵守逐项的算力授权要求，用户已批准的批次可一次确认。
 
 ## 常见任务
 
@@ -124,6 +129,16 @@ metadata:
 ### 新建画布并添加节点
 
 调用 `addCanvas({ "name": "分镜草稿" })`，再用 `getCanvas({ "include": ["nodeTypes"] })` 查询 `availableNodeTypes`，选取符合用户要求的类型传入 `addNode` 的 `type`。例如位置可用 `{ "x": 120, "y": 160 }`；名称由用户意图决定。记录返回的 `node.id`，用 `getNodeTools` 查询并调用函数填写节点内容，最后调用 `fitCanvas({})`。
+
+### 一次建全图并自动布局
+
+多节点流程按三步完成，不逐个创建、不手工排坐标：
+
+1. `getCanvas({ "include": ["nodeTypes"] })` 确认可用类型。
+2. `addNodes({ "nodes": [{ "type": "…", "position": { "x": 0, "y": 0 } }, …] })` 一次提交全部节点。`position` 只是占位，后续由布局接管，因此全部填同一坐标即可。记录返回的每项 `node.id`。
+3. 用 `getCanvasNodes({ "nodeIds": [...], "fields": ["ports"] })` 读取实际端口，再 `connectNodes({ "connections": [...] })` 一次连完线，最后 `arrangeCanvas({ "direction": "LR" })` 收敛布局。纵向流程用 `"TB"`；间距过密或过疏时显式给 `spacing`。
+
+需要精确坐标（例如对齐到已有节点）时用 `moveNodes`，不靠 `arrangeCanvas` 凑坐标。
 
 ### 连接两个已有节点
 
@@ -139,11 +154,13 @@ metadata:
 
 ### 批量整理节点
 
-仅当用户明确要求整理整幅当前画布时，在确认目标后调用一次 `arrangeCanvas({})`，不自行计算所有节点坐标再逐个移动。此工具复用画布现有整理功能，不接受 `nodeIds` 或其他局部范围参数。
+用户要求整理整幅画布时，在确认目标后调用一次 `arrangeCanvas({})`，不自行计算所有节点坐标再逐个移动。批量新增或批量移动节点后应调用本工具收敛布局；`direction` 按流程方向选 `LR`（默认）或 `TB`，`spacing` 仅在自动间距不合适时显式指定。
+
+只整理局部节点时传入 `nodeIds`，只排列这些顶层节点及其连线，其余节点保持原位；子节点始终跟随父节点，不作为独立排列单元，传入子节点 ID 会自动归到其顶层父节点。局部整理仍建议保持 `fit: true` 以便确认结果。
 
 待整理节点尚未测量或不可移动时，工具明确返回错误；不要猜测尺寸或绕过移动限制。空画布正常返回空的 `arrangedNodeIds`，不执行布局或视口调整。
 
-只整理指定镜头或局部节点时，读取实际位置与目标范围，用 `moveNodes` 的 `moves` 数组调整这些节点，按需用 `fitCanvas({ "nodeIds": [...] })` 展示。只要求看清内容时直接用 `fitCanvas`，不重排节点。不得为了局部整理调用 `arrangeCanvas` 移动用户其他节点，也不删除或重建节点来代替移动。
+只要精确坐标时使用 `moveNodes` 的 `moves` 数组；只要求看清内容时直接用 `fitCanvas`，不重排节点。不删除或重建节点来代替移动。
 
 ## 失败后的处理
 

@@ -3,7 +3,7 @@
     <markdown
       v-for="(chunk, index) in chunks"
       :key="index + '-' + !!definitions"
-      v-memo="[chunk, streaming && index === chunks.length - 1, codeOptions, directory, markdownLocale]"
+      v-memo="[chunk, streaming && index === chunks.length - 1, codeOptions, directory, markdownLocale, isWarmTheme]"
       class="markdownChunk"
       :content="chunk"
       :mode="streaming && index === chunks.length - 1 ? 'streaming' : 'static'"
@@ -29,12 +29,16 @@ import "vue-stream-markdown/index.css";
 import "vue-stream-markdown/theme.css";
 import markdownOverlays from "./markdownOverlays";
 import markdownImage from "./markdownImage.vue";
+import { isWarmTheme } from "@/lib/appearance";
+import { warmThemeConfig } from "@/lib/warmTheme";
 import { markdownLocale } from "@/lib/i18n";
 
 const { content, streaming = false, codeOptions, directory } = defineProps<{ content: string; streaming?: boolean; codeOptions?: CodeOptions; directory?: string }>();
 const renderImage = (image: ImageNodeRendererProps) => h(markdownImage, { image: { ...image }, directory: directory! });
 const nodeRenderers = computed(() => ({ link: renderLink, ...(directory ? { image: renderImage } : {}) }));
-const shikiOptions: ShikiOptions = { theme: ["github-light", "github-dark"] };
+const shikiOptions = computed<ShikiOptions>(() => ({
+  theme: [isWarmTheme.value ? (warmThemeConfig.codeThemeId as never) : "github-light", "github-dark"],
+}));
 const cdnOptions = { shiki: false } as const;
 const { transformHardenUrl } = useSanitizers({});
 const keepChunk = (value: string) => [value];

@@ -73,6 +73,10 @@ export type MediaToolRunner = (toolId: string, context: MediaToolContext) => Pro
 
 export interface MediaToolResultState {
   readonly text: string;
+  /** 0–99 的实时处理百分比；未知时为 undefined，由节点展示平滑估算。 */
+  readonly percent?: number;
+  /** 工具名称，用于进度说明（如“人声分离”）。 */
+  readonly label?: string;
   readonly cancelling: boolean;
   readonly source?: NodeMediaValue;
   cancel(): void;

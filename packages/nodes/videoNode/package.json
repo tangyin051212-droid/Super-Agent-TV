@@ -19,8 +19,8 @@
     "./videoScaleOptions": "./src/components/videoScaleOptions.vue"
   },
   "scripts": {
-    "build": "vite build",
-    "dev": "vite build --watch",
+    "build": "echo \"videoNode is a shared library, no node bundle\"",
+    "dev": "echo \"videoNode is a shared library, no node bundle\"",
     "typecheck": "vue-tsc --noEmit"
   },
   "peerDependencies": {

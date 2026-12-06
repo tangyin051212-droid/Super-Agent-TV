@@ -25,6 +25,10 @@ const canvasId = nodeId.optional().describe("目标画布的工作区相对路�
 const cursor = z.string().min(1).max(4096).optional()
   .describe("首次查询请省略 cursor。续页时保持其他参数不变，将上一次返回的 nextCursor 原样传入 cursor。");
 const nodeIds = z.array(nodeId).min(1).max(20);
+const nodeToolName = z.templateLiteral(["node:", z.string().regex(/^[a-z][a-zA-Z0-9]{0,63}$/)]);
+const nodeToolArgs = z.record(z.string(), z.json());
+const spacing = z.number().min(16).max(640).optional()
+  .describe("节点间距（画布坐标）。省略时按节点实际尺寸自动计算；同一数值同时用于同层间距和层间间距。");
 
 export const canvasSchemas = {
   getCanvas: z.strictObject({
@@ -73,6 +77,14 @@ export const canvasSchemas = {
   switchCanvas: z.strictObject({ canvasId: z.string().min(1).max(256) }),
   renameCanvas: z.strictObject({ canvasId, name: z.string().trim().min(1).max(120) }),
   addNode: z.strictObject({ canvasId, type: z.string().min(1), position, label: z.string().trim().min(1).max(200).optional() }),
+  addNodes: z.strictObject({
+    canvasId,
+    nodes: z.array(z.strictObject({
+      type: z.string().min(1),
+      position,
+      label: z.string().trim().min(1).max(200).optional(),
+    })).min(1).max(64),
+  }),
   deleteNodes: z.strictObject({ canvasId, nodeIds: z.array(nodeId).min(1).max(64) }),
   moveNodes: z.strictObject({ canvasId, moves: z.array(z.strictObject({ nodeId, position })).min(1).max(64) }),
   renameNodes: z.strictObject({ canvasId, renames: z.array(z.strictObject({ nodeId, label: z.string().trim().min(1).max(200) })).min(1).max(64) }),
@@ -82,9 +94,22 @@ export const canvasSchemas = {
   }),
   deleteEdges: z.strictObject({ canvasId, edgeIds: z.array(z.string().min(1).max(256)).min(1).max(64) }),
   selectNodes: z.strictObject({ canvasId, nodeIds: z.array(nodeId) }),
-  arrangeCanvas: z.strictObject({ canvasId }),
+  arrangeCanvas: z.strictObject({
+    canvasId,
+    nodeIds: z.array(nodeId).min(1).max(200).optional()
+      .describe("只整理这些顶层节点及其连线；省略时整理整幅画布。子节点始终跟随父节点，不接受作为排列单元。"),
+    direction: z.enum(["LR", "TB"]).default("LR").describe("LR 从左到右排列流程，TB 从上到下排列流程。"),
+    spacing,
+    fit: z.boolean().default(true).describe("整理后是否自动适应视图；仅整理局部节点时建议保持 true 以便确认结果。"),
+  }),
   fitCanvas: z.strictObject({ canvasId, nodeIds: z.array(nodeId).optional() }),
-  nodeTools: z.strictObject({ canvasId, nodeId, name: z.templateLiteral(["node:", z.string().regex(/^[a-z][a-zA-Z0-9]{0,63}$/)]), args: z.record(z.string(), z.json()) }),
+  nodeTools: z.strictObject({ canvasId, nodeId, name: nodeToolName, args: nodeToolArgs }),
+  batchNodeTools: z.strictObject({
+    canvasId,
+    calls: z.array(z.strictObject({ nodeId, name: nodeToolName, args: nodeToolArgs })).min(1).max(32),
+    stopOnError: z.boolean().default(true)
+      .describe("true 时任一调用失败即停止并整体报错；false 时继续执行其余调用并返回每项结果或错误。"),
+  }),
 };
 
 export type CanvasOperationName = keyof typeof canvasSchemas;
@@ -101,14 +126,16 @@ export const canvasOperations = [
   { name: "addCanvas", label: "新增画布", description: "在当前工作区创建空白画布 JSON 并切换到新画布。name 可选且不含 .json 扩展名；省略时自动使用未占用的画布N，同名文件不会被覆盖。返回新画布状态，本轮后续调用可继续新增节点。", parameters: canvasSchemas.addCanvas },
   { name: "switchCanvas", label: "切换画布", description: "先从 getCanvas({include:['canvases']}) 分页获取 canvasId，再切换激活画布。等待当前修改保存，返回新画布概览，本轮后续操作继续作用于新画布。", parameters: canvasSchemas.switchCanvas },
   { name: "renameCanvas", label: "重命名画布", description: "重命名当前工作区画布，同时修改对应 JSON 文件名。省略 canvasId 时重命名本轮绑定的画布；指定后重命名目标画布而不切换显示。name 不含 .json 扩展名，不会覆盖已有文件，返回重命名后的画布概览。", parameters: canvasSchemas.renameCanvas },
-  { name: "addNode", label: "新增节点", description: "在目标画布的画布坐标 position 新增节点，type 必须来自 getCanvas({include:['nodeTypes']}) 的 availableNodeTypes。返回新增节点信息；节点函数通过 getNodeTools 按需查询。", parameters: canvasSchemas.addNode },
+  { name: "addNode", label: "新增节点", description: "在目标画布的画布坐标 position 新增单个节点，type 必须来自 getCanvas({include:['nodeTypes']}) 的 availableNodeTypes。返回新增节点信息；节点函数通过 getNodeTools 按需查询。需要一次新增多个节点时改用 addNodes。", parameters: canvasSchemas.addNode },
+  { name: "addNodes", label: "批量新增节点", description: "一次在目标画布新增 1–64 个节点，nodes 每项含 type、position 和可选 label，type 必须来自 getCanvas({include:['nodeTypes']}) 的 availableNodeTypes。任一项校验失败则整体不执行，不会留下半批节点。返回 nodes（每项含新节点 ID、类型、名称和位置），后续可继续用 connectNodes 连线、用 arrangeCanvas 自动布局。搭建流程时优先用本工具一次建全图，不要逐个调用 addNode。", parameters: canvasSchemas.addNodes },
   { name: "deleteNodes", label: "删除节点", description: "从目标画布批量删除指定 nodeIds 的节点及其连接边；同一批次内的父子节点可以一起删除，任一节点校验失败则整体不执行。返回 removedEdgeCount、最多 100 项 removedEdgeIds 及 truncated；截断只影响删除回执，不代表仅删除了部分连线。", parameters: canvasSchemas.deleteNodes },
   { name: "moveNodes", label: "移动节点", description: "将目标画布指定节点批量移动到各自的画布坐标 position，一次可传入多个节点，任一项校验失败则整体不执行。", parameters: canvasSchemas.moveNodes },
   { name: "renameNodes", label: "重命名节点", description: "批量修改目标画布指定节点的显示名称，一次可传入多个节点，任一项校验失败则整体不执行。", parameters: canvasSchemas.renameNodes },
   { name: "connectNodes", label: "连接节点", description: "批量连接目标画布的输出端口 sourceHandle 和输入端口 targetHandle，一次可传入多组连接。先用 getCanvasNodes 的 ports 字段确认目标节点与端口；沿用画布和节点的连接校验，任一项校验失败则整体不执行。", parameters: canvasSchemas.connectNodes },
   { name: "deleteEdges", label: "删除连线", description: "从目标画布批量删除指定 edgeIds 的连线，任一项校验失败则整体不执行。", parameters: canvasSchemas.deleteEdges },
   { name: "selectNodes", label: "选择节点", description: "选择目标画布中指定 nodeIds 的节点；传空数组取消节点选择。", parameters: canvasSchemas.selectNodes },
-  { name: "arrangeCanvas", label: "整理画布", description: "根据节点实际尺寸和连线，将目标画布的全部顶层节点从左到右自动排列，并适应视图。子节点保持相对位置，不修改内容、连线或选择，不触发生成。返回 arrangedCount、最多 100 项 arrangedNodeIds、truncated 和 viewport；truncated 仅指 ID 回执缩略，不代表仅整理了部分节点。节点尺寸未就绪或存在不可移动节点时拒绝整理。仅在需要整理整幅画布时调用；局部调整使用 moveNodes，单纯查看使用 fitCanvas。", parameters: canvasSchemas.arrangeCanvas },
+  { name: "arrangeCanvas", label: "自动布局", description: "根据节点实际尺寸和连线自动排列节点，并适应视图。direction 为 LR（默认，从左到右）或 TB（从上到下）；spacing 可指定节点间距，省略时按节点实际尺寸自动计算。nodeIds 省略时整理整幅画布的顶层节点，指定时只整理这些顶层节点及其连线，其余节点保持原位；子节点始终跟随父节点，不作为独立排列单元。不修改内容、连线或选择，不触发生成。返回 arrangedCount、最多 100 项 arrangedNodeIds、truncated、direction、spacing 和 viewport；truncated 仅指 ID 回执缩略，不代表仅整理了部分节点。节点尺寸未就绪或存在不可移动节点时拒绝整理。批量新增或批量移动节点后应调用本工具收敛布局；只要精确坐标时使用 moveNodes，单纯查看使用 fitCanvas。", parameters: canvasSchemas.arrangeCanvas },
   { name: "fitCanvas", label: "适应画布", description: "调整目标画布视口以展示 nodeIds 指定的节点；省略 nodeIds 则展示全部节点。返回 fitted、viewport、nodeCount，传入 nodeIds 时另返回最多 100 项 nodeIds 和 truncated；截断只影响回执。", parameters: canvasSchemas.fitCanvas },
-  { name: "nodeTools", label: "调用节点函数", description: "调用目标画布节点注册的 node:functionName。先通过 getNodeTools 读取该节点实际函数的完整 parameters，再按 schema 填写 args。新建节点可在同轮查询和调用；不要通过修改画布 JSON 代替节点函数。返回值由具体业务函数决定，五个画布读取工具的 64 KiB 限制不适用于此执行入口。", parameters: canvasSchemas.nodeTools },
+  { name: "nodeTools", label: "调用节点函数", description: "调用目标画布节点注册的 node:functionName。先通过 getNodeTools 读取该节点实际函数的完整 parameters，再按 schema 填写 args。新建节点可在同轮查询和调用；不要通过修改画布 JSON 代替节点函数。返回值由具体业务函数决定，五个画布读取工具的 64 KiB 限制不适用于此执行入口。对多个节点调用同一函数时改用 batchNodeTools。", parameters: canvasSchemas.nodeTools },
+  { name: "batchNodeTools", label: "批量调用节点函数", description: "一次对 1–32 个节点调用各自注册的 node:functionName，calls 每项含 nodeId、name 和 args。先通过 getNodeTools 读取目标节点实际函数的完整 parameters，再按 schema 填写 args，不要猜测函数名或参数。stopOnError 为 true（默认）时任一项失败即停止并整体报错，不产生部分结果；为 false 时继续执行其余调用，results 中每项含 nodeId、name 以及 result 或 error。返回 results 与 failedCount，汇总各节点的执行结果。适用于对一批节点执行同一操作（如统一生成、批量改参数）。", parameters: canvasSchemas.batchNodeTools },
 ] as const;

@@ -5,6 +5,7 @@ import { isNodeOutput, type NodeOutputs } from "./values";
 import { useNodeEvent } from "./nodeEvent";
 import { nodeTools } from "./nodeTools";
 import { useNodeFiles } from "./workspaceFiles";
+import type { MediaKind } from "@toonflow/asset-paths";
 import { useNodeAi } from "./nodeAi";
 import { useNodeModel } from "./nodeModel";
 import { useNodeFfmpeg } from "./nodeFfmpeg";
@@ -45,7 +46,7 @@ export function useNode<T extends NodeOutputs = NodeOutputs>(options: NodeOption
     outputs: outputs.value,
   }));
   const nodeEvent = useNodeEvent();
-  const { getWorkspaceFiles, uploadFile, removeNodeFiles, useFileUrl, pickAsset, pickAssets } = useNodeFiles();
+  const { getWorkspaceFiles, uploadFile, removeNodeFiles, useFileUrl, pickAsset, pickAssets, resolveCanvasId, nodeMediaOutputDirectory, nodeTextOutputDirectory } = useNodeFiles();
 
   return {
     id,
@@ -65,8 +66,11 @@ export function useNode<T extends NodeOutputs = NodeOutputs>(options: NodeOption
     files: {
       getWorkspaceFiles,
       useFileUrl,
-      uploadFile: (file: File) => uploadFile(id, file),
+      uploadFile: (file: File, kind?: MediaKind) => uploadFile(id, file, kind),
       removeNodeFiles: () => removeNodeFiles(id),
+      resolveCanvasId,
+      nodeMediaOutputDirectory: (nodeId: string, kind: MediaKind) => nodeMediaOutputDirectory(nodeId, kind),
+      nodeTextOutputDirectory: (nodeId: string) => nodeTextOutputDirectory(nodeId),
       pickAsset: pickAsset && ((kind: "image" | "video" | "audio") => pickAsset(id, kind)),
       pickAssets: pickAssets && ((accept: string, multiple?: boolean, signal?: AbortSignal) => pickAssets(id, accept, multiple, signal)),
     },

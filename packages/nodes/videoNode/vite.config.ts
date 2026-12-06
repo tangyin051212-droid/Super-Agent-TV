@@ -1,8 +1,3 @@
-import { createNodeConfig } from "@toonflow/nodes-scaffold";
-
-export default createNodeConfig({
-  name: "videoNode",
-  displayName: "视频",
-  author: "Toonflow",
-  github: "https://github.com/HBAI-Ltd/Toonflow-app",
-}, import.meta.url);
+// 视频相关能力已合并到视频生成节点（@toonflow/node-video-generation）。
+// 本包只作为共享组件与工具库被引用，不再单独构建为画布节点插件。
+export {};

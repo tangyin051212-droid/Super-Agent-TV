@@ -2,14 +2,38 @@ import type { Edge, Node, ViewportTransform } from "@vue-flow/core";
 import axios from "axios";
 import type useWorkspaceFiles from "@/lib/workspaceFiles";
 import { isCanvasFile } from "@/pages/workspace/canvasFile";
+import { ASSET_ROOT, LEGACY_ASSET_ROOT, canvasAssetDirectory } from "@toonflow/asset-paths";
+
+/** 资产目录与 Agent 会话目录不参与画布发现：新布局用「资产」，旧布局用 assets。 */
+function isAssetDirectoryName(name: string) {
+  return name === ASSET_ROOT || name.toLowerCase() === LEGACY_ASSET_ROOT || name === ".agent";
+}
 
 type Files = ReturnType<typeof useWorkspaceFiles>;
 type CanvasFile = { toonflowCanvas: true; nodes: Node[]; edges: Edge[]; viewport: ViewportTransform };
+
+/** 旧的独立图片/视频节点已并入对应的生成节点，读取画布时就地改写节点类型与端口。 */
+const mergedNodeTypes: Record<string, string> = {
+  "remote-imageNode": "remote-imageGenerationNode",
+  "remote-videoNode": "remote-videoGenerationNode",
+};
+
+export function migrateCanvasNodes(nodes: Node[]) {
+  for (const node of nodes) {
+    const type = mergedNodeTypes[node.type ?? ""];
+    if (!type) continue;
+    node.type = type;
+    const data = node.data as { label?: string; handles?: { id: string; type: string; dataType: string | string[]; label?: string }[] } | undefined;
+    if (data?.label === "图片" || data?.label === "视频") data.label = type.endsWith("imageGenerationNode") ? "图片生成" : "视频生成";
+    if (!Array.isArray(data?.handles)) continue;
+    // 合并节点的入口统一为 in，输出端口沿用 image / video，连线无需改端口名。
+    data.handles = data.handles.map(handle => handle.type === "target" ? { ...handle, id: "in" } : handle);
+  }
+}
 export type DocumentNode = { canvasPath: string; nodeId: string; label: string; nodeType?: string; parentNode?: string };
 export type DocumentNodeOptions = { canvasPath?: string; includeGroups?: boolean; signal?: AbortSignal; onError?: (path: string, error: unknown) => void };
 
-export function remapNodeReferences(node: Pick<Node, "data">, ids: ReadonlyMap<string, string>) {
-  // 复制产生新节点，不能继承原节点的供应商任务身份。
+export function remapNodeReferences(node: Pick<Node, "data">, ids: ReadonlyMap<string, string>) {  // 复制产生新节点，不能继承原节点的供应商任务身份。
   if (node.data) delete node.data.mediaTask;
   const remapReference = (value: string) => {
     try {
@@ -39,7 +63,7 @@ export async function findRemainingCanvas(files: Files, excludedPath: string, si
       signal?.throwIfAborted();
       if (entry.path === excludedPath || entry.path.startsWith(`${excludedPath}/`)) continue;
       if (entry.type === "directory") {
-        if (!["assets", ".agent"].includes(entry.name.toLowerCase())) folders.push(entry.path);
+        if (!isAssetDirectoryName(entry.name)) folders.push(entry.path);
       } else if (/\.json$/i.test(entry.name) && await isCanvasFile(files, entry.path, signal)) {
         return { id: entry.path, name: entry.name.slice(0, -5) };
       }
@@ -59,7 +83,7 @@ export async function readCanvasFiles(files: Files, path = "", options: Omit<Doc
     const entry = entries[index]!;
     try {
       if (entry.type === "directory") {
-        if (entry.name.toLowerCase() !== "assets") entries.push(...(await files.list(entry.path, signal)).entries);
+        if (!isAssetDirectoryName(entry.name)) entries.push(...(await files.list(entry.path, signal)).entries);
         continue;
       }
       if (!/\.json$/i.test(entry.name) || !await isCanvasFile(files, entry.path, signal)) continue;
@@ -82,13 +106,19 @@ export async function readCanvasFiles(files: Files, path = "", options: Omit<Doc
   return canvases;
 }
 
+
+/** 判断目录是否存在，读取失败时视为不存在。 */
+async function directoryExists(files: Files, path: string) {
+  try { await files.list(path); return true; }
+  catch { return false; }
+}
+
 export async function copyCanvasFiles(files: Files, path: string, target: string) {
   const canvases = await readCanvasFiles(files, path);
   if (!canvases.length) { await files.copy(path, target); return []; }
   const temporary = `.toonflowCopy${crypto.randomUUID()}`;
   const root = canvases.length ? (await files.list()).entries : [];
-  const assets = root.some(entry => entry.type === "directory" && entry.path === "assets") ? (await files.list("assets")).entries : [];
-  const owned = new Set(assets.filter(entry => entry.type === "directory").map(entry => entry.name));
+  const hasAssetRoot = (name: string) => root.some(entry => entry.type === "directory" && entry.path === name);
   const copiedAssets: string[] = [];
   let createdAssets = false;
   let copied = false;
@@ -98,12 +128,27 @@ export async function copyCanvasFiles(files: Files, path: string, target: string
     for (const canvas of canvases) {
       const ids = new Map(canvas.data.nodes.map(node => [node.id, crypto.randomUUID()]));
       const paths = new Map<string, string>();
+      // 新布局：资产按画布隔离，整体复制该画布的资产目录并重映射节点 ID。
+      const sourceAssetDirectory = canvasAssetDirectory(canvas.id);
+      const targetAssetDirectory = canvasAssetDirectory(target);
+      if (hasAssetRoot(ASSET_ROOT) && await directoryExists(files, sourceAssetDirectory)) {
+        await files.copy(sourceAssetDirectory, targetAssetDirectory);
+        copiedAssets.push(targetAssetDirectory);
+        for (const [id, next] of ids) {
+          for (const sub of ["", "/图片", "/音频", "/视频"]) {
+            paths.set(`${sourceAssetDirectory}${sub}/${id}`, `${targetAssetDirectory}${sub}/${next}`);
+          }
+        }
+      }
+      // 旧布局：按节点目录逐个复制。
+      const legacyAssets = hasAssetRoot(LEGACY_ASSET_ROOT) ? (await files.list(LEGACY_ASSET_ROOT)).entries : [];
+      const owned = new Set(legacyAssets.filter(entry => entry.type === "directory").map(entry => entry.name));
       for (const [id, next] of ids) {
         if (!owned.has(id)) continue;
-        const destination = `assets/${next}`;
-        await files.copy(`assets/${id}`, destination);
+        const destination = `${LEGACY_ASSET_ROOT}/${next}`;
+        await files.copy(`${LEGACY_ASSET_ROOT}/${id}`, destination);
         copiedAssets.push(destination);
-        paths.set(`assets/${id}`, destination);
+        paths.set(`${LEGACY_ASSET_ROOT}/${id}`, destination);
       }
       // ACT: 节点所属素材整体独立复制；未归属本画布节点的公共素材继续引用原文件。
       const remapPath = (value: string) => {
@@ -125,19 +170,19 @@ export async function copyCanvasFiles(files: Files, path: string, target: string
         Object.assign(node, { selected: false });
         Reflect.deleteProperty(node, "initialized");
         node.data = remapData(node.data) as Node["data"];
-        if (typeof textPath === "string") {
-          const destination = `assets/${node.id}/content.md`;
+        if (typeof textPath === "string" && !textPath.startsWith(`${ASSET_ROOT}/`)) {
+          const destination = `${LEGACY_ASSET_ROOT}/${node.id}/content.md`;
           if (remapPath(textPath) !== destination) {
-            if (!root.some(entry => entry.path === "assets") && !createdAssets) {
-              createdAssets = await files.mkdir("assets").then(() => true, (error: { response?: { data?: { data?: { code?: string } } } }) => {
+            if (!hasAssetRoot(LEGACY_ASSET_ROOT) && !createdAssets) {
+              createdAssets = await files.mkdir(LEGACY_ASSET_ROOT).then(() => true, (error: { response?: { data?: { data?: { code?: string } } } }) => {
                 if (error.response?.data?.data?.code !== "EEXIST") throw error;
                 return false;
               });
-              root.push({ name: "assets", path: "assets", type: "directory" });
+              root.push({ name: LEGACY_ASSET_ROOT, path: LEGACY_ASSET_ROOT, type: "directory" });
             }
-            if (!copiedAssets.includes(`assets/${node.id}`)) {
-              await files.mkdir(`assets/${node.id}`);
-              copiedAssets.push(`assets/${node.id}`);
+            if (!copiedAssets.includes(`${LEGACY_ASSET_ROOT}/${node.id}`)) {
+              await files.mkdir(`${LEGACY_ASSET_ROOT}/${node.id}`);
+              copiedAssets.push(`${LEGACY_ASSET_ROOT}/${node.id}`);
             }
             await files.copy(textPath, destination);
           }
@@ -157,7 +202,7 @@ export async function copyCanvasFiles(files: Files, path: string, target: string
     return canvases.map(({ id, name }) => ({ id, name }));
   } catch (error) {
     const cleanup = await Promise.allSettled([...copiedAssets, ...(copied ? [temporary] : [])].map(path => files.remove(path, true)));
-    if (createdAssets) cleanup.push(...await Promise.allSettled([files.remove("assets")]));
+    if (createdAssets) cleanup.push(...await Promise.allSettled([files.remove(LEGACY_ASSET_ROOT)]));
     if (cleanup.some(result => result.status === "rejected")) throw new Error(`复制失败且部分副本未能清理，请检查“${target}”：${error instanceof Error ? error.message : "文件操作失败"}`);
     throw error;
   }

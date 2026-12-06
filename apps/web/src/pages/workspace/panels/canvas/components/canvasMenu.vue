@@ -39,17 +39,6 @@
     </el-card>
     <div class="menuExtension"><slot /></div>
   </panel>
-  <panel v-if="showToonflowBalance || otherProviderBalances.length" class="balanceMenuPanel" position="top-right">
-    <div class="balanceList" tabindex="0" aria-label="供应商余额">
-      <toonflowBalance v-if="showToonflowBalance" :token="toonflowAccountToken" />
-      <el-card v-for="item in otherProviderBalances" :key="item.id" class="balanceCard" shadow="never" :bodyStyle="{ padding: '2px 4px' }">
-        <el-button class="balanceTrigger" text :loading="item.loading" :title="item.error || `点击刷新 ${item.label} 余额`" :aria-label="`刷新 ${item.label} 余额`" @click="refreshProviderBalance(item.id)">
-          <span class="providerLabel">{{ item.label }}</span>
-          <span>{{ item.balance ? `${balanceFormat.format(Math.min(item.balance.balance, item.balance.keyBalance ?? Infinity))} ${item.balance.unit}` : '—' }}</span>
-        </el-button>
-      </el-card>
-    </div>
-  </panel>
   <el-dropdown ref="itemMenu" trigger="contextmenu" virtualTriggering :virtualRef="menuAnchor" placement="bottom-start" :showArrow="false" :hideOnClick="false" :appendTo="canvasPicker" popperClass="canvasActionMenu" @command="handleItemCommand" @visibleChange="(opened: boolean) => { if (!opened) moveVisible = false; }">
     <template #dropdown>
       <el-dropdown-menu v-if="menuEntry">
@@ -73,7 +62,7 @@
 
 <script setup lang="ts">
 import axios from "axios";
-import { locale, translate } from "@toonflow/i18n/vue";
+import { translate } from "@toonflow/i18n/vue";
 import { computed, inject, nextTick, onBeforeUnmount, ref, shallowRef, watch, type ShallowRef } from "vue";
 import { Panel, useVueFlow, type FlowExportObject } from "@vue-flow/core";
 import { ElMessage, ElMessageBox, type DropdownInstance, type FilterNodeMethodFunction, type InputInstance, type LoadFunction, type TreeInstance } from "element-plus";
@@ -81,10 +70,7 @@ import { IconVector, IconCheck, IconChevronDown, IconChevronUp, IconChevronRight
 import { useWorkspaceStore } from "@/stores/workspace";
 import useWorkspaceFiles from "@/lib/workspaceFiles";
 import { getCanvasAssetDirectories, isCanvasFile } from "@/pages/workspace/canvasFile";
-import { findRemainingCanvas } from "../canvasFiles";
-import { providerBalances, refreshProviderBalance } from "@/lib/providerBilling";
-import { multiTenantEnabled, toonflowAccountToken } from "@/stores/settings";
-import toonflowBalance from "./toonflowBalance.vue";
+import { findRemainingCanvas, migrateCanvasNodes } from "../canvasFiles";
 
 const props = defineProps<{
   directory?: string;
@@ -94,9 +80,6 @@ const props = defineProps<{
   getSnapshot: () => FlowExportObject;
 }>();
 const workspaceStore = useWorkspaceStore();
-const showToonflowBalance = computed(() => !multiTenantEnabled.value && !!toonflowAccountToken.value);
-const otherProviderBalances = computed(() => providerBalances.value.filter(item => item.id !== "toonflow"));
-const balanceFormat = computed(() => new Intl.NumberFormat(locale.value, { maximumFractionDigits: 6 }));
 const workspaceName = computed(() => workspaceStore.project?.name || translate("未命名工作区"));
 const projectNameDraft = ref("");
 watch([() => workspaceStore.project?.directory, workspaceName], () => {
@@ -170,8 +153,7 @@ const treeEntries = computed(() => {
 });
 const moveFolders = computed(() => [{ path: "", label: translate("画布根目录") }, ...folders.value.map(folder => ({ path: folder.path, label: folder.path }))]);
 
-function parentPath(path: string) { return path.slice(0, path.lastIndexOf("/") + 1).replace(/\/$/, ""); }
-const filterEntry: FilterNodeMethodFunction = (query: string, entry) => !!entry.draft || String(entry.path).toLocaleLowerCase().includes(query.trim().toLocaleLowerCase());
+function parentPath(path: string) { return path.slice(0, path.lastIndexOf("/") + 1).replace(/\/$/, ""); }const filterEntry: FilterNodeMethodFunction = (query: string, entry) => !!entry.draft || String(entry.path).toLocaleLowerCase().includes(query.trim().toLocaleLowerCase());
 watch([searchQuery, treeEntries], async () => { await nextTick(); canvasTree.value?.filter(searchQuery.value); });
 watch(canvasListVisible, opened => {
   if (!opened) { treeRequest++; loadingTree.value = false; itemMenu.value?.handleClose(); cancelFolder(); }
@@ -390,6 +372,7 @@ async function applyCanvas(canvasId: string, directory: string, signal?: AbortSi
       || ![data.viewport.x, data.viewport.y, data.viewport.zoom].every(Number.isFinite) || data.viewport.zoom <= 0) throw new Error("画布文件格式无效");
     // 旧画布可能保存了临时导出进度，重新打开时任务已不存在。
     for (const node of data.nodes) if (node.type === "remote-videoNode" && node.data) delete node.data.exportProgress;
+    migrateCanvasNodes(data.nodes);
     nextCanvas.flow = { nodes: data.nodes, edges: data.edges, viewport: data.viewport };
   }
   await props.flushSave();
@@ -475,7 +458,7 @@ async function removeCanvas(canvas: Canvas) {
     await props.flushSave(async () => {
       checkCanvasDirectory(directory);
       const retainedNodes = (await Promise.all((await listCanvases(directory, "", true)).canvases.map(canvas => readNodes(canvas.id)))).flat();
-      const assetDirectories = getCanvasAssetDirectories(removedNodes, retainedNodes);
+      const assetDirectories = getCanvasAssetDirectories(removedNodes, retainedNodes, id);
       checkCanvasDirectory(directory);
       const results = await Promise.allSettled(assetDirectories.map(path => files.remove(path, true).catch(error => {
         if (!axios.isAxiosError<{ data?: { code?: string } }>(error) || error.response?.data.data?.code !== "ENOENT") throw error;
@@ -825,40 +808,6 @@ defineExpose({ getCanvases, peekCanvases, initialized, addCanvas, switchCanvas, 
   max-width: calc(50% - 90px);
 }
 
-.balanceMenuPanel.vue-flow__panel {
-  max-width: calc(50% - 90px);
-
-  .balanceList {
-    display: flex;
-    gap: 6px;
-    max-width: 520px;
-    overflow-x: auto;
-    scrollbar-width: thin;
-
-    // 横向滚动区域会把卡片的外阴影裁成矩形。
-    :deep(.balanceCard) { box-shadow: none; }
-
-    .balanceCard {
-      flex-shrink: 0;
-      font-variant-numeric: tabular-nums;
-      .providerLabel { color: var(--el-text-color-secondary); font-size: 12px; }
-      .balanceTrigger {
-        height: 28px;
-        padding: 0 3px;
-        font-size: 13px;
-        :deep(> span) { display: flex; align-items: center; gap: 4px; }
-      }
-    }
-  }
-}
-
-@container canvasWorkspace (max-width: 1040px) {
-  .balanceMenuPanel.vue-flow__panel {
-    top: 50px;
-    max-width: calc(100% - 30px);
-  }
-}
-
 .canvasPicker {
   .iconButton { width: 28px; height: 28px; padding: 0; margin: 0; }
 
@@ -933,6 +882,10 @@ defineExpose({ getCanvases, peekCanvases, initialized, addCanvas, switchCanvas, 
 .canvasMenu {
   margin-left: 76px;
   min-width: 0;
+
+  html.warm & {
+    margin-left: 108px;
+  }
 
   .menuContent {
     display: flex;

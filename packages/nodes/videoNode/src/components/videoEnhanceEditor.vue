@@ -26,7 +26,7 @@
 import { computed, onScopeDispose, ref, shallowRef, watch } from "vue";
 import { ElButton } from "element-plus";
 import { translate } from "@toonflow/i18n/vue";
-import { useNodeFfmpeg, useNodeFiles, type NodeMediaValue } from "@toonflow/nodes-scaffold/runtime";
+import { useNode, useNodeFfmpeg, useNodeFiles, type NodeMediaValue } from "@toonflow/nodes-scaffold/runtime";
 import { probeMedia, runCommand } from "@toonflow/node-shared/mediaCommands";
 import { showNodeError } from "@toonflow/node-shared/showNodeError";
 import type { MediaTool } from "@toonflow/node-shared/mediaTools";
@@ -39,6 +39,7 @@ import { videoFrameRate } from "../videoToolJob";
 const props = defineProps<{ tool: MediaTool; src: string; source: NodeMediaValue; values: Record<string, string | number> }>();
 const emit = defineEmits<{ updateValues: [values: Record<string, string | number>]; ready: [value: boolean] }>();
 const ffmpeg = useNodeFfmpeg();
+const { node } = useNode();
 const files = useNodeFiles();
 const interpolate = computed(() => props.tool.id === "rifeInterpolation");
 const scaleLabel = computed(() => interpolate.value ? translate("每秒画面数") : translate("放大倍数"));
@@ -77,7 +78,7 @@ watch(video, (el, _, cleanup) => {
 // 兼容预览已转码，非方形像素也可能被浏览器缩放。这两种情况直接从源文件读取选中帧。
 async function decodeSourceFrame(time: number, signal: AbortSignal) {
   const workspace = files.getWorkspaceFiles();
-  const path = `assets/${crypto.randomUUID()}.png`;
+  const path = `${files.nodeMediaOutputDirectory(node.id, "image")}/${crypto.randomUUID()}.png`;
   await workspace.mkdir("assets").catch(error => { if (error?.response?.data?.data?.code !== "EEXIST") throw error; });
   const command = (await ffmpeg(signal))(props.source.url).seekInput(time).inputOptions("-noaccurate_seek")
     .outputOptions("-copyts", "-start_at_zero", "-map", "0:V:0", "-frames:v", "1", "-update", "1")

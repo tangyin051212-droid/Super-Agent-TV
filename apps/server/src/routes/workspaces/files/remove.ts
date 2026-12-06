@@ -9,7 +9,7 @@ const router = Router();
 export default router.delete("/", validateFields({ directory: z.string().min(1).max(4096), path: z.string().max(4096), recursive: z.boolean().optional() }), async (req, res) => {
   const { directory, path } = await u.workspaceFile.resolveWorkspaceFile(req, req.body.directory, req.body.path);
   u.workspaceFile.protectWorkspaceRoot(directory, path);
-  const release = u.workspaceFile.lockWorkspaceFiles([path]);
+  const release = u.workspaceFile.lockWorkspaceFiles([path], true);
   try {
     await u.workspaceFile.removeWorkspaceFile(directory, path, req.body.recursive === true);
   } finally { release(); }

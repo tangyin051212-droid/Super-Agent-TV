@@ -23,8 +23,8 @@ export function useResultNodes() {
     if (findNode(node.id) !== node) throw new Error("逐帧拉片节点已变化，请重新开始");
     if (!nodeTypes?.value?.canvasGroup) throw new Error("当前画布不支持分组");
     const required = [
-      { enabled: dimensions.frames, type: "remote-imageNode", label: "图片" },
-      { enabled: dimensions.clips, type: "remote-videoNode", label: "视频" },
+      { enabled: dimensions.frames, type: "remote-imageGenerationNode", label: "图片" },
+      { enabled: dimensions.clips, type: "remote-videoGenerationNode", label: "视频" },
       { enabled: dimensions.audio, type: "remote-audioNode", label: "音频" },
     ];
     const missing = required.filter(item => item.enabled && !nodeTypes?.value?.[item.type]);
@@ -38,8 +38,8 @@ export function useResultNodes() {
     const groups: { node: Node; width: number; height: number }[] = [];
     const previewWidth = Math.max(180, result.height > 0 ? 240 * result.width / result.height : 320) + 18;
     const dimensions = [
-      { key: "frames", type: "remote-imageNode", output: "image", dataType: "IMAGE", mimeType: "image/jpeg", label: "关键帧", prefix: "S", width: previewWidth, height: 300 },
-      { key: "clips", type: "remote-videoNode", output: "video", dataType: "VIDEO", mimeType: "video/mp4", label: "视频片段", prefix: "M", width: previewWidth, height: 300 },
+      { key: "frames", type: "remote-imageGenerationNode", output: "image", dataType: "IMAGE", mimeType: "image/jpeg", label: "关键帧", prefix: "S", width: previewWidth, height: 300 },
+      { key: "clips", type: "remote-videoGenerationNode", output: "video", dataType: "VIDEO", mimeType: "video/mp4", label: "视频片段", prefix: "M", width: previewWidth, height: 300 },
       { key: "audio", type: "remote-audioNode", output: "audio", dataType: "AUDIO", mimeType: "audio/mpeg", label: "原音轨", prefix: "A", width: 360, height: 220 },
     ] as const;
 

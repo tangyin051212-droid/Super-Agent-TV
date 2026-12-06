@@ -106,6 +106,8 @@
       </div>
     </section>
     <nodeMenuSettings />
+    <voiceSettings v-if="!publicWeb" />
+    <comfySettings v-if="!publicWeb" />
     <canvasShortcuts />
     <extensionAssociationsDialog v-if="!publicWeb" v-model="associationsVisible" />
   </div>
@@ -121,6 +123,8 @@ import { actualPlatform } from "@/lib/platform";
 import ui from "./ui.vue";
 import canvasShortcuts from "./canvasShortcuts.vue";
 import nodeMenuSettings from "./nodeMenuSettings.vue";
+import voiceSettings from "./voiceSettings.vue";
+import comfySettings from "./comfySettings.vue";
 import extensionAssociationsDialog from "./extensionAssociationsDialog.vue";
 
 const associationsVisible = ref(false);

@@ -2,7 +2,7 @@ import { computed, inject, onScopeDispose, ref, watch, type Ref } from "vue";
 import { useNode, useVueFlow } from "@vue-flow/core";
 import { nodeTools, z } from "@toonflow/nodes-scaffold/nodeTools";
 import { useNodePersistence, type NodePersistenceContext } from "@toonflow/nodes-scaffold/nodeDocument";
-import { findNodeModel, type NodeAudioRequest, type NodeImageRequest, type NodeMediaModel, type NodeMediaPrice, type NodeMediaPriceRequest, type NodeMediaResult, type NodeMediaTaskStatus, type NodeVideoRequest, type useNodeAi } from "@toonflow/nodes-scaffold/nodeAi";
+import { findNodeModel, type NodeAudioRequest, type NodeGenerationProgress, type NodeImageRequest, type NodeMediaModel, type NodeMediaPrice, type NodeMediaPriceRequest, type NodeMediaResult, type NodeMediaTaskProgress, type NodeMediaTaskStatus, type NodeVideoRequest, type useNodeAi } from "@toonflow/nodes-scaffold/nodeAi";
 import type { NodeOutputs } from "@toonflow/nodes-scaffold/values";
 import { showNodeError } from "./showNodeError";
 import { sumMediaPrices, type useMediaPrice } from "./useMediaPrice";
@@ -55,14 +55,210 @@ export function useNodeGeneration(outputs: Readonly<Ref<NodeOutputs>>, cancel: (
   const status = ref<"idle" | "preparing" | "running" | "succeeded" | "failed">("idle");
   const error = ref("");
   const cancelling = ref(false);
+  const taskProgressMap = ref<Record<string, NodeMediaTaskProgress>>({});
+  // 每个任务已展示过的最高百分比：阶段回跳（如提交估算→排队→采样）时不再倒退。
+  const shownPercentMap: Record<string, number> = {};
+  const startedAt = ref(0);
+  const nowTick = ref(Date.now());
+  let progressTimer: ReturnType<typeof setInterval> | undefined;
   const running = computed(() => status.value === "running");
   const generating = computed(() => status.value === "preparing" || running.value);
   const pendingRecovery = computed(() => !generating.value && needsRecovery());
   const costBlocked = computed(() => status.value === "preparing" || (!generating.value && !pendingRecovery.value && options?.quote?.blocked.value === true));
+
+  function stopProgressTicker() {
+    if (progressTimer !== undefined) {
+      clearInterval(progressTimer);
+      progressTimer = undefined;
+    }
+  }
+
+  watch(generating, active => {
+    if (active) {
+      nowTick.value = Date.now();
+      if (!startedAt.value) startedAt.value = nowTick.value;
+      if (progressTimer === undefined) {
+        progressTimer = setInterval(() => { nowTick.value = Date.now(); }, 500);
+      }
+    } else {
+      stopProgressTicker();
+    }
+  }, { immediate: true });
+
+  function computeSingleProgress(task: NodeGenerationTask, raw: NodeMediaTaskProgress | undefined, nowMs: number) {
+    // 展示百分比只前进不后退：阶段切换或供应商回传较小值时保持已展示进度。
+    const monotonic = (percent: number | undefined) => {
+      if (percent === undefined || !Number.isFinite(percent)) return undefined;
+      const clamped = Math.max(0, Math.min(100, percent));
+      const shown = Math.max(shownPercentMap[task.taskId] ?? 0, clamped);
+      shownPercentMap[task.taskId] = shown;
+      return shown;
+    };
+    const item = (() => {
+    if (task.state === "succeeded") {
+      return { stage: "saving" as const, text: "已完成", percent: monotonic(100) ?? 100, indeterminate: false, detail: undefined as string | undefined };
+    }
+    if (!raw) {
+      if (task.state === "submitting") {
+        return { stage: "submitting" as const, text: "正在提交…", percent: undefined as number | undefined, indeterminate: true, detail: undefined as string | undefined };
+      }
+      // ComfyUI 由服务端按工作流环节上报真实百分比：未收到首次上报前只转圈，不做耗时估算，
+      // 避免上传/排队时间被算进生成进度、提交后立刻虚高。
+      if (task.providerId === "comfyui") {
+        return { stage: "queued" as const, text: "正在等待 ComfyUI…", percent: undefined as number | undefined, indeterminate: true, detail: undefined as string | undefined };
+      }
+      // 其他供应商刚提交或恢复但尚未收到首次阶段上报时，先展示平滑生成估算
+      const elapsedSec = Math.max(0, (nowMs - (startedAt.value || nowMs)) / 1000);
+      const tau = task.mediaType === "video" ? 75 : task.mediaType === "image" ? 16 : 12;
+      const estimated = monotonic(Math.min(92, Math.max(10, Math.round(10 + 82 * (1 - Math.exp(-elapsedSec / tau))))));
+      return { stage: "generating" as const, text: `生成中 ${estimated}%`, percent: estimated, indeterminate: false, detail: undefined as string | undefined };
+    }
+
+    const msg = raw.message?.trim();
+    // 不同供应商的同名阶段有明确语义，避免一律显示“生成中”而丢失上传、排队、取回等状态。
+    if (task.providerId === "muse") {
+      if (raw.stage === "preparing" || /上传|参考素材|附件/.test(msg ?? "")) {
+        return { stage: "preparing" as const, text: "上传参考图", percent: raw.percent, indeterminate: raw.percent === undefined };
+      }
+      if (raw.stage === "submitting" || /发送|输入提示词|生成指令/.test(msg ?? "")) {
+        return { stage: "submitting" as const, text: "输入提示词", percent: raw.percent, indeterminate: true };
+      }
+      if (raw.stage === "downloading") {
+        return { stage: "downloading" as const, text: task.mediaType === "video" ? "正在取回视频" : "正在取回图片", percent: raw.percent ?? 94, indeterminate: !raw.exact };
+      }
+      if (raw.stage === "generating" || raw.stage === "queued") {
+        return { stage: raw.stage, text: task.mediaType === "video" ? "等待视频生成完成" : "等待图片生成完成", percent: raw.percent, indeterminate: !(raw.exact && raw.percent !== undefined) };
+      }
+    }
+    if (task.providerId === "agnes") {
+      const full = /队列已满|queue.*full|too many|busy|频繁|限流/i.test(msg ?? "");
+      if (full) {
+        const retryMatch = /(\d+)\s*(?:s|秒)/i.exec(msg ?? "");
+        return { stage: "queued" as const, text: `队列已满（失败，${retryMatch?.[1] ?? "3"}S 后重新提交）`, percent: raw.percent, indeterminate: true };
+      }
+      if (raw.stage === "submitting") return { stage: "submitting" as const, text: "正在提交任务", percent: raw.percent, indeterminate: true };
+      if (raw.stage === "queued") return { stage: "queued" as const, text: "提交结果：正在排队（成功）", percent: raw.percent, indeterminate: true };
+      if (raw.stage === "generating" && raw.exact && typeof raw.percent === "number") {
+        return { stage: "generating" as const, text: `开始生成（成功）· ${raw.percent}%`, percent: raw.percent, indeterminate: false };
+      }
+      if (raw.stage === "generating") return { stage: "generating" as const, text: "开始生成（成功）", percent: raw.percent, indeterminate: true };
+    }
+    switch (raw.stage) {
+      case "preparing":
+        return { stage: "preparing" as const, text: msg || "正在准备素材…", percent: raw.percent, indeterminate: raw.percent === undefined, detail: undefined as string | undefined };
+      case "submitting":
+        return { stage: "submitting" as const, text: msg || "正在提交…", percent: raw.percent, indeterminate: true, detail: undefined as string | undefined };
+      case "queued":
+        if (raw.exact && typeof raw.percent === "number") {
+          return {
+            stage: "queued" as const,
+            text: `正在排队 ${raw.percent}%`,
+            percent: raw.percent,
+            indeterminate: false,
+            detail: msg && msg !== "正在排队" ? msg : undefined,
+          };
+        }
+        return {
+          stage: "queued" as const,
+          text: "正在排队",
+          percent: undefined as number | undefined,
+          indeterminate: true,
+          detail: msg && !/^正在排队[….]*$/.test(msg) ? msg : undefined,
+        };
+      case "downloading": {
+        const pct = raw.percent ?? 94;
+        return {
+          stage: "downloading" as const,
+          text: raw.exact ? `正在下载 ${pct}%` : "正在下载结果…",
+          percent: pct,
+          indeterminate: !raw.exact,
+          detail: msg && !msg.startsWith("正在下载") ? msg : undefined,
+        };
+      }
+      case "saving":
+        return { stage: "saving" as const, text: "正在保存…", percent: 99, indeterminate: false, detail: undefined as string | undefined };
+      default: {
+        if (raw.exact && typeof raw.percent === "number") {
+          const pct = Math.max(1, Math.min(99, raw.percent));
+          return {
+            stage: "generating" as const,
+            text: `生成中 ${pct}%`,
+            percent: pct,
+            indeterminate: false,
+            detail: msg && msg !== "生成中" ? msg : undefined,
+          };
+        }
+        // ComfyUI 无精确百分比时只按服务端已报值展示，不做耗时外推（避免阶段区间被估算吞掉）。
+        if (task.providerId === "comfyui") {
+          const pct = raw.percent;
+          return {
+            stage: "generating" as const,
+            text: pct !== undefined ? `生成中 ${Math.round(pct)}%` : (msg || "ComfyUI 正在执行工作流…"),
+            percent: pct,
+            indeterminate: pct === undefined,
+            detail: msg && msg !== "生成中" ? msg : undefined,
+          };
+        }
+        const stageElapsedSec = Math.max(0, (nowMs - (raw.stageStartedAt || startedAt.value || nowMs)) / 1000);
+        const tau = task.mediaType === "video" ? 75 : task.mediaType === "image" ? 16 : 12;
+        const floor = raw.percent ?? 15;
+        const ceiling = 94;
+        const estimated = Math.min(ceiling, Math.max(floor, Math.round(floor + (ceiling - floor) * (1 - Math.exp(-stageElapsedSec / tau)))));
+        return {
+          stage: "generating" as const,
+          text: `生成中 ${estimated}%`,
+          percent: estimated,
+          indeterminate: false,
+          detail: msg && msg !== "生成中" ? msg : undefined,
+        };
+      }
+    }
+    })();
+    // 统一钳制展示百分比，保证圆环只前进；文案里的百分比同步替换。
+    const percent = monotonic(item.percent) ?? (item.indeterminate ? shownPercentMap[task.taskId] : undefined);
+    if (percent === undefined) return { ...item, percent: undefined };
+    const text = item.percent !== undefined && item.text.includes(`${Math.round(item.percent)}%`)
+      ? item.text.replace(`${Math.round(item.percent)}%`, `${Math.round(percent)}%`) : item.text;
+    return { ...item, text, percent, indeterminate: false };
+  }
+
+  const progress = computed<NodeGenerationProgress | null>(() => {
+    if (!generating.value) return null;
+    const nowMs = nowTick.value;
+    const elapsedSec = Math.max(0, Math.floor((nowMs - (startedAt.value || nowMs)) / 1000));
+    if (status.value === "preparing") {
+      return { stage: "preparing", text: "正在准备生成…", indeterminate: true, elapsedSec };
+    }
+    const tasks = savedTasks();
+    if (!tasks.length) {
+      return { stage: "submitting", text: "正在提交…", indeterminate: true, elapsedSec };
+    }
+    if (tasks.length === 1) {
+      const task = tasks[0]!;
+      const item = computeSingleProgress(task, taskProgressMap.value[task.taskId], nowMs);
+      return { ...item, elapsedSec };
+    }
+    // 批量任务（如多段重拍）聚合进度
+    const items = tasks.map(task => computeSingleProgress(task, taskProgressMap.value[task.taskId], nowMs));
+    const completed = tasks.filter(task => task.state === "succeeded").length;
+    const anyIndeterminate = items.every(item => item.indeterminate);
+    const avgPercent = Math.round(items.reduce((sum, item) => sum + (item.percent ?? (item.stage === "queued" ? 12 : 8)), 0) / items.length);
+    const primary = items.find(item => item.stage === "generating") ?? items.find(item => item.stage === "queued") ?? items[0]!;
+    return {
+      stage: primary.stage,
+      text: anyIndeterminate ? primary.text : `生成中 ${avgPercent}%`,
+      detail: `已完成 ${completed}/${tasks.length}${primary.detail ? ` · ${primary.detail}` : ""}`,
+      percent: anyIndeterminate ? undefined : avgPercent,
+      indeterminate: anyIndeterminate,
+      elapsedSec,
+    };
+  });
+
   const taskStatus = (task: NodeGenerationTask) => ({ taskId: task.taskId, state: task.state, resumable: task.resumable });
   const getStatus = () => {
     const tasks = savedTasks();
     return { status: generating.value ? "running" : status.value, outputs: outputs.value, ...(error.value ? { error: error.value } : {}),
+      ...(progress.value ? { progress: progress.value } : {}),
       ...(tasks.length === 1 ? { task: taskStatus(tasks[0]!) } : tasks.length ? { tasks: tasks.map(taskStatus) } : {}) };
   };
 
@@ -132,6 +328,13 @@ export function useNodeGeneration(outputs: Readonly<Ref<NodeOutputs>>, cancel: (
         if (value.state) task.state = value.state;
         if (value.resumable !== undefined) task.resumable = value.resumable;
         if (value.providerData !== undefined) task.providerData = value.providerData;
+        if (value.progress) {
+          taskProgressMap.value = { ...taskProgressMap.value, [task.taskId]: value.progress };
+        } else if (value.state && value.state !== "running") {
+          const nextMap = { ...taskProgressMap.value };
+          delete nextMap[task.taskId];
+          taskProgressMap.value = nextMap;
+        }
         if (before !== JSON.stringify([task.state, task.resumable, task.providerData])) {
           const current = getPersistence?.();
           if (!current) throw new Error("画布已关闭，无法保存任务状态");
@@ -241,6 +444,10 @@ export function useNodeGeneration(outputs: Readonly<Ref<NodeOutputs>>, cancel: (
     if (cancelling.value) throw new Error("任务正在取消，请稍后重试");
     if (generating.value) throw new Error("节点正在生成，请等待完成");
     const active = execution = { controller: new AbortController(), context: getPersistence?.(), taskId: needsRecovery() ? savedTasks()[0]?.taskId : undefined };
+    taskProgressMap.value = {};
+    for (const key of Object.keys(shownPercentMap)) delete shownPercentMap[key];
+    startedAt.value = Date.now();
+    nowTick.value = startedAt.value;
     status.value = active.taskId || !options?.quote ? "running" : "preparing";
     error.value = "";
     try {
@@ -260,6 +467,8 @@ export function useNodeGeneration(outputs: Readonly<Ref<NodeOutputs>>, cancel: (
       throw failure;
     } finally {
       if (execution === active) execution = undefined;
+      taskProgressMap.value = {};
+      startedAt.value = 0;
     }
   }
 
@@ -338,7 +547,10 @@ export function useNodeGeneration(outputs: Readonly<Ref<NodeOutputs>>, cancel: (
     // 保留用户替换或编辑的输出；未决任务仍须复查完成，不能借此重新提交。
     if (!generating.value && needsRecovery()) for (const task of savedTasks()) task.applied = true;
   }, { deep: true, flush: "sync" });
-  onScopeDispose(() => lifetime.abort());
+  onScopeDispose(() => {
+    stopProgressTicker();
+    lifetime.abort();
+  });
 
-  return { generating, running, costBlocked, pendingRecovery, cancelling, run, generate, generateBatch, resume, cancel: cancelGeneration };
+  return { generating, running, progress, costBlocked, pendingRecovery, cancelling, run, generate, generateBatch, resume, cancel: cancelGeneration };
 }

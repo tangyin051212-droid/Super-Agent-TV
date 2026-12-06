@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import { dirname, join, relative } from "node:path";
 import { lstat, mkdir, readFile, realpath, writeAtomic } from "@toonflow/file";
-import type { ProviderTaskData } from "@toonflow/providers";
+import type { ProviderProgress, ProviderTaskData } from "@toonflow/providers";
 import type { GeneratedMedia, MediaGenerationRequest } from "@toonflow/tools-scaffold/runtime";
 import type { AuthIdentity } from "@toonflow/multi-tenant-auth";
 import type { ModelOutcome } from "@toonflow/multi-tenant-gateway/types";
@@ -66,12 +66,17 @@ const recordSchema = z.strictObject({
 
 type TaskRecord = Omit<z.infer<typeof recordSchema>, "blobs" | "checkpoint"> & { checkpoint: MediaGenerationCheckpoint };
 type BlobReference = z.infer<typeof blobSchema>;
+export type MediaTaskProgress = ProviderProgress & {
+  updatedAt: number;
+  stageStartedAt: number;
+};
 type MediaTask = {
   key: string;
   record: TaskRecord;
   blobs: BlobReference[];
   prepared?: { source: ProviderTaskData; data: ProviderTaskData; blobs: BlobReference[] };
   active: boolean;
+  progress?: MediaTaskProgress;
   controller?: AbortController;
   settledAt?: number;
   persistenceError?: unknown;
@@ -260,9 +265,51 @@ function publicData(task: MediaTask) {
   return data;
 }
 
+const stageRank: Record<ProviderProgress["stage"], number> = {
+  preparing: 0,
+  submitting: 1,
+  queued: 2,
+  generating: 3,
+  downloading: 4,
+  saving: 5,
+};
+
+function updateTaskProgress(task: MediaTask, next: ProviderProgress) {
+  if (task.record.state !== "running") return;
+  const now = Date.now();
+  const prev = task.progress;
+  const percent = typeof next.percent === "number" && Number.isFinite(next.percent)
+    ? Math.max(0, Math.min(99, Math.round(next.percent)))
+    : undefined;
+  const message = typeof next.message === "string" && next.message.trim()
+    ? next.message.trim().slice(0, 120)
+    : undefined;
+  const stageChanged = !prev || prev.stage !== next.stage;
+
+  // 同阶段非精确进度不倒退；精确进度或阶段切换（含重试切号）直接更新。
+  let finalPercent = percent;
+  if (!stageChanged && !next.exact && prev?.percent !== undefined) {
+    finalPercent = percent === undefined ? prev.percent : Math.max(prev.percent, percent);
+  }
+  // 同一请求里如果已有更靠后的精确进度，不被低阶段通用探测回退（显式重试切回 submitting/queued 时带消息允许更新）。
+  if (prev && !next.exact && stageRank[next.stage] < stageRank[prev.stage] && !message?.includes("重试") && !message?.includes("切换")) {
+    return;
+  }
+
+  task.progress = {
+    stage: next.stage,
+    ...(finalPercent !== undefined ? { percent: finalPercent } : {}),
+    ...(message ? { message } : {}),
+    ...(next.exact ? { exact: true } : {}),
+    updatedAt: now,
+    stageStartedAt: stageChanged ? now : prev.stageStartedAt,
+  };
+}
+
 async function snapshot(task: MediaTask, owner?: AuthIdentity | null) {
   const { taskId, state, nodeId, canvasPath, result } = task.record;
   return { taskId, state, resumable: await resumable(task), nodeId, canvasPath,
+    ...(state === "running" && task.progress ? { progress: task.progress } : {}),
     ...(owner?.role === "user" ? {} : { providerData: publicData(task) }), ...(result ? { result } : {}) };
 }
 
@@ -367,8 +414,14 @@ async function prepareCharge(task: MediaTask, recoverExisting = false) {
 async function execute(task: MediaTask, resume: boolean) {
   const { record } = task;
   try {
+    updateTaskProgress(task, {
+      stage: resume ? "generating" : "submitting",
+      percent: resume ? 20 : 5,
+      message: resume ? "正在恢复查询任务…" : "正在提交任务…",
+    });
     const files = await generateMedia(record.cwd, record.mediaType!, record.request!, task.controller!.signal, {
       taskId: record.taskId, resume, checkpoint: record.checkpoint, modelRouteCipher: record.modelRouteCipher,
+      onProgress: progress => updateTaskProgress(task, progress),
       save: patch => locked(task.key, async () => {
         if (record.state !== "running") throw new Error("生成已停止");
         Object.assign(record.checkpoint, patch);
@@ -397,6 +450,7 @@ async function execute(task: MediaTask, resume: boolean) {
   } finally {
     await locked(task.key, async () => {
       task.active = false;
+      task.progress = undefined;
       task.controller = undefined;
       task.settledAt = Date.now();
       activeCount--;
@@ -441,6 +495,13 @@ async function launch(task: MediaTask, resume: boolean, exclusive = false) {
     await restoreBlobs(task);
     task.record.state = "running";
     task.record.result = undefined;
+    task.progress = {
+      stage: resume ? "generating" : "submitting",
+      percent: resume ? 20 : 4,
+      message: resume ? "正在恢复查询任务…" : "正在提交任务…",
+      updatedAt: Date.now(),
+      stageStartedAt: Date.now(),
+    };
     task.controller = new AbortController();
     await persist(task, exclusive);
   } catch (cause) {

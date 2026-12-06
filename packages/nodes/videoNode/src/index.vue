@@ -3,6 +3,7 @@
     v-bind="nodeProps"
     :titleDetail="resolution"
     :processing="task"
+    :progress="taskProgress ?? (actions?.processing ? { stage: 'preparing', text: actions.processingText || '正在分离音频', indeterminate: true, elapsedSec: actions.processingElapsedSec || 0 } : null)"
     :topVisible="node.selected && !task"
     topWidth="max-content"
     :downloadUrl="!exporting && outputFile ? previewUrl : ''"
@@ -87,6 +88,7 @@ import videoPlayer from "./components/videoPlayer.vue";
 import videoActions from "./components/videoActions.vue";
 import { getMediaMimeType } from "@toonflow/node-shared/mediaTypes";
 import { useMediaToolResult } from "@toonflow/node-shared/mediaTools";
+import { useToolProgress } from "@toonflow/node-shared/useToolProgress";
 import mediaToolMenu from "@toonflow/node-shared/mediaToolMenu";
 
 defineOptions({
@@ -98,6 +100,7 @@ const { node, nodeProps, outputs, nodeEvent, files, updateNodeInternals } = useN
   label: "视频",
 });
 const { task, preview } = useMediaToolResult(node.id, "video");
+const { progress: taskProgress } = useToolProgress(task, "正在处理视频…");
 const fileInput = ref<HTMLInputElement>();
 const toolMenu = ref<InstanceType<typeof mediaToolMenu>>();
 const uploading = ref(false);

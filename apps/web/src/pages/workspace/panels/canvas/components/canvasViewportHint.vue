@@ -85,6 +85,12 @@ watch(viewportEmpty, empty => {
   box-shadow: var(--el-box-shadow-light);
   transform: translateX(-50%);
 
+  html.warm & {
+    border-color: var(--el-border-color);
+    background: var(--el-bg-color-overlay);
+    backdrop-filter: none;
+  }
+
   .hintText {
     min-width: 0;
     color: var(--el-text-color-regular);

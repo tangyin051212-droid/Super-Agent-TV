@@ -64,9 +64,10 @@ export function resolveNodeMenu(saved: NodeMenuItem[], nodes: { type: string; la
     }
   }
   updateLabels(items);
-  const order: Record<string, number> = { "remote-textNode": 0, "remote-imageNode": 1, "remote-videoNode": 2, "remote-audioNode": 3 };
+  const order: Record<string, number> = { "remote-textNode": 0, "remote-imageGenerationNode": 1, "remote-videoGenerationNode": 2, "remote-audioNode": 3 };
   // 逐帧拉片主要从视频节点工具栏创建，默认不进添加菜单；已保存的菜单配置仍以用户设置为准。
-  const hiddenByDefault = new Set(["remote-frameAnalysisNode"]);
+  // 音频文件与语音合成都使用统一「语音生成」节点；旧音频/旧语音节点继续由已有画布兼容加载，不再出现在新建菜单。
+  const hiddenByDefault = new Set(["remote-frameAnalysisNode", "remote-audioNode", "remote-voiceGenerationNode"]);
   for (const node of [...nodes].sort((left, right) => (order[left.type] ?? 4) - (order[right.type] ?? 4) || left.type.localeCompare(right.type))) {
     if (existing.has(node.type)) continue;
     existing.add(node.type);

@@ -6,7 +6,11 @@ export type ProviderPriceRequest = Parameters<NonNullable<Provider["getPrice"]>>
 export type ProviderPriceReference = NonNullable<ProviderPriceRequest["images"]>[number];
 export type ProviderBalance = Awaited<ReturnType<NonNullable<Provider["getBalance"]>>>;
 export type ProviderTools = ProviderContext["tool"];
+export type ProviderKeyLease = NonNullable<ProviderTools["keyPool"]> extends { acquire(...args: never[]): infer R } ? NonNullable<R> : never;
+export type ProviderKeyPool = NonNullable<ProviderTools["keyPool"]>;
 export type ProviderTaskData = Parameters<NonNullable<ProviderContext["saveTaskData"]>>[0];
+export type ProviderProgress = Parameters<NonNullable<ProviderContext["reportProgress"]>>[0];
+export type ProviderProgressStage = ProviderProgress["stage"];
 export type AudioConvertOptions = Parameters<ProviderTools["audio"]["convert"]>[1];
 export type { FfmpegFactory, FfmpegCommand } from "@toonflow/ffmpeg/types";
 

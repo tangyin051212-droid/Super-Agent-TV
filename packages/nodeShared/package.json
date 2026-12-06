@@ -30,7 +30,10 @@
     "./useNodeGeneration": "./src/useNodeGeneration.ts",
     "./useModelForm": "./src/useModelForm.ts",
     "./useAudioTranscription": "./src/useAudioTranscription.ts",
-    "./groupNodeModels": "./src/groupNodeModels.ts"
+    "./useToolProgress": "./src/useToolProgress.ts",
+    "./groupNodeModels": "./src/groupNodeModels.ts",
+    "./modelCompatibility": "./src/modelCompatibility.ts",
+    "./smartMediaDefaults": "./src/smartMediaDefaults.ts"
   },
   "scripts": {
     "typecheck": "vue-tsc --noEmit"

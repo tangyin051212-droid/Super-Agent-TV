@@ -11,7 +11,7 @@ export default router.post("/", validateFields({ directory: z.string().min(1).ma
   const target = await u.workspaceFile.resolveWorkspacePath(source.directory, req.body.target);
   u.workspaceFile.protectWorkspaceRoot(source.directory, source.path);
   u.workspaceFile.protectWorkspaceRoot(target.directory, target.path);
-  const release = u.workspaceFile.lockWorkspaceFiles([source.path, target.path]);
+  const release = u.workspaceFile.lockWorkspaceFiles([source.path, target.path], true);
   try { await u.workspaceFile.copyWorkspaceFile(source.path, target.path); }
   catch (cause) {
     if (!(cause instanceof Error) || (cause as NodeJS.ErrnoException).code !== "ECOPYINCOMPLETE") throw cause;

@@ -18,11 +18,13 @@
     "./imageMultiAngle": "./src/components/imageMultiAngle.vue",
     "./imageEditor": "./src/components/imageEditor.vue",
     "./imageGridSplit": "./src/components/imageGridSplit.vue",
-    "./imageInpaintPrompt": "./src/components/imageInpaintPrompt.vue"
+    "./imageInpaintPrompt": "./src/components/imageInpaintPrompt.vue",
+    "./imageEditComposer": "./src/components/imageEditComposer.vue",
+    "./useImageVariationNode": "./src/useImageVariationNode.ts"
   },
   "scripts": {
-    "build": "vite build",
-    "dev": "vite build --watch",
+    "build": "echo \"imageNode is a shared library, no node bundle\"",
+    "dev": "echo \"imageNode is a shared library, no node bundle\"",
     "typecheck": "vue-tsc --noEmit"
   },
   "peerDependencies": {

@@ -110,7 +110,7 @@ function readSize(event: Event) {
 
 async function splitImage() {
   if (splitting.value || props.disabled || !canSplit.value) return;
-  if (!nodeTypes?.value?.["remote-imageNode"]) return void ElMessage.error("请先启用图片节点插件");
+  if (!nodeTypes?.value?.["remote-imageGenerationNode"]) return void ElMessage.error("请先启用图片节点插件");
   splitting.value = true;
   completed.value = 0;
   const controller = splitController = new AbortController();
@@ -148,14 +148,14 @@ async function splitImage() {
         controller.signal.throwIfAborted();
         nodes.push({
           id,
-          type: "remote-imageNode",
+          type: "remote-imageGenerationNode",
           position: { x: 0, y: 0 },
           data: { label: `${node.data.label || "图片"} · ${row + 1}-${column + 1}`, outputs: { image: { dataType: "IMAGE", value: { url: path, mimeType: "image/png" } } } },
         });
         completed.value++;
       }
     }
-    if (findNode(node.id) !== node || !nodeTypes?.value?.["remote-imageNode"]) throw new Error("画布节点已变化，请重新切分");
+    if (findNode(node.id) !== node || !nodeTypes?.value?.["remote-imageGenerationNode"]) throw new Error("画布节点已变化，请重新切分");
     const tileWidth = Math.ceil(width / columnCount) / Math.floor(height / rowCount) * 240 + 18;
     const gridWidth = columnCount * (tileWidth + 40) - 40;
     const gridHeight = rowCount * 320 - 20;
@@ -183,7 +183,7 @@ async function splitImage() {
     source.removeAttribute("src");
     canvas.width = canvas.height = 0;
     if (!committed && workspace) {
-      const results = await Promise.allSettled(pendingIds.map(id => workspace!.remove(`assets/${id}`, true)));
+      const results = await Promise.allSettled(pendingIds.map(id => workspace!.remove(files.nodeMediaOutputDirectory(id, "image"), true)));
       if (results.some(result => result.status === "rejected" && result.reason?.response?.data?.data?.code !== "ENOENT")) {
         ElMessage.error("切分中断，部分临时图片清理失败");
       }

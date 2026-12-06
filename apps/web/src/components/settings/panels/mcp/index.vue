@@ -58,8 +58,27 @@
       </div>
     </section>
 
+    <section class="settingSection" aria-labelledby="mcpInstallTitle">
+      <h3 id="mcpInstallTitle">一键安装提示词</h3>
+      <p class="description">复制下面这段提示词，粘贴给 Claude Code 或 Codex。它会自行写入 MCP 配置、安装操作手册并验证连通，之后就能直接创建项目、画布和节点。</p>
+      <el-alert v-if="installError" :title="installError" type="error" :closable="false" showIcon />
+      <template v-else-if="installPrompt">
+        <div class="actions">
+          <el-button type="primary" :icon="IconCopy" :loading="promptLoading" @click="copyInstallPrompt">复制安装提示词</el-button>
+          <el-button :icon="IconFileText" :loading="promptLoading" @click="promptVisible = true">查看全文</el-button>
+          <el-button :icon="IconDownload" :loading="promptLoading" @click="downloadInstallPrompt">导出为文本</el-button>
+        </div>
+        <p class="description">提示词内含 MCP 访问凭证，请仅粘贴给可信的 Agent。</p>
+      </template>
+      <p v-else-if="!promptLoading" class="description">开启 MCP 并确认服务地址可用后，这里会生成安装提示词。</p>
+    </section>
+
     <el-dialog v-model="skillVisible" title="Toonflow Skill" width="min(760px, calc(100vw - 32px))" alignCenter appendToBody>
       <div class="skillContent"><messageMarkdown :content="skillContent" /></div>
+    </el-dialog>
+    <el-dialog v-model="promptVisible" title="一键安装提示词" width="min(760px, calc(100vw - 32px))" alignCenter appendToBody>
+      <p class="copyHint">此提示词包含访问凭证，请仅提供给可信的 Agent。</p>
+      <el-input :modelValue="installPrompt" type="textarea" dir="ltr" :autosize="{ minRows: 12, maxRows: 22 }" readonly aria-label="一键安装提示词" />
     </el-dialog>
     <el-dialog v-model="copyVisible" :title="`复制 ${copyTitle}`" width="min(680px, calc(100vw - 32px))" alignCenter appendToBody @opened="copyInput?.select()">
       <p class="copyHint">浏览器无法自动复制，请选中文本后手动复制。{{ copyHasCredential ? "此配置包含访问凭证，请仅提供给可信的客户端。" : "" }}</p>
@@ -113,6 +132,10 @@ const copyContent = ref("");
 const copyTitle = ref("");
 const copyHasCredential = ref(false);
 const copyInput = ref<InputInstance>();
+const installPrompt = ref("");
+const installError = ref("");
+const promptLoading = ref(false);
+const promptVisible = ref(false);
 
 function errorMessage(error: unknown) {
   return axios.isAxiosError<{ message?: string }>(error) ? error.response?.data?.message || error.message : error instanceof Error ? error.message : translate("操作失败");
@@ -144,6 +167,7 @@ async function setEnabled(enabled: boolean) {
       return { mcp: { ...mcp, enabled, token } };
     });
     await refreshStatus();
+    await loadInstallPrompt();
   } catch (error) {
     ElMessage.error(errorMessage(error));
   } finally {
@@ -165,6 +189,7 @@ async function savePort() {
       return { mcp: { ...mcp, port } };
     });
     await refreshStatus();
+    await loadInstallPrompt();
   } catch (error) {
     ElMessage.error(errorMessage(error));
   } finally {
@@ -214,7 +239,36 @@ async function handleSkill(action: "view" | "copy" | "download") {
   }
 }
 
-onMounted(refreshStatus);
+async function loadInstallPrompt() {
+  promptLoading.value = true;
+  installError.value = "";
+  try {
+    const { data } = await axios.get<{ code: number; data: { available: boolean; prompt: string }; message?: string }>("/api/mcp/installPrompt", { headers });
+    if (data.code !== 200) throw new Error(data.message || "生成安装提示词失败");
+    installPrompt.value = data.data.available ? data.data.prompt : "";
+  } catch (error) {
+    installPrompt.value = "";
+    installError.value = errorMessage(error);
+  } finally {
+    promptLoading.value = false;
+  }
+}
+
+async function copyInstallPrompt() {
+  if (!installPrompt.value) return;
+  await copyText(installPrompt.value, "安装提示词", true);
+}
+
+async function downloadInstallPrompt() {
+  if (!installPrompt.value) return;
+  const blob = new Blob([installPrompt.value], { type: "text/markdown;charset=utf-8" });
+  await saveFile(() => Promise.resolve(blob), "toonflow-install-prompt.md");
+}
+
+onMounted(async () => {
+  await refreshStatus();
+  await loadInstallPrompt();
+});
 </script>
 
 <style lang="scss" scoped>

@@ -52,8 +52,11 @@ export async function readNodeModels<T>(type: ModelType, signal?: AbortSignal, f
     const expired = !!entry && entry.expires <= Date.now();
     const next: CatalogEntry = { models: previous, expires: Infinity };
     catalog.entries.set(type, next);
+    // ACT: 本地 ComfyUI 满载生成时 /object_info 响应很慢，模型列表接口可能超过 15 秒。
+    // 超时改为 45 秒；若已有旧列表，超时或失败时回退到旧列表而不是抛错，
+    // 避免生成期间节点弹出「模型读取失败：signal timed out」。
     next.pending = fetch(type === "language" ? "/api/ai/models" : "/api/ai/media/models", {
-      cache: "no-store", headers: { "x-toonflow-workspace": "1" }, signal: AbortSignal.timeout(15000),
+      cache: "no-store", headers: { "x-toonflow-workspace": "1" }, signal: AbortSignal.timeout(45000),
     }).then(async response => {
       const result = await response.json();
       if (!response.ok || result.code !== 200 || !Array.isArray(result.data)) throw new Error(result.message || "读取模型失败，请稍后重试");
@@ -68,6 +71,12 @@ export async function readNodeModels<T>(type: ModelType, signal?: AbortSignal, f
       if (catalog.entries.get(type) === next) {
         if (previous) { next.pending = undefined; next.expires = 0; }
         else catalog.entries.delete(type);
+      }
+      // 已有旧列表时，超时/网络错误回退到旧列表，不打断正在进行的生成。
+      if (previous) return previous;
+      // 无旧列表时把原生超时消息换成可读提示。
+      if (cause instanceof Error && /aborted|timeout|timed out/i.test(cause.message)) {
+        throw new Error("读取模型列表超时，本地模型服务可能正忙，请稍后重试");
       }
       throw cause;
     });

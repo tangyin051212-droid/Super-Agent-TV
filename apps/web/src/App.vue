@@ -236,7 +236,20 @@ input[inputmode="decimal"],
 
   .vue-flow__background { background-color: var(--canvasGridBackground); }
 
-  html[theme-mode="light"] & {
+  // 连线加粗：默认 1px 在缩放后几乎看不清，统一提到 2px；高亮/动画再加粗。
+  .vue-flow__edge-path,
+  .vue-flow__connection-path {
+    stroke-width: 2;
+    stroke-linecap: round;
+    stroke-linejoin: round;
+  }
+
+  .vue-flow__edge.edgeActive .vue-flow__edge-path,
+  .vue-flow__edge.animated .vue-flow__edge-path {
+    stroke-width: 2.5;
+  }
+
+  html[theme-mode="light"]:not(.warm) & {
     .vue-flow__node {
       .contentCard,
       .groupNode {

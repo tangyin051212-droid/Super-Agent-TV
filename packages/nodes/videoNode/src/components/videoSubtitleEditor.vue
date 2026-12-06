@@ -18,7 +18,7 @@
 <script setup lang="ts">
 import { computed, ref, shallowRef, watch } from "vue";
 import { ElButton, ElButtonGroup } from "element-plus";
-import { useNodeFfmpeg, useNodeFiles } from "@toonflow/nodes-scaffold/runtime";
+import { useNode, useNodeFfmpeg, useNodeFiles } from "@toonflow/nodes-scaffold/runtime";
 import { runCommand } from "@toonflow/node-shared/mediaCommands";
 import { showNodeError } from "@toonflow/node-shared/showNodeError";
 import type { MediaToolAttachment } from "@toonflow/node-shared/mediaTools";
@@ -29,6 +29,7 @@ import subtitleCuePicker from "./subtitleCuePicker.vue";
 
 const props = defineProps<{ src: string; attachments: MediaToolAttachment[] }>();
 const emit = defineEmits<{ ready: [value: boolean] }>();
+const { node } = useNode();
 const files = useNodeFiles(), loadFfmpeg = useNodeFfmpeg();
 const video = shallowRef<HTMLVideoElement>();
 const playable = ref(false), loading = ref(false), failure = ref(""), subtitle = ref("");
@@ -52,7 +53,7 @@ watch(attachment, async (item, _, cleanup) => {
   subtitle.value = failure.value = "";
   loading.value = !!item;
   if (!item) return;
-  const folder = `assets/${crypto.randomUUID()}`;
+  const folder = `${files.nodeMediaOutputDirectory(node.id, "video")}/${crypto.randomUUID()}`;
   const workspace = files.getWorkspaceFiles();
   let created = false;
   try {

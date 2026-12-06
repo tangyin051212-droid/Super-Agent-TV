@@ -2,7 +2,7 @@
   <div
     ref="canvasElement"
     class="canvas"
-    :class="{ canvasUnselected: !canvasId, edgesHidden: !showEdges, handMode, movingSelectionViewport, selectionLinkVisible, multiSelectionMode: flow.multiSelectionActive.value, compositingEnabled: generalSettings.canvasCompositingEnabled }"
+    :class="{ canvasUnselected: !canvasId, edgesHidden: !showEdges, panning: handMode, movingSelectionViewport, selectionLinkVisible, multiSelectionMode: flow.multiSelectionActive.value, compositingEnabled: generalSettings.canvasCompositingEnabled }"
     :style="{ '--canvasEdgeColor': generalSettings.canvasEdgeColorMode === 'custom' ? generalSettings.canvasEdgeColor : 'var(--el-color-primary)' }"
     @dblclick="openNodeMenu"
     @wheel.capture="zoomCanvas"
@@ -39,15 +39,15 @@
       :zoom-on-double-click="false"
       :zoomOnScroll="false"
       :zoomOnPinch="active && !settingsVisible"
-      :panOnScroll="active && !settingsVisible && !defaultWheelZoom"
+      :panOnScroll="false"
       :panOnScrollSpeed="1"
       :panOnDrag="panOnDrag"
       :panOnScrollMode="PanOnScrollMode.Free"
       :delete-key-code="null"
-      :selectionKeyCode="active && !settingsVisible && !handMode && (selectMode || !touchInput && selectionKeyPressed)"
+      :selectionKeyCode="boxSelectionKey"
       :selectionMode="SelectionMode.Partial"
       :multi-selection-key-code="null"
-      :zoomActivationKeyCode="zoomKeyPressed ? true : null"
+      :zoomActivationKeyCode="null"
       :pan-activation-key-code="null"
       v-model="flowData"
       @connect="addEdges"
@@ -62,15 +62,30 @@
           :error="nodeErrors[type]"
           :loading="nodeLoads.has(type) || (nodeListLoading && !nodeTypes[type] && !nodeErrors[type])" />
       </template>
-      <background v-if="canvasId" :gap="16" patternColor="var(--el-border-color)" />
+      <background v-if="canvasId" :gap="16" patternColor="var(--canvasGridPatternColor, var(--el-border-color))" />
       <div v-if="!canvasId" class="canvasOverlay" role="status" @contextmenu.prevent @dragover.prevent @drop.prevent>
         从左上角打开一个画布，就可以开始创作啦
       </div>
       <canvasEmpty
         v-if="active && !settingsVisible && project?.directory && canvasReady && !flow.getNodes.value.length"
         :availableNodes="availableNodes"
-        @create="createEmptyNode" />
+        @create="createEmptyNode"
+        @freeBoard="openFreeCanvas"
+        @upload="selectFilesAtCenter" />
+      <div v-if="active && !settingsVisible && canvasReady" class="freeCanvasActions nodrag nopan nowheel" @pointerdown.stop @dblclick.stop>
+        <button class="freeCanvasEntry" type="button" title="新建自由画布节点并打开 ComfyUI 编辑器" @click.stop="openFreeCanvas">
+          <icon-layout-board :size="16" aria-hidden="true" />
+          自由画布
+        </button>
+        <button class="freeCanvasEntry" type="button" title="创建布局参考图和提示词" @click.stop="freeBoardVisible = true">布局参考</button>
+      </div>
+      <freeBoardEditor v-model="freeBoardVisible" title="布局参考" :send="sendFreeBoard" :loadSelectedImages="loadFreeBoardImages" />
       <canvasViewportHint v-if="active && !settingsVisible && project?.directory && canvasReady" :key="canvasId" />
+      <div v-if="imageReferencePicking" class="referencePickingBanner nodrag nopan nowheel" role="status">
+        <icon-click :size="16" aria-hidden="true" />
+        <span>点击画布中的图片添加为参考</span>
+        <kbd>Esc</kbd><span>取消</span>
+      </div>
       <canvasMenu ref="canvasMenuRef" v-model:canvasId="canvasId" :directory="project?.directory" :initialCanvasId="initialCanvasId" :activateCanvas="activateCanvas" :flushSave="flushCanvases ?? flushCanvasSave" :getSnapshot="mediaResults.getSnapshot">
         <assetLibrary v-if="currentUser?.role !== 'user'" ref="assetLibraryRef" v-model="assetsVisible" :directory="project?.directory" />
       </canvasMenu>
@@ -153,7 +168,7 @@ import { debounce } from "lodash-es";
 import { ElMessage } from "element-plus";
 import { actualPlatform, isMobile } from "@/lib/platform";
 import { storeToRefs } from "pinia";
-import { IconUnlink } from "@tabler/icons-vue";
+import { IconLayoutBoard, IconUnlink } from "@tabler/icons-vue";
 import "element-plus/dist/index.css";
 import {
   VueFlow,
@@ -172,6 +187,7 @@ import {
 } from "@vue-flow/core";
 import { Background } from "@vue-flow/background";
 import { useCanvasTools } from "./useCanvasTools";
+import { uploadNodeFile } from "@toonflow/nodes-scaffold/workspaceFiles";
 import type { CanvasContext } from "@toonflow/tool-canvas/runtime";
 import { loadNodeComponent } from "./loadNodeComponent";
 import { useCanvasHistory } from "./useCanvasHistory";
@@ -184,6 +200,7 @@ import remoteNode from "./components/remoteNode.vue";
 import canvasMenu from "./components/canvasMenu.vue";
 import canvasControls from "./components/canvasControls.vue";
 import canvasEmpty from "./components/canvasEmpty.vue";
+import freeBoardEditor from "./components/freeBoardEditor.vue";
 import canvasViewportHint from "./components/canvasViewportHint.vue";
 import assetLibrary from "./components/assetLibrary.vue";
 import groupNode from "./components/groupNode.vue";
@@ -195,6 +212,7 @@ import { getAssetOutputs, validateConnection, type NodeConnectionFeedback, type 
 import { acceptsMediaFile, getMediaMimeType } from "@toonflow/node-shared/mediaTypes";
 import type { PickNodeAssets } from "@toonflow/nodes-scaffold/runtime";
 import { useNodeEvent } from "@toonflow/nodes-scaffold/nodeEvent";
+import { useNodeInputs } from "@toonflow/nodes-scaffold/nodeInputs";
 import type { NodeDocumentContext, NodeDocumentState } from "@toonflow/nodes-scaffold/nodeDocument";
 import { useNodeToolsContext } from "@toonflow/nodes-scaffold/nodeTools";
 import { useWorkspaceStore } from "@/stores/workspace";
@@ -244,16 +262,20 @@ const snapEnabled = ref(false);
 const zoomKeyPressed = ref(false);
 const panKeyPressed = ref(false);
 const selectionKeyPressed = ref(false);
-const defaultWheelZoom = computed(() => getShortcutBindings(generalSettings.value.canvasShortcuts.zoom).includes("None"));
-const wheelZoomShortcut = computed(() => getShortcutBindings(generalSettings.value.canvasShortcuts.zoom).filter(binding => binding !== "None").join(" / "));
-const defaultDragPan = computed(() => getShortcutBindings(generalSettings.value.canvasShortcuts.pan).includes("None"));
-const selectedTool = defineModel<"move" | "hand" | "select">("selectedTool", { default: "move" });
+const zoomHoldBinding = computed(() => getShortcutBindings(generalSettings.value.canvasShortcuts.zoom).filter(binding => binding !== "None").join(" / "));
+const panHoldBinding = computed(() => getShortcutBindings(generalSettings.value.canvasShortcuts.pan).filter(binding => binding !== "None").join(" / "));
+const selectedTool = defineModel<"move" | "hand">("selectedTool", { default: "move" });
+// 移动与选择合并：按住空格临时平移，其余情况左键拖动空白处平移视角、按住 Ctrl 拖动框选。
 const handMode = computed(() => props.active && !props.settingsVisible && (selectedTool.value === "hand" || panKeyPressed.value));
-const selectMode = computed(() => selectedTool.value === "select");
 // ACT: pointerover 先于 pointerdown 单独派发，Vue Flow 在按下前已拿到新的拖动配置；触屏单指默认平移画布。
 const touchInput = ref(isMobile);
-// ACT: 框选工具下单指用于框选，Vue Flow 会拒绝触摸平移和双指缩放；需要缩放时切回移动工具。
-const panOnDrag = computed(() => handMode.value || (touchInput.value && !selectMode.value) ? true : !selectMode.value && defaultDragPan.value ? [0, 1] : [1]);
+// ACT: 框选由 Ctrl 按住触发；触屏没有修饰键，保持单指平移、双指缩放。
+const panOnDrag = computed(() => handMode.value || touchInput.value ? true : [0, 1]);
+const boxSelectionKey = computed(() => {
+  if (!props.active || props.settingsVisible || handMode.value || touchInput.value) return null;
+  const binding = getShortcutBindings(generalSettings.value.canvasShortcuts.selection)[0];
+  return binding === "Ctrl" ? "Control" : binding === "Meta" ? "Meta" : binding === "Alt" ? "Alt" : binding === "Shift" ? "Shift" : null;
+});
 let pointerPosition: XYPosition | undefined;
 const pressedCodes = new Set<string>();
 let gestureScale: number | undefined;
@@ -269,6 +291,8 @@ const persistentNodes = computed<GraphNode[]>((previous) => {
   return previous?.length === nodes.length && nodes.every((node, index) => node === previous[index]) ? previous : nodes;
 });
 const findPersistentNode = (id: string) => mediaResults.pending.has(id) ? undefined : flow.findNode(id);
+const imageReferencePicking = shallowRef(false);
+provide("canvasImageReferencePicking", imageReferencePicking);
 const nodeDocument: NodeDocumentContext = { targets: shallowReactive(new Map()), mounts: new Map(), states: shallowReactive(new Map()) };
 const canvasDirty = ref(false);
 const canvasSaveError = ref("");
@@ -767,6 +791,150 @@ function openNodeMenu(event: MouseEvent) {
   if (event.target instanceof Element && event.target.classList.contains("vue-flow__pane")) nodeMenuRef.value?.openMenu(event, true);
 }
 
+const openFreeCanvasEditor = Symbol.for("toonflow.openFreeCanvasEditor");
+
+function openFreeCanvas() {
+  if (!props.active || props.settingsVisible || !project.value?.directory || !canvasReady.value) return;
+  const rect = canvasElement.value?.getBoundingClientRect();
+  if (!rect) return;
+  const option = availableNodes.value.find(node => node.type === "remote-freeCanvasNode");
+  if (!option) return void ElMessage.warning("请先安装并启用「自由画布」节点");
+  const center = screenToFlowCoordinate({ x: rect.left + rect.width / 2, y: rect.top + rect.height / 2 });
+  const id = crypto.randomUUID();
+  canvasHistory.commit();
+  addNodes({
+    id,
+    type: option.type,
+    position: { x: center.x - 220, y: center.y - 136 },
+    style: { width: "440px", height: "272px" },
+    // 仅本次挂载打开编辑器，符号键不会随画布或剪贴板序列化。
+    data: { label: option.label, [openFreeCanvasEditor]: true },
+  });
+  flow.removeSelectedElements();
+  flow.nodesSelectionActive.value = false;
+  const node = findNode(id);
+  if (node) flow.addSelectedNodes([node]);
+}
+
+const freeBoardVisible = ref(false);
+let freeBoardController = new AbortController();
+watch(freeBoardVisible, visible => {
+  if (visible) freeBoardController = new AbortController();
+  else freeBoardController.abort(new Error("布局参考已关闭，本次操作已取消"));
+}, { flush: "sync" });
+
+function freeBoardContext() {
+  const directory = project.value?.directory;
+  if (!directory || !props.active || props.settingsVisible || !canvasReady.value || !freeBoardVisible.value) {
+    throw new Error("请先打开当前画布的布局参考编辑器");
+  }
+  return { files: useWorkspaceFiles(directory), signal: AbortSignal.any([freeBoardController.signal, canvasController.signal, workspaceController.signal]) };
+}
+
+async function loadFreeBoardImages(): Promise<File[]> {
+  const { files, signal } = freeBoardContext();
+  const selection = flow.getSelectedNodes.value.filter(mediaResults.isPersistent);
+  const selected = new Set(getSelectionTree(selection, persistentNodes.value).map(node => node.id));
+  const images = new Map<string, { url: string; mimeType: string }>();
+  for (const node of persistentNodes.value) {
+    if (!selected.has(node.id)) continue;
+    for (const { output } of getAssetOutputs(node.data ?? {})) {
+      if (output.dataType !== "IMAGE") continue;
+      const key = output.value.url.replaceAll("\\", "/").split("/").filter(part => part && part !== ".").join("/");
+      if (!images.has(key)) images.set(key, output.value);
+    }
+  }
+  if (!images.size) throw new Error("请在当前画布选中含有图片输出的节点，再导入图片");
+  const selectedFiles: File[] = [];
+  for (const { url, mimeType } of images.values()) {
+    signal.throwIfAborted();
+    const name = url.split(/[\\/]/).at(-1) ?? url;
+    try {
+      const content = await files.read(url);
+      if (!content.byteLength) throw new Error("图片文件为空");
+      selectedFiles.push(new File([content], name, { type: mimeType }));
+    } catch (error) {
+      signal.throwIfAborted();
+      throw new Error("无法从工作区读取图片「" + name + "」", { cause: error });
+    }
+  }
+  signal.throwIfAborted();
+  return selectedFiles;
+}
+
+async function sendFreeBoard({ image, prompt, references }: { image: File; prompt: string; references: File[] }) {
+  const { files, signal } = freeBoardContext();
+  const rect = canvasElement.value?.getBoundingClientRect();
+  if (!rect) throw new Error("当前画布尚未就绪");
+  const has = (type: string) => availableNodes.value.some(node => node.type === type);
+  const generationType = "remote-imageGenerationNode";
+  const textType = "remote-textNode";
+  if (!has(generationType)) throw new Error("请先安装并启用「图片生成」节点");
+  if (!has(textType)) throw new Error("请先安装并启用「文本」节点");
+  const imageType = has("remote-imageNode") ? "remote-imageNode" : generationType;
+  const center = screenToFlowCoordinate({ x: rect.left + rect.width / 2, y: rect.top + rect.height / 2 });
+  const style = { width: "440px", height: "272px" };
+  const sources = [image, ...references].map((file, index) => {
+    const mimeType = getMediaMimeType(file);
+    if (!file.size || !mimeType.startsWith("image/")) throw new Error("布局参考的第 " + (index + 1) + " 张图片无效");
+    const label = index ? `第 ${index + 1} 张图 · ${file.name}` : "布局参考图";
+    return { file, mimeType, label, id: crypto.randomUUID(), position: { x: center.x - 780, y: index ? center.y + 20 + index * 320 : center.y - 300 } };
+  });
+  const textId = crypto.randomUUID();
+  const targetId = crypto.randomUUID();
+  const edges = [...sources.map(({ id }) => ({ source: id, sourceHandle: "image" })), { source: textId, sourceHandle: "text" }]
+    .map(({ source, sourceHandle }) => ({ id: crypto.randomUUID(), source, sourceHandle, target: targetId, targetHandle: "in" }));
+  // 与图片生成节点使用同一引用键，固定布局图、原始参考图、文本的读取顺序。
+  const referenceOrder = { in: edges.map(({ source, sourceHandle }) => encodeURIComponent(JSON.stringify([source, sourceHandle]))) };
+  await flushCanvasSave(() => canvasHistory.batch(async () => {
+    const createdAssets: string[] = [];
+    try {
+      const nodes: Node[] = [];
+      for (const { id, file, mimeType, label, position } of sources) {
+        signal.throwIfAborted();
+        createdAssets.push(id);
+        const url = await uploadNodeFile(files, id, file);
+        nodes.push({ id, type: imageType, position, style: { ...style }, data: { label, outputs: { image: { dataType: "IMAGE", value: { url, mimeType } } } } });
+      }
+      signal.throwIfAborted();
+      const label = availableNodes.value.find(node => node.type === generationType)?.label ?? "图片生成";
+      createdAssets.push(textId);
+      nodes.push(
+        { id: textId, type: textType, position: { x: center.x - 780, y: center.y + 20 }, style: { ...style }, data: { label: "布局参考提示词.txt", textSnapshot: prompt } },
+        { id: targetId, type: generationType, position: { x: center.x - 200, y: center.y - 160 }, style: { ...style }, data: { label, referenceOrder } },
+      );
+      addNodes(nodes);
+      await nextTick();
+      signal.throwIfAborted();
+      await useNodeEvent(textId, flow).emit("save");
+      signal.throwIfAborted();
+      addEdges(edges);
+      const inputs = useNodeInputs(flow).getTargetValues(targetId, "in");
+      if (inputs.length !== edges.length || inputs.some((input, index) => (
+        input.source !== edges[index]?.source
+        || (index < sources.length ? input.dataType !== "IMAGE" || !input.value : input.dataType !== "STRING" || input.value !== prompt)
+      ))) throw new Error("布局参考的生成节点引用未连接完整");
+    } catch (error) {
+      if (findNode(textId)) await useNodeEvent(textId, flow).emit("save").catch(() => {});
+      flow.removeNodes([...sources.map(source => source.id), textId, targetId].filter(id => !!findNode(id)), true);
+      const cleanup = await Promise.allSettled(createdAssets.map(id => files.remove("assets/" + id, true)));
+      if (cleanup.some(result => result.status === "rejected" && result.reason?.response?.data?.data?.code !== "ENOENT")) {
+        ElMessage.warning("布局参考发送未完成，部分临时素材未能清理");
+      }
+      if (axios.isAxiosError<{ message?: string }>(error)) throw new Error(error.response?.data?.message || error.message, { cause: error });
+      throw error;
+    }
+  }));
+  const added = references.length ? `、${references.length} 张原始参考图` : "";
+  ElMessage.success(`已在当前画布连接布局图${added}和提示词。请选择兼容的图片模型后生成。`);
+}
+function selectFilesAtCenter() {
+  const rect = canvasElement.value?.getBoundingClientRect();
+  if (!rect) return;
+  const center = screenToFlowCoordinate({ x: rect.left + rect.width / 2, y: rect.top + rect.height / 2 });
+  selectFiles({ x: center.x - 220, y: center.y - 136 });
+}
+
 function createEmptyNode(type: string) {
   if (!props.active || props.settingsVisible || !project.value?.directory || !canvasReady.value || flow.getNodes.value.length) return;
   const rect = canvasElement.value?.getBoundingClientRect();
@@ -958,6 +1126,7 @@ watch(
     resetCanvasKeys();
     // 同一实例只在重新装载画布时失效；重命名仅更新保存路径。
     if (directory !== previousDirectory || !fileName || !previousFileName) {
+      freeBoardVisible.value = false;
       mediaResults.cancelAll();
       canvasController.abort(new Error("画布已重新加载，本次画布调用已停止"));
       canvasController = new AbortController();
@@ -969,7 +1138,10 @@ watch(
 
 // ACT: 切换显示面板不会卸载画布；仅清理交互，不中断本轮工具调用。
 watch(() => props.active, (active) => {
-  if (!active) assetsVisible.value = false;
+  if (!active) {
+    assetsVisible.value = false;
+    freeBoardVisible.value = false;
+  }
   edgeDisconnect.value = undefined;
   dragCopy = undefined;
   pointerPosition = undefined;
@@ -1206,20 +1378,12 @@ function zoomCanvas(event: WheelEvent | (Event & { scale: number })) {
     factor = event.type === "gesturechange" && gestureScale !== undefined ? event.scale / gestureScale : 1;
     gestureScale = event.type === "gestureend" ? undefined : event.scale;
   } else {
-    // ACT: 失焦时收不到实体 Ctrl 的按键事件，悬停收到的 Ctrl+滚轮按普通步长处理。WebKit 仍以原生手势为准。
-    const pinching = event.ctrlKey && (gestureScale !== undefined
-      || document.hasFocus() && !pressedCodes.has("ControlLeft") && !pressedCodes.has("ControlRight"));
-    const explicitZoom = shortcutPressed(event, wheelZoomShortcut.value, pressedCodes);
-    // 默认滚轮缩放时保留控件自己的滚动，Ctrl+滚轮由画布统一处理，避免节点再次放大步长。
-    if (defaultWheelZoom.value && !event.ctrlKey && !explicitZoom
-      && event.target.closest(".nowheel, input, textarea, select, [contenteditable]:not([contenteditable='false']), [role='slider']")) return;
-    if (!pinching && !defaultWheelZoom.value && !explicitZoom) {
-      if (!event.ctrlKey) return;
-      // 实体 Ctrl 未绑定缩放时，阻止 Vue Flow 和节点骨架将它误判为捏合。
+    // ACT: 滚轮始终缩放画布（Ctrl+滚轮同义），控件内部滚动区保留给控件自己处理。
+    const pinching = event.ctrlKey && gestureScale !== undefined;
+    if (event.target.closest(".nowheel, input, textarea, select, [contenteditable]:not([contenteditable='false']), [role='slider']")) return;
+    if (pinching) {
       factor = 1;
-    } else if (pinching && gestureScale !== undefined) {
-      factor = 1;
-    } else if (pinching) {
+    } else if (event.ctrlKey) {
       factor = 2 ** (-event.deltaY * 0.02);
     } else {
       // ACT: 捏合已单独处理；实体滚轮只按 deltaMode 换算，避免 Vue Flow 基于 UA 的额外倍率。
@@ -1247,9 +1411,9 @@ function preventMiddleClick(event: MouseEvent) {
 function updateCanvasSelection(event: MouseEvent | KeyboardEvent) {
   // 失焦期间可能漏掉修饰键；不能在按下到抬起之间改变已命中的选区，避免 click 落到画布清空选择。
   if (event.type === "pointerdown" && event.target instanceof Element && event.target.closest(".vue-flow__nodesselection-rect")) return;
-  // 框选工具下点击节点即追加或取消选择，代替触屏无法按住的追加选择键。
+  // 合并模式后按住 Ctrl 点击节点即追加或取消选择，与 Ctrl 拖动框选保持同一修饰键。
   flow.multiSelectionActive.value = props.active && !props.settingsVisible && !handMode.value
-    && (selectMode.value || shortcutPressed(event, generalSettings.value.canvasShortcuts.multiSelection, pressedCodes));
+    && shortcutPressed(event, generalSettings.value.canvasShortcuts.selection, pressedCodes);
 }
 
 async function deleteSelectedNodes() {
@@ -1275,14 +1439,14 @@ function updateCanvasKeys(event: KeyboardEvent) {
     !target.closest("[role='dialog'], #agentPanel") &&
     (target === document.body || target === document.documentElement || canvasElement.value?.contains(target));
   // None 只配置默认鼠标手势，不能触发会禁用节点交互的临时抓手或节点内部缩放。
-  zoomKeyPressed.value = !event.isComposing && shortcutPressed(event, wheelZoomShortcut.value, pressedCodes);
+  zoomKeyPressed.value = !!zoomHoldBinding.value && !event.isComposing && shortcutPressed(event, zoomHoldBinding.value, pressedCodes);
   selectionKeyPressed.value = !event.isComposing && shortcutPressed(event, shortcuts.selection, pressedCodes);
   if (!selectionKeyPressed.value && !flow.userSelectionActive.value) flow.userSelectionRect.value = null;
   const editing =
     !(target instanceof Element) ||
     !!target.closest("input, textarea, select, button, [contenteditable]:not([contenteditable='false']), [role='textbox'], [role='slider']");
-  panKeyPressed.value = !!inCanvas && !editing && !event.isComposing
-    && shortcutPressed(event, getShortcutBindings(shortcuts.pan).filter(binding => binding !== "None").join(" / "), pressedCodes);
+  panKeyPressed.value = !!inCanvas && !editing && !event.isComposing && !!panHoldBinding.value
+    && shortcutPressed(event, panHoldBinding.value, pressedCodes);
   updateCanvasSelection(event);
   if (event.type === "keyup" || event.defaultPrevented || event.isComposing || !inCanvas || editing) return;
   const action = ([
@@ -1321,7 +1485,7 @@ function resetCanvasKeys() {
   gestureScale = undefined;
   zoomKeyPressed.value = false;
   panKeyPressed.value = false;
-  selectionKeyPressed.value = getShortcutBindings(generalSettings.value.canvasShortcuts.selection).includes("None");
+  selectionKeyPressed.value = false;
   flow.multiSelectionActive.value = false;
   if (!flow.userSelectionActive.value) flow.userSelectionRect.value = null;
 }
@@ -1386,6 +1550,12 @@ provide("workspaceFiles", () => {
   const directory = project.value?.directory;
   if (!directory) throw new Error("请先选择工作目录");
   return useWorkspaceFiles(directory);
+});
+// 节点资产按所属画布分组，需要当前画布 ID 生成「资产/<画布名>/…」路径。
+provide("canvasId", () => {
+  const id = canvasId.value;
+  if (!id) throw new Error("当前画布尚未加载");
+  return id;
 });
 provide("workspaceDirectory", () => {
   const directory = project.value?.directory;
@@ -1528,12 +1698,62 @@ const defaultEdgeOptions = markRaw({
   overflow: hidden;
 }
 
+.referencePickingBanner {
+  position: absolute;
+  top: 16px;
+  left: 50%;
+  z-index: 8;
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  padding: 9px 14px;
+  border: 1px solid var(--el-border-color-light);
+  border-radius: 999px;
+  background: var(--el-bg-color-overlay);
+  box-shadow: var(--el-box-shadow-light);
+  color: var(--el-text-color-primary);
+  font-size: 12px;
+  transform: translateX(-50%);
+  pointer-events: none;
+
+  svg { color: var(--el-color-primary); }
+  kbd { padding: 1px 5px; border: 1px solid var(--el-border-color); border-radius: 4px; background: var(--el-fill-color-light); font: inherit; font-size: 10px; }
+}
+
 .assetPickFooter {
   display: flex;
   align-items: center;
   gap: 8px;
   span { margin-inline-end: auto; color: var(--el-text-color-secondary); }
   :deep(.el-button + .el-button) { margin-left: 0; }
+}
+
+.freeCanvasActions {
+  position: absolute;
+  top: 16px;
+  right: 16px;
+  z-index: 6;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.freeCanvasEntry {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 8px 12px;
+  border: 1px solid var(--el-border-color-light);
+  border-radius: 999px;
+  background: var(--el-bg-color-overlay);
+  box-shadow: var(--el-box-shadow-lighter);
+  color: var(--el-text-color-primary);
+  font: inherit;
+  font-size: 13px;
+  cursor: pointer;
+
+  &:hover { border-color: var(--el-color-primary); color: var(--el-color-primary); }
+  &:focus-visible { outline: 2px solid var(--el-color-primary); outline-offset: 2px; }
 }
 
 .canvas {
@@ -1564,15 +1784,30 @@ const defaultEdgeOptions = markRaw({
     will-change: transform;
   }
 
-  &.handMode :deep(.vue-flow__transformationpane),
-  &.handMode :deep(.vue-flow__transformationpane *) {
+  &.panning :deep(.vue-flow__transformationpane),
+  &.panning :deep(.vue-flow__transformationpane *) {
     pointer-events: none !important;
   }
 
-  &.handMode :deep(.vue-flow__pane) {
+  &.panning :deep(.vue-flow__pane) {
     cursor: grab;
   }
 
+  &:not(.panning) :deep(.vue-flow__pane) {
+    cursor: default;
+  }
+
+  &:not(.panning) :deep(.vue-flow__pane.selection) {
+    cursor: crosshair;
+  }
+
+  &:not(.panning) :deep(.vue-flow__node) {
+    cursor: grab;
+  }
+
+  &:not(.panning) :deep(.vue-flow__node.dragging) {
+    cursor: grabbing;
+  }
   &.edgesHidden :deep(.vue-flow__edges:not(:has(.edgeNodeActive))) {
     display: none;
   }
