@@ -1,6 +1,6 @@
 # @toonflow/mcp
 
-Toonflow 的独立 MCP 适配包。宿主提供独立的本机 HTTP 监听端口，同时保留现有 Server 的 `/mcp` 路径；stdio 入口只连接正在运行的 Toonflow，不创建第二个应用进程。使用官方 MCP TypeScript SDK v2 的 Streamable HTTP 会话传输，兼容 2025 年版客户端协议并支持取消工具调用。
+Super-Agent-TV（底层包名 `@toonflow/mcp`）的独立 MCP 适配包。宿主提供独立的本机 HTTP 监听端口，同时保留现有 Server 的 `/mcp` 路径；stdio 入口只连接正在运行的 Super-Agent-TV，不创建第二个应用进程。使用官方 MCP TypeScript SDK v2 的 Streamable HTTP 会话传输，兼容 2025 年版客户端协议并支持取消工具调用。
 
 已验证 `2025-03-26`、`2025-06-18`、`2025-11-25` 初始化、SDK v2 自动协商回退、HTTP/stdio 工具调用与取消。未启用 2026 年版无会话 HTTP 协议。
 
@@ -82,9 +82,9 @@ Node.js 需要 20 或更新版本，也支持 Bun。源码开发可使用 `bun p
 
 ## Skill
 
-`skills/toonflow/SKILL.md` 面向外部 Agent，随包打包到 `build/mcp/skills/toonflow/SKILL.md`，也可以从设置中导出。将整个 `toonflow` 目录放进外部工具支持的 Skill 目录。
+`skills/toonflow/SKILL.md` 面向外部 Agent，随包打包到 `build/mcp/skills/toonflow/SKILL.md`，也可以从 **设置 → MCP** 导出，或直接使用 **一键安装提示词** 让 Claude Code / Codex 自动完成 MCP 配置、Skill 安装与连通性校验。将整个 `toonflow` 目录放进外部工具支持的 Skill 目录。
 
-Skill 介绍实时画布、节点参数、媒体引用与生成结果的操作顺序。连接 MCP 不会自动安装 Skill；不安装 Skill 也能根据工具说明调用。
+Skill 介绍 Super-Agent-TV 的实时画布、全量内置节点（图片/视频/统一语音与本地 TTS/自由画布/老照片修复/SeedVR2 放大/3D 白模预演）、多渠道模型（豆包/Dola、Muse、ComfyUI、本地模型与云端 API）、规范资产目录（`资产/<画布名>/...`）及 `appOperation` 的操作顺序。连接 MCP 不会自动安装 Skill；不安装 Skill 也能根据工具说明调用。
 
 ## 全局技能资源
 
@@ -118,15 +118,15 @@ URI 结构为 `toonflow://skills/<技能名称编码>/<技能内文件路径分�
 
 | 能力 | 调用方式 |
 | --- | --- |
-| 应用管理 | `listAppOperations` 使用 `{ "args": {} }` 查询当前 31 项管理操作，或 `{ "args": { "name": "操作名" } }` 查询单项描述和 schema；随后 `appOperation` 使用 `{ "args": { "name": "操作名", "parameters": {} } }` 执行。覆盖插件、技能、媒体供应商、素材库和 Agent 历史；以实际返回的操作列表和 schema 为准。 |
-| 会话管理 | 通过 `appOperation` 调用对应操作，工作目录由 `target.directory` 或指定页面的工作区注入，不在 `parameters` 中另填目录。 |
-| 委托内置 Agent | 按用户请求调用 `runAgent`，`args` 提供 `providerId`、`modelId`、`prompt`，可选 `sessionFile` 继续已有对话；等待本轮完成后返回回复及对话文件。调用会使用配置的模型。 |
-| 文件和媒体传输 | `workspaceFiles` 的 `action` 支持 `list`、`mkdir`、`rename`、`remove`、`readBinary`、`writeBinary`。二进制通过 Base64 传输，解码后不超过 20 MiB；写入默认 `exclusive: true`，不覆盖已有文件。文本读写复用已启用的文件工具。 |
+| 应用管理与渠道运维 | `listAppOperations` 支持 `{ "args": {} }` 列出目录、`{ "args": { "query": "关键词" } }` 按名称/描述筛选，或 `{ "args": { "name": "操作名" } }` 读取单项 schema；随后 `appOperation` 使用 `{ "args": { "name": "操作名", "parameters": {} } }` 执行。覆盖：语言/媒体模型目录（`listAiModels`/`listMediaModels`）、项目目录巡检与删除（`listWorkspaceDirectories`/`inspectProjects`/`removeProject`）、ComfyUI 本地服务、豆包/Dola 账号池与 VIP 检测、Muse 额度与保活、本地 Breeze-TTS-2 语音合成与音色库、本地 ONNX 模型状态、节点/工具/技能/文件扩展/Agent 团队管理、媒体供应商、全局素材库、Agent 历史会话与自动化任务；以实际返回的操作列表和 schema 为准。 |
+| 工作区绑定操作 | 会话管理、自动化任务以及本地 TTS 写入（`speakTts`/`convertTtsVoice`/`saveTtsVoice`）通过 `appOperation` 调用时，工作目录由 `target.directory` 或指定页面的工作区自动注入，不在 `parameters` 中另填 `directory`。 |
+| 委托内置 Agent | 按用户请求调用 `runAgent`，先用 `appOperation({ name: "listAiModels", parameters: {} })` 查询已配置模型，再传入 `providerId`、`modelId`、`prompt`，可选 `sessionFile` 继续已有对话；等待本轮完成后返回回复及对话文件。调用会使用配置的模型。 |
+| 文件和媒体传输 | `workspaceFiles` 的 `action` 支持 `list`、`mkdir`、`rename`、`remove`、`readBinary`、`writeBinary`。二进制通过 Base64 传输，解码后不超过 20 MiB；写入默认 `exclusive: true`，不覆盖已有文件。规范项目资产位于 `资产/<画布名>/<图片\|音频\|视频>/<nodeId>/...` 与 `资产/<画布名>/<nodeId>/content.md`（兼容旧版 `assets/`）。文本读写复用已启用的文件工具。 |
 | 文档编辑 | 先 `getDocument` 取得 `text`，再 `writeDocument` 传入新 `text` 和原文 `expectedText`；原文不匹配时拒绝写入。已打开的画布和文档拒绝通过原始文件操作修改，应使用对应界面工具。 |
 
-管理结果中的供应商密钥等敏感字段显示为 `[REDACTED]`。不要将读到的脱敏对象整体回写；按操作 schema 提交需要修改的字段，必须提供密钥时填写真实值。
+管理结果中的供应商密钥、Cookie、鉴权头等敏感字段统一显示为 `[REDACTED]`。不要将读到的脱敏对象整体回写；按操作 schema 提交需要修改的字段，必须提供密钥时填写真实值。
 
-已登录 Toonflow 账号后，`searchPluginMarket` 可按关键词和类型搜索插件，无需打开工作区。调用 `installMarketPlugin` 时传入搜索结果的 `args.id`，用户在指定的本机页面确认后才会下载。通过 `appOperation` 安装节点、工具、技能或添加媒体供应商也会请求确认。
+在已登录插件市场账号时，`searchPluginMarket` 可按关键词和类型搜索插件，无需打开工作区。调用 `installMarketPlugin` 时传入搜索结果的 `args.id`，用户在指定的本机页面确认后才会下载。本地自部署未登录市场账号时，可直接通过 `appOperation` 管理已安装插件或安装本地/远程插件源；安装节点、工具、技能或添加媒体供应商都会在页面请求用户确认。
 
 安装并启用开发工具后，MCP 在 `tools/list` 中提供 `developPlugin`。本机 HTTP 或 stdio 客户端可直接用 `guide` 读取 SDK 指南，用 `build` 和显式的 `target.directory` 构建该工作区内的插件。远程开发调用需要连接已打开的本机工作区页面。安装与上传都在工作区界面中确认或提交。
 

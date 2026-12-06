@@ -1,11 +1,11 @@
 ---
 name: canvas
-description: Toonflow 画布操作手册。使用画布工具创建、切换和重命名画布，批量添加、移动、重命名、连接和删除节点，自动布局局部或整幅画布、调整视口，以及单个或批量调用节点注册的函数。用户要求操作当前画布或搭建节点流程时使用。
+description: Super-Agent-TV画布操作手册。使用画布工具创建、切换和重命名画布，批量添加、移动、重命名、连接和删除节点，自动布局局部或整幅画布、调整视口，以及单个或批量调用节点注册的函数（覆盖文本、统一图片/视频/语音与本地 TTS、自由画布、老照片修复、SeedVR2 图片/视频放大、3D 白模预演等节点）。用户要求操作当前画布或搭建节点流程时使用。
 metadata:
-  version: "2.2.0"
+  version: "2.3.0"
   displayName: 画布操作手册
-  author: Toonflow
-  github: https://github.com/HBAI-Ltd/Toonflow-app
+  author: Super-Agent-TV
+  github: https://github.com/tangyin051212-droid/Super-Agent-TV
 ---
 
 # 画布操作手册
@@ -22,15 +22,15 @@ metadata:
 
 故事或视频制作先读取 [制作阶段与确认](references/videoProduction.md#0-逐阶段协作)。默认只落实当前已确认阶段；先逐步收集信息，再展示阶段成果并询问调整，等用户明确继续。不因用户说“做一个短片”就一次创建全部分镜与生成节点，也不把提问失败、跳过或沉默当作确认。
 
-默认从本次完整剧本生成角色、场景、道具资产，再拆为多镜头片段；一片段对应一份视频提示词和一个视频节点，资产直接用于多参生成。写资产提示词前读取 [资产图规范](../script/references/assetGuide.md)，写视频提示词前读取 [片段制作指南](../script/references/productionGuide.md)，角色面部特写与正侧背完整三视图不能省成通用单张剧情图。
+默认从本次完整剧本生成角色、场景、道具资产，再拆为多镜头片段；一片段对应一份视频提示词和一个视频节点，资产直接用于多参生成。写资产图与视频提示词前，按已安装的 `workflow` 技能读取对应的格式规范（如 `references/methods/formatRules/assets.md`、`seedance.md`、`minimaxH3.md`），角色面部特写与正侧背完整三视图不能省成通用单张剧情图。
 
-文档内链接相对当前文件目录。跨技能的 `script` 规范按 `available_skills` 中实际 `location` 定位；依赖缺失时说明缺项，仅继续不依赖它的结构操作，不凭简介补造规范。
+文档内链接相对当前文件目录。跨技能的 `workflow` 规范通过 `skillOperator` 或 `available_skills` 实际目录定位；依赖缺失时说明缺项，仅继续不依赖它的结构操作，不凭简介补造规范。
 
 以下写法表示“工具名（参数对象）”。直接调用对应工具，不额外包一层 `{ name, args }`；只有 `nodeTools` 自身含有 `name` 和 `args` 参数。
 
 ## 读取画布
 
-五个读取工具都支持可选 `canvasId`，用于确认当前激活画布，不能用它读取未激活的画布。每次响应最多 64 KiB，不提供全图快照：
+五个读取工具都支持可选 `canvasId`，指定后可直接读取工作区内的后台画布而无需切换显示界面；省略时读取本轮绑定的画布。每次响应最多 64 KiB，不提供全图快照：
 
 | 工具 | 参数与返回 |
 | --- | --- |
@@ -89,7 +89,8 @@ metadata:
 
 - `position` 使用画布坐标，不是屏幕像素坐标；`x`、`y` 必须是有限数字。开启网格吸附时，新增和移动的位置会按网格取整，以返回的 `node.position` 为准。
 - 节点 `label` 去除首尾空白后为 1–200 个字符。
-- `addNode` 与 `addNodes` 只接受当前 `availableNodeTypes` 中的类型，不接受任意 `data` 或自定义节点 ID。需要填写内容或设置节点参数时使用已注册的节点函数。
+- `addNode` 与 `addNodes` 只接受当前 `availableNodeTypes` 中的类型，不接受任意 `data` 或自定义节点 ID；新建节点默认尺寸为 `440×272`。需要填写内容或设置节点参数时使用已注册的节点函数。
+- 当前常见内置节点包括：文本（`remote-textNode`）、统一图片生成（`remote-imageGenerationNode`，整合素材导入、局部重绘与 ComfyUI MJ 双采）、统一视频生成（`remote-videoGenerationNode`，整合素材导入、多模式生视频与多片段重拍）、统一语音生成（`remote-audioGenerationNode`，整合音频导入、云端音频与本地 Breeze-TTS-2 音色设计/克隆/替换，取代默认隐藏的旧 `audioNode`/`voiceGenerationNode`）、自由画布（`remote-freeCanvasNode`）、老照片修复（`remote-oldPhotoRestoreNode`）、SeedVR2 3B 图片放大（`remote-seedvr2ImageUpscaleNode`）、SeedVR2 3B 视频放大（`remote-seedvr2VideoUpscaleNode`）与 3D 白模预演（`remote-trumanMap`）。实际可用类型仍以 `getCanvas({ include: ["nodeTypes"] })` 为准。
 - `addNodes` 每批 1–64 项，`batchNodeTools` 每批 1–32 项；上述移动、重命名、删除、连接操作每批 1–64 项，单项也使用数组参数。任一项校验失败则整批不执行；执行期间的异常不代表已产生的副作用自动回滚，恢复前仍需回读。
 - `arrangeCanvas` 的 `spacing` 取 16–640 的画布坐标值；`nodeIds` 最多 200 项，只接受顶层节点作为排列单元，传入子节点 ID 会自动归到其顶层父节点，节点不存在或没有顶层父节点时报错。
 - 工具顶层参数采用严格对象校验，不传未声明字段。`nodeTools.args` 与 `batchNodeTools.calls[].args` 还要满足具体节点函数的参数定义。
@@ -113,8 +114,8 @@ metadata:
 - `nodeId` 与 `name` 必须来自同一项函数清单；`name` 保留完整 `node:` 前缀。
 - 按该项 `parameters` 的 JSON Schema 构造 `args`，遵守必填字段、枚举与数据结构；无参数函数也传 `{}`。
 - 不假定所有节点都有同一组函数，例如设置提示词、导入素材、生成媒体等能力必须以该节点实际注册内容为准。
-- 需要核对或修改生成配置时，若清单提供 `node:getConfig`，通过它读取当前配置和可用模型能力；需要变更的选项使用 `node:setConfig` 按实际参数说明修改，再核对返回结果。配置修改不触发生成；用户已确认的有效设置继续沿用，不因普通编辑任务重新选模型。
-- 图片或视频生成前展示实际模型、对象与数量、规格、提示词、参考及费用，等待用户明确批准算力消耗方案；报价未知就说明未知。单张、小样、追加、重生成和可能收费的重试都受授权范围约束，具体批次可一次确认。使用可用的 `askUser`，没有该工具时文字提问等待答复；未回答不能触发生成。未指定供应商时默认按工具返回顺序选择实际可用且满足需求的 Toonflow 模型，用户明确指定或已确认的选择优先，不能把节点自动默认值当成用户选择；没有适用的 Toonflow 模型时先说明并确认替代供应商或模型。
+- 需要核对或修改生成配置时，若清单提供 `node:getConfig`，通过它读取当前配置、可用模型能力与参考兼容性（图片节点从 `visibleModels` 中选型，视频与音频节点直接从返回的已过滤 `models` 中选型）；需要变更的选项使用 `node:setConfig` 按实际参数说明修改，再核对返回结果。注意 ComfyUI 本地视频分辨率使用 `0.1MP`–`1MP` 百万像素档位（默认 `0.9MP`），无图参考且支持的 ComfyUI 文生图模型可设 `mjStyle: true`，统一语音节点可通过 `voiceMode` 在 `cloud`/`design`/`clone`/`convert` 间切换。配置修改不触发生成；用户已确认的有效设置继续沿用，不因普通编辑任务重新选模型。
+- 图片、视频或音频生成前展示实际模型/渠道（如豆包/Dola、Muse、ComfyUI 本地、本地 TTS 或云端 API）、对象与数量、规格、提示词、参考及费用/额度说明，等待用户明确批准后再触发生成；报价未知就说明未知，本地 ComfyUI 与本地 TTS 运行于本机无云端计费但仍需用户确认触发。单张、小样、追加、重生成和重试都受授权范围约束，具体批次可一次确认。使用可用的 `askUser`，没有该工具时文字提问等待答复；未回答不能触发生成。用户明确指定或已确认的模型优先；未指定时根据任务需求从当前可用且兼容的渠道模型中提出建议并确认，不能把节点自动默认值当成用户选择。
 - 返回值由节点函数决定；无返回值时为 `null`。五个画布读取工具的 64 KiB 上限不适用于 `nodeTools` 业务函数执行结果。执行成功不自动代表媒体生成成功，须检查返回内容及最新节点状态。
 - 新建节点后可立即用返回的节点 ID 查询 `getNodeTools` 并调用，不必结束当前轮对话。
 - 对一批节点执行同一操作时用 `batchNodeTools({ calls: [{ nodeId, name, args }] })`，每批 1–32 项，不要对每个节点重复调用 `nodeTools`。每项的 `nodeId`、`name`、`args` 要求与 `nodeTools` 完全相同，仍须先读 `getNodeTools` 的 `parameters` 再填写，不猜测函数名或参数。`stopOnError` 默认 `true`，任一项失败即停止并整体报错，不产生部分结果；设为 `false` 时继续执行其余调用，`results` 中每项含 `nodeId`、`name` 以及 `result` 或 `error`，并返回 `callCount` 与 `failedCount`。

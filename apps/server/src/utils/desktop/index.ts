@@ -6,9 +6,11 @@ import type { DesktopRuntime, desktopUpdateAttempt, updateSnapshot } from "@/typ
 import { msg, translateError, translateMessage } from "@/lib/i18n";
 import { messageError } from "@toonflow/i18n/errors";
 
+const githubRepo = "tangyin051212-droid/Super-Agent-TV";
+const githubReleasesUrl = `https://github.com/${githubRepo}/releases/latest`;
+const githubLatestReleaseApiUrl = `https://api.github.com/repos/${githubRepo}/releases/latest`;
 const updateBaseUrls = {
-  official: "https://api.toonflow.net/web/version/desktopUpdates",
-  github: "https://github.com/HBAI-Ltd/Toonflow-app/releases/latest/download",
+  github: `https://github.com/${githubRepo}/releases/latest/download`,
 };
 const updateRuntimeId = crypto.randomUUID();
 let cancelledUpdateAttempt: string | undefined;
@@ -61,8 +63,14 @@ function getInstallFailure(local: Awaited<ReturnType<DesktopRuntime["updater"]["
     currentVersion: local.version,
     currentHash: local.hash,
     message: translateMessage(message),
-    downloadUrl: "https://github.com/HBAI-Ltd/Toonflow-app/releases/latest",
+    downloadUrl: githubReleasesUrl,
   };
+}
+
+interface GithubReleaseCheck {
+  version: string;
+  updateAvailable: boolean;
+  releaseUrl: string;
 }
 
 interface DesktopState {
@@ -73,6 +81,7 @@ interface DesktopState {
   updateHandoffComplete?: boolean;
   updateError: string | Error;
   updateProgress?: updateSnapshot["updateProgress"];
+  githubReleaseCheck?: GithubReleaseCheck;
   checkedBaseUrl?: string;
   lastBaseUrl?: string;
 }
@@ -85,9 +94,75 @@ export function isValidUpdateUrl(value: unknown): value is string {
 
 function getUpdateBaseUrl(): string {
   const settings = conf.get("settings", {});
-  if (settings.desktopUpdateSource === "github") return updateBaseUrls.github;
   if (settings.desktopUpdateSource === "custom" && isValidUpdateUrl(settings.desktopUpdateCustomUrl)) return settings.desktopUpdateCustomUrl;
-  return updateBaseUrls.official;
+  return updateBaseUrls.github;
+}
+
+function parseReleaseSemver(rawTag: string): string | null {
+  const match = rawTag.trim().match(/^v?(\d+\.\d+\.\d+)(?:[-+].*)?$/i);
+  return match?.[1] ?? null;
+}
+
+async function checkGithubLatestRelease(localVersion: string): Promise<GithubReleaseCheck> {
+  let apiError: Error | undefined;
+  try {
+    const response = await fetch(githubLatestReleaseApiUrl, {
+      headers: { Accept: "application/vnd.github+json", "User-Agent": "Super-Agent-TV" },
+      signal: AbortSignal.timeout(15000),
+    });
+    if (response.status === 404) {
+      return { version: localVersion, updateAvailable: false, releaseUrl: githubReleasesUrl };
+    }
+    if (response.ok) {
+      const data = await response.json() as { tag_name?: unknown; html_url?: unknown };
+      const releaseUrl = typeof data.html_url === "string" && data.html_url.startsWith("https://github.com/") ? data.html_url : githubReleasesUrl;
+      const remoteVersion = typeof data.tag_name === "string" ? parseReleaseSemver(data.tag_name) : null;
+      if (!remoteVersion) return { version: localVersion, updateAvailable: false, releaseUrl };
+      return {
+        version: remoteVersion,
+        updateAvailable: Bun.semver.order(remoteVersion, localVersion) > 0,
+        releaseUrl,
+      };
+    }
+    apiError = new Error(`GitHub API HTTP ${response.status}`);
+  } catch (error) {
+    apiError = error instanceof Error ? error : new Error(String(error));
+  }
+
+  // 回退：通过 GitHub releases/latest 跳转头解析最新版本号，不受未认证 API 频次限制。
+  try {
+    const response = await fetch(githubReleasesUrl, {
+      method: "HEAD",
+      redirect: "manual",
+      headers: { "User-Agent": "Super-Agent-TV" },
+      signal: AbortSignal.timeout(15000),
+    });
+    if (response.status === 404) {
+      return { version: localVersion, updateAvailable: false, releaseUrl: githubReleasesUrl };
+    }
+    const location = response.headers.get("location") ?? "";
+    if (location) {
+      const tagMatch = location.match(/\/releases\/tag\/([^/?#]+)/i);
+      if (tagMatch?.[1]) {
+        const remoteVersion = parseReleaseSemver(decodeURIComponent(tagMatch[1]));
+        if (remoteVersion) {
+          const releaseUrl = location.startsWith("https://github.com/") ? location : githubReleasesUrl;
+          return {
+            version: remoteVersion,
+            updateAvailable: Bun.semver.order(remoteVersion, localVersion) > 0,
+            releaseUrl,
+          };
+        }
+      }
+      if (/\/releases\/?$/i.test(location)) {
+        return { version: localVersion, updateAvailable: false, releaseUrl: githubReleasesUrl };
+      }
+    }
+  } catch {
+    // 两种方式均无法访问 GitHub 时统一给出联网错误提示。
+  }
+
+  throw new Error("无法连接 GitHub 仓库检查更新，请检查网络连接后重试", { cause: apiError });
 }
 
 async function withUpdateSource<T>(updater: DesktopRuntime["updater"], updateBaseUrl: string, run: () => Promise<T>) {
@@ -145,23 +220,27 @@ export async function getDesktopUpdate(req: Request): Promise<updateSnapshot> {
   const update = updater.updateInfo();
   const updateBaseUrl = getUpdateBaseUrl();
   const validUpdate = state.checkedBaseUrl === updateBaseUrl;
+  const githubCheck = validUpdate ? state.githubReleaseCheck : undefined;
   const applyError = state.applyingUpdate && state.updateHandoffComplete ? update?.error : undefined;
   const installFailure = getInstallFailure(local, applyError);
   if (applyError) state.applyingUpdate = false;
   // ACT: 安装失败跨重启保留，不被切换更新源或普通联网错误覆盖。
-  const error = installFailure?.message || (state.lastBaseUrl === updateBaseUrl ? state.updateError || (validUpdate ? update?.error || "" : "") : "") || update?.installError || "";
+  const error = installFailure?.message
+    || (state.lastBaseUrl === updateBaseUrl ? state.updateError || (validUpdate && !githubCheck ? update?.error || "" : "") : "")
+    || update?.installError || "";
   return {
     version, channel, hash,
-    latestVersion: validUpdate ? update?.version || "" : "",
-    latestHash: validUpdate ? update?.hash || "" : "",
+    latestVersion: githubCheck ? githubCheck.version : validUpdate ? update?.version || "" : "",
+    latestHash: githubCheck ? "" : validUpdate ? update?.hash || "" : "",
     error: translateError(error),
     installFailure,
-    updateAvailable: !installFailure && validUpdate && (update?.updateAvailable ?? false),
-    updateReady: !installFailure && validUpdate && (update?.updateReady ?? false),
+    updateAvailable: !installFailure && (githubCheck ? githubCheck.updateAvailable : validUpdate && (update?.updateAvailable ?? false)),
+    updateReady: !installFailure && !githubCheck && validUpdate && (update?.updateReady ?? false),
     updating: state.downloadingUpdate || state.applyingUpdate,
-    canUpdate: typeof updater.downloadUpdate === "function" && typeof updater.applyUpdate === "function",
+    canUpdate: !githubCheck && typeof updater.downloadUpdate === "function" && typeof updater.applyUpdate === "function",
+    releaseUrl: githubCheck?.releaseUrl || githubReleasesUrl,
     usesSystemInstaller: updater.usesSystemInstaller,
-    updateProgress: state.downloadingUpdate && validUpdate ? update?.updateProgress ?? state.updateProgress : undefined,
+    updateProgress: state.downloadingUpdate && validUpdate && !githubCheck ? update?.updateProgress ?? state.updateProgress : undefined,
   };
 }
 
@@ -172,15 +251,26 @@ export async function checkDesktopUpdate(req: Request): Promise<void> {
     throw Object.assign(new Error("更新操作正在执行，请稍后再试。"), { status: 409 });
   state.checkingUpdate = true;
   state.updateError = "";
+  state.githubReleaseCheck = undefined;
   const updateBaseUrl = getUpdateBaseUrl();
   state.checkedBaseUrl = undefined;
   state.lastBaseUrl = updateBaseUrl;
   try {
-    state.updateError = (await withUpdateSource(updater, updateBaseUrl, () => updater.checkForUpdate())).error || "";
-    if (!state.updateError) {
+    const local = await updater.getLocalInfo();
+    const manifestError = (await withUpdateSource(updater, updateBaseUrl, () => updater.checkForUpdate())).error || "";
+    if (!manifestError) {
       await assertUpdateVersion(updater, state);
       state.checkedBaseUrl = updateBaseUrl;
+      return;
     }
+    if (updateBaseUrl === updateBaseUrls.github && local.channel !== "dev") {
+      // GitHub Release 仅发布安装包而无增量清单时，直接通过 GitHub Releases 检测新版本。
+      state.githubReleaseCheck = await checkGithubLatestRelease(local.version);
+      state.checkedBaseUrl = updateBaseUrl;
+      state.updateError = "";
+      return;
+    }
+    state.updateError = manifestError;
   } catch (error) {
     state.updateError = error instanceof Error ? error : String(error);
   } finally {

@@ -194,47 +194,11 @@ const homeAdvertisement = z.object({
 });
 
 export class Toonflow implements Channel {
-  private async request<T>(params: {
+  private async request<T>(_params: {
     path: string; method: "GET" | "POST"; data?: unknown; token?: string; signal?: AbortSignal; timeout?: number; sensitiveValues?: string[]; cache?: "no-store";
   }): Promise<T> {
-    const timeout = AbortSignal.timeout(params.timeout ?? 20000);
-    const signal = params.signal ? AbortSignal.any([params.signal, timeout]) : timeout;
-    let response: Response | undefined;
-    let body: { code?: unknown; data?: unknown; message?: unknown } | null;
-    try {
-      response = await fetch("https://api.toonflow.net" + params.path, {
-        method: params.method,
-        signal,
-        redirect: "error",
-        ...(params.cache ? { cache: params.cache } : {}),
-        headers: {
-          Accept: "application/json",
-          ...(params.data !== undefined ? { "Content-Type": "application/json" } : {}),
-          ...(params.token ? { Authorization: "Bearer " + params.token } : {}),
-        },
-        ...(params.data !== undefined ? { body: JSON.stringify(params.data) } : {}),
-      });
-      body = await response.json() as typeof body;
-    } catch {
-      if (params.signal?.aborted) fail("请求已取消", 499);
-      if (timeout.aborted) fail("Toonflow 请求超时，请重试", 504);
-      if (response && !response.ok) fail(t`Toonflow 请求失败（HTTP ${response.status}）`, response.status >= 400 && response.status <= 599 ? response.status : 502);
-      fail(response ? "Toonflow 响应格式不正确" : "Toonflow 请求失败，请检查网络连接", 502);
-    }
-    if (params.signal?.aborted) fail("请求已取消", 499);
-    if (!response.ok || body?.code !== 200) {
-      const status = !response.ok ? response.status : body?.code;
-      let message = typeof body?.message === "string" && body.message.trim() ? body.message : "Toonflow 请求失败";
-      const input = params.data as Record<string, unknown> | null | undefined;
-      const verify = input?.verify as Record<string, unknown> | null | undefined;
-      for (const secret of [...(params.sensitiveValues ?? []), params.token, input?.key, input?.code, input?.password, input?.newPassword, input?.confirmPassword, input?.captcha,
-        input?.originalCaptcha, input?.verificationCode, verify?.ticket, verify?.randstr]) {
-        if (typeof secret === "string" && secret) message = message.replaceAll(secret, "••••••");
-      }
-      message = message.replace(/(Bearer\s+)[^\s"'<>]+/gi, "$1••••••").slice(0, 1000);
-      fail(message, typeof status === "number" && Number.isInteger(status) && status >= 400 && status <= 599 ? status : 502);
-    }
-    return body.data as T;
+    // Super-Agent-TV 已移除原云端服务器依赖，仅保留纯本地能力与 GitHub 更新检查。
+    fail("已断开原云端服务器连接", 503);
   }
 
   async getCaptcha(options?: RequestOptions): Promise<Captcha> {
@@ -834,11 +798,8 @@ export class Toonflow implements Channel {
     return download;
   }
 
-  async getSponsorList(options?: RequestOptions): Promise<Sponsor[]> {
-    const sponsors = await this.request<Sponsor[]>({ method: "POST", path: "/web/sponsor/getSponsorList", data: null, signal: options?.signal });
-    if (!Array.isArray(sponsors) || sponsors.some(item => !item || !Number.isSafeInteger(item.id) || item.id < 1
-      || typeof item.name !== "string" || typeof item.logoUrl !== "string" || typeof item.readme !== "string")) fail("赞助商响应格式不正确", 502);
-    return sponsors;
+  async getSponsorList(_options?: RequestOptions): Promise<Sponsor[]> {
+    return [];
   }
 
   async getExploreUploadSignature(params: ExploreUploadSignatureParams, options: AuthenticatedOptions): Promise<ExploreUploadSignature> {
@@ -861,31 +822,7 @@ export class Toonflow implements Channel {
     return data;
   }
 
-  async getAdvertisements(options?: RequestOptions): Promise<HomeAdvertisements> {
-    const data = await this.request<{ banner: unknown; banners?: unknown; bannerMode?: unknown; bannerInterval?: unknown; sidebar: unknown }>({
-      method: "POST", path: "/web/toonflow/home/getAdvertisements", signal: options?.signal,
-    });
-    if (!data || typeof data !== "object" || Array.isArray(data)) fail("首页广告响应格式不正确", 502);
-    const now = Date.now();
-    function parseAdvertisement(value: unknown, requireImage = false): HomeAdvertisement | null {
-      const parsed = homeAdvertisement.safeParse(value);
-      if (!parsed.success) return null;
-      const advertisement = parsed.data;
-      if (advertisement.endsAt && advertisement.endsAt <= now) return null;
-      if ((requireImage || advertisement.appearance?.mode === "image") && !advertisement.imageUrl) return null;
-      return advertisement;
-    }
-    // ACT: 新接口的空数组表示明确清空；只有旧接口缺少 banners 时才回退单条。
-    if (data.banners !== undefined && !Array.isArray(data.banners)) fail("顶部横幅响应格式不正确", 502);
-    const banners = (Array.isArray(data.banners) ? data.banners : [data.banner])
-      .slice(0, 10).map(item => parseAdvertisement(item)).filter((item): item is HomeAdvertisement => item !== null);
-    const sidebar = Array.isArray(data.sidebar) ? data.sidebar : [data.sidebar];
-    return {
-      banner: banners[0] ?? null,
-      banners,
-      bannerMode: data.bannerMode === "stack" ? "stack" : "carousel",
-      bannerInterval: typeof data.bannerInterval === "number" && Number.isInteger(data.bannerInterval) && data.bannerInterval >= 2 && data.bannerInterval <= 60 ? data.bannerInterval : 5,
-      sidebar: sidebar.slice(0, 10).map(item => parseAdvertisement(item, true)).filter((item): item is HomeAdvertisement => item !== null),
-    };
+  async getAdvertisements(_options?: RequestOptions): Promise<HomeAdvertisements> {
+    return { banner: null, banners: [], bannerMode: "carousel", bannerInterval: 5, sidebar: [] };
   }
 }

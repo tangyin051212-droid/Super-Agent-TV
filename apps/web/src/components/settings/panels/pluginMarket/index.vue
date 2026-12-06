@@ -7,11 +7,6 @@
             {{ label }}
           </button>
         </nav>
-        <div class="marketLinks">
-          <el-button tag="a" href="https://qcn7xdsqgc4z.feishu.cn/docx/KNBNd9naqolsy6xjAOCcEAkqnRd" target="_blank" rel="noopener noreferrer" size="small" text :icon="IconBook">
-            开发者文档
-          </el-button>
-        </div>
       </div>
       <div v-if="isMarketTab || activeTab === 'installed'" class="marketControls">
         <form class="marketSearch" role="search" @submit.prevent="applySearch">

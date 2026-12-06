@@ -1,9 +1,12 @@
 import { getLocale, t, validationOptions } from "@/lib/i18n";
 import { z } from "zod";
 import { toolNameSchema } from "@toonflow/tools-scaffold/runtime";
+import { automationCommandSchema } from "@/agent/runtime/schedule";
 import { addMediaProvider, mediaModelsSchema, mediaProviderFileSchema, validateMediaProviderSource } from "@/utils/media/provider";
 import { getAppRequestHeaders, getMcpRuntime } from "@/utils/mcp/runtime";
+import { extNameSchema } from "@/utils/plugins/ext";
 import { installNode, installRemotePlugin, installSkill, installTool } from "@/utils/plugins/install";
+import { teamNamePattern } from "@/utils/teams";
 
 const maxBytes = 20 * 1024 * 1024;
 const directory = z.string().min(1).max(4096);
@@ -22,14 +25,44 @@ const sourceFields = {
 const sourceRequired = (value: { fileName?: string; source?: string; url?: string }) =>
   value.url ? value.source === undefined : value.fileName !== undefined && value.source !== undefined;
 
+const ttsSamplingFields = {
+  cfgScale: z.number().min(0).max(10).optional(),
+  seed: z.int().min(0).max(2147483647).optional(),
+  temperature: z.number().min(0).max(5).optional(),
+  topK: z.int().min(0).max(10000).optional(),
+  topP: z.number().min(0).max(1).optional(),
+  repetitionPenalty: z.number().min(0).max(5).optional(),
+  splitChars: z.int().min(0).max(100000).optional(),
+  maxNewTokens: z.int().min(0).max(100000).optional(),
+};
+const audioMimeType = z.string().regex(/^audio\/[a-zA-Z0-9.+-]+$/);
+const accountId = z.string().min(1).max(120);
+
+function summarizeComfyStatus(data: unknown) {
+  if (!data || typeof data !== "object" || Array.isArray(data)) return data;
+  const record = data as Record<string, unknown>;
+  if (!Array.isArray(record.workflows)) return data;
+  // ACT: 剥离庞大的 ComfyUI graph/prompt 节点图，仅保留工作流元数据与能力摘要，避免撑爆 Agent 上下文。
+  return {
+    ...record,
+    workflows: record.workflows.map(item => {
+      if (!item || typeof item !== "object" || Array.isArray(item)) return item;
+      const { graph: _graph, prompt: _prompt, ...summary } = item as Record<string, unknown>;
+      return summary;
+    }),
+  };
+}
+
 export const appOperations: {
   name: string;
   description: string;
   method: "GET" | "POST" | "PUT" | "PATCH" | "DELETE";
   path: string;
   parameters: z.ZodType;
+  injectDirectory?: boolean;
   installType?: "node" | "tool" | "skill" | "provider";
-  refresh?: { type: "node" | "tool" | "skill" | "provider"; nameField?: string };
+  refresh?: { type: "node" | "tool" | "skill" | "provider" | "ext" | "agent"; nameField?: string };
+  transformResult?: (data: unknown) => unknown;
 }[] = [
   {
     name: "listNodes", description: "列出已安装节点的元数据、说明和启用状态。", method: "GET", path: "/api/nodes/get", parameters: z.strictObject({}),
@@ -130,16 +163,184 @@ export const appOperations: {
     name: "saveAsset", description: "以 base64 上传不超过 20 MB 的文件到全局素材库；不覆盖已有文件，父文件夹须存在。", method: "PUT", path: "/api/assets/save", parameters: z.strictObject({ path, base64 }),
   },
   {
-    name: "listAgentSessions", description: "列出目标工作区的内置 Agent 历史对话。directory 由 target.directory 注入。", method: "GET", path: "/api/agent/list", parameters: z.strictObject({ directory }),
+    name: "listAgentSessions", description: "列出目标工作区的内置 Agent 历史对话。directory 由 target.directory 注入。", method: "GET", path: "/api/agent/list", injectDirectory: true, parameters: z.strictObject({ directory }),
   },
   {
-    name: "createAgentSession", description: "在目标工作区创建新的内置 Agent 对话，不启动生成。directory 由 target.directory 注入。", method: "POST", path: "/api/agent/create", parameters: z.strictObject({ directory }),
+    name: "createAgentSession", description: "在目标工作区创建新的内置 Agent 对话，不启动生成。directory 由 target.directory 注入。", method: "POST", path: "/api/agent/create", injectDirectory: true, parameters: z.strictObject({ directory }),
   },
   {
-    name: "getAgentSession", description: "读取内置 Agent 对话历史，sessionFile 来自 listAgentSessions。directory 由 target.directory 注入。", method: "GET", path: "/api/agent/get", parameters: z.strictObject({ directory, sessionFile }),
+    name: "getAgentSession", description: "读取内置 Agent 对话历史，sessionFile 来自 listAgentSessions。directory 由 target.directory 注入。", method: "GET", path: "/api/agent/get", injectDirectory: true, parameters: z.strictObject({ directory, sessionFile }),
   },
   {
-    name: "renameAgentSession", description: "修改内置 Agent 对话名称；directory 由 target.directory 注入。", method: "PATCH", path: "/api/agent/rename", parameters: z.strictObject({ directory, sessionFile, name: z.string().trim().min(1).max(80) }),
+    name: "renameAgentSession", description: "修改内置 Agent 对话名称；directory 由 target.directory 注入。", method: "PATCH", path: "/api/agent/rename", injectDirectory: true, parameters: z.strictObject({ directory, sessionFile, name: z.string().trim().min(1).max(80) }),
+  },
+  {
+    name: "listAutomations", description: "列出目标工作区的内置 Agent 定时/自动化任务。directory 由 target.directory 注入。", method: "GET", path: "/api/agent/automations/list", injectDirectory: true, parameters: z.strictObject({ directory }),
+  },
+  {
+    name: "updateAutomation", description: "创建、保存、立即运行、暂停、恢复、取消或删除目标工作区的自动化任务。directory 由 target.directory 注入。", method: "POST", path: "/api/agent/automations/update", injectDirectory: true,
+    parameters: z.strictObject({ directory, command: automationCommandSchema }),
+  },
+  {
+    name: "listAiModels", description: "列出当前已配置的语言模型目录（providerId、modelId、上下文与推理能力），供 runAgent 或文本节点选择。", method: "GET", path: "/api/ai/models", parameters: z.strictObject({}),
+  },
+  {
+    name: "listMediaModels", description: "列出当前实时可用的全部媒体模型（涵盖 ComfyUI 本地工作流、豆包/Dola、Muse 及已配置云端供应商），含参考模式、分辨率/比例与时长能力。", method: "GET", path: "/api/ai/media/models", parameters: z.strictObject({}),
+  },
+  {
+    name: "listWorkspaceDirectories", description: "浏览默认工作区或本机绝对路径下的子文件夹，返回目录列表、workspaceRoot 与快捷位置。", method: "GET", path: "/api/workspaces/list",
+    parameters: z.strictObject({ path: z.string().max(4096).optional(), absolutePath: z.string().max(4096).optional() }),
+  },
+  {
+    name: "inspectProjects", description: "批量检查项目目录是否存在、画布数量、是否含资产目录、更新时间以及是否允许删除目录。", method: "POST", path: "/api/workspaces/inspect",
+    parameters: z.strictObject({ directories: z.array(directory).min(1).max(500) }),
+  },
+  {
+    name: "removeProject", description: "删除受安全策略允许的磁盘项目文件夹（系统/数据/个人/根目录受保护拒绝删除）；仅在用户明确要求删除磁盘目录时调用。", method: "DELETE", path: "/api/workspaces/remove",
+    parameters: z.strictObject({ directory }),
+  },
+  {
+    name: "getComfyStatus", description: "检查本地 ComfyUI 服务在线状态、配置目录、已识别模型、区域编辑模型及工作流摘要列表（不含原始节点图）。", method: "GET", path: "/api/comfy/status",
+    parameters: z.strictObject({ catalog: z.literal("region").optional() }),
+    transformResult: summarizeComfyStatus,
+  },
+  {
+    name: "saveComfySettings", description: "保存本地 ComfyUI 服务地址（baseUrl）及根目录、工作流目录、输出目录配置，并刷新页面模型列表。", method: "PUT", path: "/api/comfy/save",
+    parameters: z.strictObject({
+      baseUrl: z.string().trim().min(1).max(2048).optional(),
+      root: z.string().trim().min(1).max(4096).optional(),
+      workflowsDir: z.string().trim().min(1).max(4096).optional(),
+      outputDir: z.string().trim().min(1).max(4096).optional(),
+    }),
+    refresh: { type: "provider" },
+  },
+  {
+    name: "getDoubaoStatus", description: "查询内置豆包 / Dola 渠道的账号池状态（脱敏）、free/vip 订阅分层、模型可用性、冷却状态与并发运行配置。", method: "GET", path: "/api/doubao/status", parameters: z.strictObject({}),
+  },
+  {
+    name: "saveDoubaoConfig", description: "更新内置豆包 / Dola 渠道的并发数、图片/视频超时、浏览器路径或首选平台（auto/doubao/dola）。", method: "PUT", path: "/api/doubao/config/save",
+    parameters: z.strictObject({
+      chromiumPath: z.string().max(1024).optional(),
+      concurrency: z.number().int().min(1).max(16).optional(),
+      imageTimeoutSec: z.number().int().min(60).max(1200).optional(),
+      videoTimeoutSec: z.number().int().min(120).max(1800).optional(),
+      preferPlatform: z.enum(["auto", "doubao", "dola"]).optional(),
+    }),
+  },
+  {
+    name: "testDoubaoAccount", description: "检测指定豆包 / Dola 账号的连通性及 VIP 视频模型（Seedance 2.5/2.5 Flash/2.0）可用性。", method: "POST", path: "/api/doubao/accounts/test",
+    parameters: z.strictObject({ id: accountId }),
+  },
+  {
+    name: "clearDoubaoCooldown", description: "重置指定豆包 / Dola 账号的冷却与异常状态。", method: "POST", path: "/api/doubao/accounts/clearCooldown",
+    parameters: z.strictObject({ id: accountId }),
+  },
+  {
+    name: "getMuseStatus", description: "查询内置 Muse 渠道的账号池状态（脱敏）、额度统计、保活状态与运行配置。", method: "GET", path: "/api/muse/status", parameters: z.strictObject({}),
+  },
+  {
+    name: "saveMuseConfig", description: "更新内置 Muse 渠道的并发数、超时、浏览器路径及自动保活配置。", method: "PUT", path: "/api/muse/config/save",
+    parameters: z.strictObject({
+      chromiumPath: z.string().max(1024).optional(),
+      concurrency: z.number().int().min(1).max(16).optional(),
+      imageTimeoutSec: z.number().int().min(60).max(1200).optional(),
+      videoTimeoutSec: z.number().int().min(60).max(1800).optional(),
+      keepaliveEnabled: z.boolean().optional(),
+      keepaliveDisabledAccounts: z.boolean().optional(),
+    }),
+  },
+  {
+    name: "testMuseAccount", description: "检测指定 Muse 账号的登录态与可用性。", method: "POST", path: "/api/muse/accounts/test",
+    parameters: z.strictObject({ id: accountId }),
+  },
+  {
+    name: "getMuseQuota", description: "查询指定 Muse 账号的当前额度信息。", method: "POST", path: "/api/muse/accounts/quota",
+    parameters: z.strictObject({ id: accountId }),
+  },
+  {
+    name: "runMuseKeepalive", description: "手动触发 Muse 账号保活检查，可指定单个 accountId 及是否唤醒 VM。", method: "POST", path: "/api/muse/keepalive",
+    parameters: z.strictObject({ accountId: accountId.optional(), wakeVm: z.boolean().optional() }),
+  },
+  {
+    name: "getTtsStatus", description: "查询本地语音合成服务（Breeze-TTS-2）的健康状态、端口地址及模型/音色目录配置。", method: "GET", path: "/api/tts/status", parameters: z.strictObject({}),
+  },
+  {
+    name: "saveTtsSettings", description: "更新本地语音合成服务（Breeze-TTS-2）的地址、可执行路径、模型路径、音色目录或自动启动配置。", method: "PUT", path: "/api/tts/save",
+    parameters: z.strictObject({
+      baseUrl: z.string().trim().min(1).max(2048).optional(),
+      serverPath: z.string().trim().min(1).max(4096).optional(),
+      modelPath: z.string().trim().min(1).max(4096).optional(),
+      voicesDir: z.string().trim().min(1).max(4096).optional(),
+      autoStart: z.boolean().optional(),
+    }),
+  },
+  {
+    name: "listTtsVoices", description: "列出本地 Breeze-TTS-2 已保存的音色库（含 voiceId、描述与参考文本）。", method: "GET", path: "/api/tts/voices/list", parameters: z.strictObject({}),
+  },
+  {
+    name: "speakTts", description: "调用本地 Breeze-TTS-2 将文本合成为 WAV 写入工作区（支持音色设计 instruction、已保存音色 voiceId 或参考音频克隆 reference+mimeType+refText）。directory 由 target.directory 注入。", method: "POST", path: "/api/tts/speak", injectDirectory: true,
+    parameters: z.strictObject({
+      directory,
+      output: path,
+      text: z.string().trim().min(1).max(200000),
+      instruction: z.string().max(4096).optional(),
+      voiceId: z.string().min(1).max(64).optional(),
+      reference: path.optional(),
+      mimeType: audioMimeType.optional(),
+      refText: z.string().max(20000).optional(),
+      ...ttsSamplingFields,
+    }),
+  },
+  {
+    name: "convertTtsVoice", description: "调用本地 Breeze-TTS-2 对工作区内已有音频进行声音替换并保留原始节奏。directory 由 target.directory 注入。", method: "POST", path: "/api/tts/convert", injectDirectory: true,
+    parameters: z.strictObject({
+      directory,
+      source: path,
+      sourceMimeType: audioMimeType,
+      output: path,
+      voiceId: z.string().min(1).max(64).optional(),
+      reference: path.optional(),
+      refMimeType: audioMimeType.optional(),
+      refText: z.string().max(20000).optional(),
+      text: z.string().max(200000).optional(),
+      temperature: z.number().min(0).max(5).optional(),
+      topK: z.int().min(0).max(10000).optional(),
+      cfgScale: z.number().min(0).max(10).optional(),
+      keepAcoustic: z.int().min(0).max(15).optional(),
+      seed: z.int().min(0).max(2147483647).optional(),
+    }),
+  },
+  {
+    name: "saveTtsVoice", description: "将工作区内的参考音频及对应文本保存为本地 Breeze-TTS-2 可复用音色预设。directory 由 target.directory 注入。", method: "POST", path: "/api/tts/voices/save", injectDirectory: true,
+    parameters: z.strictObject({
+      directory,
+      name: z.string().trim().min(1).max(64).regex(/^[A-Za-z0-9_-]+$/, "音色名称只能使用字母、数字、短横线和下划线"),
+      reference: path,
+      mimeType: audioMimeType,
+      refText: z.string().trim().min(1).max(20000),
+      description: z.string().max(4096).optional(),
+    }),
+  },
+  {
+    name: "getLocalModelsStatus", description: "查询内置本地 ONNX 媒体模型（图像处理、视频插帧、音频处理等）的下载与就绪状态。", method: "GET", path: "/api/localModels/status", parameters: z.strictObject({}),
+  },
+  {
+    name: "setSkillEnabled", description: "启用或禁用指定全局技能（同时控制内置 Agent 与 MCP resources 的可见性）。", method: "PUT", path: "/api/skills/setEnabled",
+    parameters: z.strictObject({ name: skillName, enabled: z.boolean() }), refresh: { type: "skill", nameField: "name" },
+  },
+  {
+    name: "listExts", description: "列出已安装的文件扩展插件（如文档/图片/媒体/画布预览扩展）及其启用状态和配置。", method: "GET", path: "/api/ext/list", parameters: z.strictObject({}),
+  },
+  {
+    name: "setExtEnabled", description: "启用或禁用指定文件扩展插件。", method: "PUT", path: "/api/ext/setEnabled",
+    parameters: z.strictObject({ name: extNameSchema, enabled: z.boolean() }), refresh: { type: "ext", nameField: "name" },
+  },
+  {
+    name: "listAgentTeams", description: "列出已安装的 Agent 团队及 A2A 暴露状态。", method: "GET", path: "/api/agents/get", parameters: z.strictObject({}),
+  },
+  {
+    name: "setAgentTeamEnabled", description: "启用或禁用指定 Agent 团队。", method: "PUT", path: "/api/agents/setEnabled",
+    parameters: z.strictObject({ name: z.string().regex(teamNamePattern), enabled: z.boolean() }), refresh: { type: "agent", nameField: "name" },
   },
 ];
 
@@ -198,5 +399,6 @@ export async function runAppOperation(name: string, parameters: Record<string, u
   }
   const result = await response.json() as { code?: number; data?: unknown; message?: string };
   if (!response.ok || result.code !== 200) throw new Error(result.message || t`应用操作失败（${response.status}）`);
-  return result.data ?? null;
+  const data = result.data ?? null;
+  return operation.transformResult ? operation.transformResult(data) : data;
 }

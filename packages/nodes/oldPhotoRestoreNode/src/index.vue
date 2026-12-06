@@ -74,7 +74,7 @@ import { computed, onScopeDispose, ref, shallowRef, watch } from "vue";
 import { ElButton, ElCard, ElInput, ElMessage, ElOption, ElSelect } from "element-plus";
 import { IconArrowUp, IconFolder, IconPhotoSpark, IconPlayerStop, IconSparkles, IconTransfer, IconUpload } from "@tabler/icons-vue";
 import {
-  getNodeModelIdentity, nodeSkeleton, useNode as useNodeScaffold,
+  getNodeModelIdentity, nodeSkeleton, nodeTools, useNode as useNodeScaffold, z,
   type NodeHandle, type NodeMediaModel,
 } from "@toonflow/nodes-scaffold/runtime";
 import { useNodePersistence } from "@toonflow/nodes-scaffold/nodeDocument";
@@ -237,6 +237,115 @@ function resizeImage(event: Event) {
 }
 
 onScopeDispose(() => controller?.abort());
+
+const validOutputSizes = ["follow", "1K", "2K", "3K", "4K"] as const;
+
+function getConfig() {
+  return {
+    config: { outputSize: outputSize.value, prompt: prompt.value },
+    sizeOptions,
+    modelAvailable: !!restoreModel.value,
+    model: restoreModel.value ? { providerId: restoreModel.value.providerId, modelId: restoreModel.value.modelId, label: restoreModel.value.label } : null,
+    sourceImage: sourceImage.value ?? null,
+    outputImage: outputFile.value ?? null,
+  };
+}
+
+nodeTools.register({
+  name: "setImage",
+  description: "选择工作区内已有的图片文件作为老照片修复原图，path 使用工作区相对路径；不启动修复",
+  parameters: z.strictObject({
+    path: z.string().min(1).max(4096),
+    mimeType: z.string().regex(/^image\/[a-zA-Z0-9.+-]+$/),
+  }),
+  async execute({ path, mimeType }, { signal }) {
+    signal?.throwIfAborted();
+    if (busy.value) throw new Error("老照片正在处理，请稍后重试");
+    uploading.value = true;
+    try {
+      const content = await files.getWorkspaceFiles().read(path);
+      signal?.throwIfAborted();
+      if (!content.byteLength || content.byteLength > 100 * 1024 * 1024) throw new Error("图片不能为空且不能超过 100 MB");
+      data.value.source = { url: path, mimeType };
+      return { sourceImage: data.value.source };
+    } finally {
+      uploading.value = false;
+    }
+  },
+});
+
+nodeTools.register({
+  name: "getConfig",
+  description: "读取此老照片修复节点的输出尺寸（follow/1K/2K/3K/4K）、修复提示词、ComfyUI 老照片修复模型就绪状态以及原图/输出信息",
+  parameters: z.strictObject({}),
+  async execute(_args, { signal }) {
+    signal?.throwIfAborted();
+    await loadModels(signal);
+    signal?.throwIfAborted();
+    return getConfig();
+  },
+});
+
+nodeTools.register({
+  name: "setConfig",
+  description: "修改老照片修复的输出尺寸档位（follow 跟随原图，或 1K/2K/3K/4K）；不启动修复",
+  parameters: z.strictObject({ outputSize: z.enum(validOutputSizes) }),
+  execute({ outputSize: size }) {
+    if (busy.value) throw new Error("老照片正在处理，请稍后修改配置");
+    outputSize.value = size;
+    return getConfig();
+  },
+});
+
+nodeTools.register({
+  name: "setPrompt",
+  description: "修改老照片修复提示词；传 reset: true 可恢复默认上色与保真提示词；不启动修复",
+  parameters: z.strictObject({
+    prompt: z.string().optional(),
+    reset: z.boolean().optional(),
+  }).refine(args => args.reset === true || args.prompt !== undefined, "请提供 prompt 或设置 reset: true"),
+  execute(args) {
+    if (busy.value) throw new Error("老照片正在处理，请稍后修改提示词");
+    data.value.prompt = args.reset ? DEFAULT_RESTORE_PROMPT : args.prompt!;
+    return { prompt: prompt.value };
+  },
+});
+
+nodeTools.register({
+  name: "generateImage",
+  description: "启动 ComfyUI 老照片修复后台任务（使用当前原图、输出尺寸与提示词）；立即返回已开始，用 getGenerationStatus 查询结果、cancelGeneration 停止",
+  parameters: z.strictObject({}),
+  async execute(_args, { signal }) {
+    signal?.throwIfAborted();
+    if (busy.value) throw new Error("老照片正在处理，请等待完成");
+    const source = sourceImage.value;
+    if (!source) throw new Error("请先连接上游图片或通过 setImage 设置老照片");
+    if (!prompt.value.trim()) throw new Error("请填写老照片修复提示词");
+    if (!getPersistence?.()) throw new Error("画布尚未就绪，无法修复图片");
+    await loadModels(signal);
+    signal?.throwIfAborted();
+    const model = restoreModel.value;
+    if (!model) throw new Error("未找到 ComfyUI 老照片修复模型，请确认 ComfyUI 已启动且包含老照片修复工作流");
+    const runController = new AbortController();
+    controller = runController;
+    void generation.run(async directory => {
+      const results = await generation.generate("image", {
+        ...getNodeModelIdentity(model),
+        directory,
+        outputDirectory: files.nodeMediaOutputDirectory(id, "image"),
+        prompt: prompt.value.trim(),
+        images: [{ path: source.url, mimeType: source.mimeType }],
+        ...(outputSize.value !== "follow" ? { size: outputSize.value } : {}),
+      }, runController.signal);
+      const first = results[0];
+      if (!first) throw new Error("老照片修复未返回结果图片");
+      writeOutput({ url: first.path, mimeType: first.mimeType });
+    }).catch(error => showNodeError(error, "老照片修复失败")).finally(() => {
+      if (controller === runController) controller = undefined;
+    });
+    return { status: "generating", outputSize: outputSize.value };
+  },
+});
 </script>
 
 <style scoped lang="scss">

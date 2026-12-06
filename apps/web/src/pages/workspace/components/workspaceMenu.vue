@@ -2,16 +2,14 @@
   <div class="workspaceMenu">
     <el-card shadow="never" :bodyStyle="{ padding: '2px 4px' }">
       <div class="menuContent">
-        <span v-if="isWarmTheme" class="workspaceBrand" title="Toonflow · 暖暖的很贴心" aria-hidden="true">
+        <span v-if="isWarmTheme" class="workspaceBrand" title="Super-Agent-TV · 暖暖的很贴心" aria-hidden="true">
           <img class="workspaceLogo" :src="brandLogoUrl" alt="" />
         </span>
         <el-button class="toolButton" text aria-label="退出项目" title="退出项目" @click="exitVisible = true">
           <icon-logout :size="18" aria-hidden="true" />
         </el-button>
-        <el-button class="toolButton" text :aria-label="hasDesktopUpdate ? '设置，有新版本可用' : '设置'" title="设置" @click="emit('openSettings')">
-          <el-badge isDot :hidden="!hasDesktopUpdate">
-            <icon-settings :size="18" aria-hidden="true" />
-          </el-badge>
+        <el-button class="toolButton" text aria-label="设置" title="设置" @click="emit('openSettings')">
+          <icon-settings :size="18" aria-hidden="true" />
         </el-button>
       </div>
     </el-card>
@@ -30,7 +28,6 @@ import { ref } from "vue";
 import { useRouter } from "vue-router";
 import { IconLogout, IconSettings } from "@tabler/icons-vue";
 import { brandLogoUrl, isWarmTheme } from "@/lib/appearance";
-import { hasDesktopUpdate } from "@/stores/desktopUpdate";
 
 const emit = defineEmits<{ openSettings: [] }>();
 const router = useRouter();

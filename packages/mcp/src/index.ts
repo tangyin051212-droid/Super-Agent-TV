@@ -53,10 +53,10 @@ export function createMcpRouter(options: McpOptions) {
     const resources = options.resources;
     const server = new McpServer({ name: "toonflow", version: "0.0.0" }, {
       capabilities: { tools: { listChanged: false }, ...(resources ? { resources: { subscribe: false, listChanged: false } } : {}) },
-      instructions: "先调用 getAppState 获取连接和工作区；从 tools/list 读取当前工具参数。业务工具使用 {target: {connectionId, directory}, args: {...}}。画布与节点必须使用实时工具，禁止直接修改画布 JSON。"
-        + "项目与画布：createProject 新建项目目录并写入空白画布，openProject 打开已有项目，addCanvas 在当前项目内新建画布。"
-        + "搭建流程：addNodes 一次建全图，connectNodes 一次连完线，arrangeCanvas 自动布局（可指定 direction、spacing、nodeIds、fit），不要逐个 addNode，也不要手工计算坐标。"
-        + "批量操作：addNodes、deleteNodes、moveNodes、renameNodes、connectNodes、deleteEdges、batchNodeTools 均接受数组参数，多目标合并为一次调用；单项也用数组。"
+      instructions: "先调用 getAppState（参数必须为空对象 {}）获取连接、workspaceRoot 和工作区；从 tools/list 读取当前工具参数。业务工具使用 {target: {connectionId, directory, canvasId}, args: {...}}。画布与节点必须使用实时工具，禁止直接修改画布 JSON。"
+        + "项目与画布：createProject 新建项目目录并写入空白画布，openProject 打开已有项目，addCanvas 在当前项目内新建画布；项目巡检与删除、模型目录（listAiModels/listMediaModels）、ComfyUI/豆包/Muse/本地 TTS/本地模型、插件/扩展/技能/团队/自动化管理均通过 listAppOperations（支持 name/query 筛选）按需发现并用 appOperation 执行。"
+        + "搭建流程：getCanvas({include:['nodeTypes']}) 查可用节点（含统一图片/视频/语音节点、自由画布、老照片修复、SeedVR2 图片/视频放大、3D 白模预演等）→ addNodes 一次建全图 → getCanvasNodes 读真实端口 → connectNodes 一次连完线 → arrangeCanvas 自动布局（可指定 direction、spacing、nodeIds、fit），不要逐个 addNode，也不要手工计算坐标。"
+        + "批量操作：addNodes、deleteNodes、moveNodes、renameNodes、connectNodes、deleteEdges、batchNodeTools 均接受数组参数，多目标合并为一次调用；单项也用数组。媒体生成前先用 node:getConfig 核对 visibleModels 与规格（ComfyUI 本地视频使用 0.1MP–1MP 百万像素档位）。"
         + (resources ? "通过 resources/list 发现全局技能和附属资料，再以返回的 URI 调用 resources/read 读取最新内容。" : ""),
     });
     if (resources) {

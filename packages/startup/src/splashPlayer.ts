@@ -1,10 +1,96 @@
 import { dlopen, ptr } from "bun:ffi";
-import { readFileSync } from "@toonflow/file";
+import { existsSync, readFileSync } from "@toonflow/file";
 import { join, resolve } from "node:path";
+
+function createLogoBitmapPlayer(logoPath: string, width: number, height: number, pixels: Uint8Array) {
+  const raw = readFileSync(logoPath);
+  if (raw.byteLength < 8) throw new Error("启动图标数据无效");
+  const header = new DataView(raw.buffer, raw.byteOffset, 8);
+  const srcWidth = header.getUint32(0, true);
+  const srcHeight = header.getUint32(4, true);
+  if (!srcWidth || !srcHeight || raw.byteLength !== 8 + srcWidth * srcHeight * 4) throw new Error("启动图标尺寸不匹配");
+  const source = new Uint8Array(raw.buffer, raw.byteOffset + 8, srcWidth * srcHeight * 4);
+  let readyAt = Infinity;
+  let isClosed = false;
+  const readyDuration = 320;
+  const baseSize = Math.round(Math.min(width, height) * 0.78);
+
+  function draw(elapsedMs: number) {
+    if (isClosed) throw new Error("启动动画已关闭");
+    pixels.fill(0);
+    const readyElapsed = elapsedMs - readyAt;
+    let scaleFactor: number;
+    let opacity: number;
+    if (readyElapsed < 0) {
+      const phase = (elapsedMs % 1600) / 1600;
+      const wave = 0.5 - 0.5 * Math.cos(phase * Math.PI * 2);
+      scaleFactor = 0.94 + 0.06 * wave;
+      opacity = 0.84 + 0.16 * wave;
+    } else {
+      const progress = Math.min(1, readyElapsed / readyDuration);
+      scaleFactor = 1 + 0.06 * progress;
+      opacity = 1 - progress;
+    }
+    if (opacity > 0.002) {
+      const drawSize = Math.max(1, Math.round(baseSize * scaleFactor));
+      const offsetX = Math.round((width - drawSize) / 2);
+      const offsetY = Math.round((height - drawSize) / 2);
+      const minX = Math.max(0, offsetX);
+      const maxX = Math.min(width, offsetX + drawSize);
+      const minY = Math.max(0, offsetY);
+      const maxY = Math.min(height, offsetY + drawSize);
+      const scaleX = (srcWidth - 1) / Math.max(1, drawSize - 1);
+      const scaleY = (srcHeight - 1) / Math.max(1, drawSize - 1);
+      for (let y = minY; y < maxY; y++) {
+        const sy = (y - offsetY) * scaleY;
+        const y0 = Math.floor(sy);
+        const y1 = Math.min(srcHeight - 1, y0 + 1);
+        const fy = sy - y0;
+        const row0 = y0 * srcWidth;
+        const row1 = y1 * srcWidth;
+        const dstRow = y * width;
+        for (let x = minX; x < maxX; x++) {
+          const sx = (x - offsetX) * scaleX;
+          const x0 = Math.floor(sx);
+          const x1 = Math.min(srcWidth - 1, x0 + 1);
+          const fx = sx - x0;
+          const w00 = (1 - fx) * (1 - fy);
+          const w10 = fx * (1 - fy);
+          const w01 = (1 - fx) * fy;
+          const w11 = fx * fy;
+          const i00 = (row0 + x0) * 4;
+          const i10 = (row0 + x1) * 4;
+          const i01 = (row1 + x0) * 4;
+          const i11 = (row1 + x1) * 4;
+          const dst = (dstRow + x) * 4;
+          pixels[dst + 0] = Math.round((source[i00 + 0]! * w00 + source[i10 + 0]! * w10 + source[i01 + 0]! * w01 + source[i11 + 0]! * w11) * opacity);
+          pixels[dst + 1] = Math.round((source[i00 + 1]! * w00 + source[i10 + 1]! * w10 + source[i01 + 1]! * w01 + source[i11 + 1]! * w11) * opacity);
+          pixels[dst + 2] = Math.round((source[i00 + 2]! * w00 + source[i10 + 2]! * w10 + source[i01 + 2]! * w01 + source[i11 + 2]! * w11) * opacity);
+          pixels[dst + 3] = Math.round((source[i00 + 3]! * w00 + source[i10 + 3]! * w10 + source[i01 + 3]! * w01 + source[i11 + 3]! * w11) * opacity);
+        }
+      }
+    }
+    return readyElapsed >= readyDuration;
+  }
+
+  return {
+    pixels,
+    draw,
+    finish(elapsedMs: number) {
+      if (!isClosed && readyAt === Infinity) readyAt = elapsedMs;
+    },
+    close() {
+      isClosed = true;
+    },
+  };
+}
 
 export function createSplashPlayer(assetDir: string, width: number, height: number, pixels: Uint8Array) {
   if (!Number.isInteger(width) || !Number.isInteger(height) || width < 1 || height < 1 || width > 4096 || height > 4096) throw new Error("启动画面尺寸无效");
   if (pixels.byteLength !== width * height * 4) throw new Error("启动画布尺寸不匹配");
+  // ACT: 优先渲染预解码的 Super-Agent-TV 全彩透明图标，不依赖纯矢量 Lottie 显示旧品牌图案。
+  const logoBitmapPath = join(assetDir, "startupLogo.bgra");
+  if (existsSync(logoBitmapPath)) return createLogoBitmapPlayer(logoBitmapPath, width, height, pixels);
   const libraryPath = process.platform === "win32" && process.arch === "x64" ? "windowsX64/thorvg.dll"
     : process.platform === "darwin" && process.arch === "x64" ? "macX64/libthorvg.dylib"
     : process.platform === "darwin" && process.arch === "arm64" ? "macArm64/libthorvg.dylib" : undefined;

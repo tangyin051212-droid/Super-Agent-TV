@@ -4,8 +4,8 @@
     <aside id="homeSidebar" class="homeSidebar" aria-label="首页侧栏">
       <div class="sidebarHeader">
         <div class="sidebarBrand">
-          <el-image class="sidebarLogo" :src="brandLogoUrl" fit="contain" alt="Toonflow" />
-          <span class="brandName">Toonflow</span>
+          <el-image class="sidebarLogo" :src="brandLogoUrl" fit="contain" alt="Super-Agent-TV" />
+          <span class="brandName">Super-Agent-TV</span>
         </div>
         <button class="sidebarToggle" type="button" :aria-label="sidebarCollapsed ? '展开侧栏' : '收起侧栏'" :title="sidebarCollapsed ? '展开侧栏' : '收起侧栏'" :aria-expanded="!sidebarCollapsed" aria-controls="homeSidebar" @click="sidebarCollapsed = !sidebarCollapsed">
           <icon-layout-sidebar-left-expand v-if="sidebarCollapsed" :size="18" aria-hidden="true" />
@@ -32,16 +32,49 @@
         </button>
       </nav>
       <div class="sidebarFooter">
-        <homeAdvertisementCarousel class="sidebarPromotion" :advertisements="advertisements.sidebar" @activate="activateAdvertisement" />
-        <homeAccount :collapsed="sidebarCollapsed" @openSettings="settingsVisible = true" @openUpdate="settingsDialog?.openPanel('about')" @openDeviceLink="mobileConnectVisible = true" />
+        <homeAccount :collapsed="sidebarCollapsed" @openSettings="settingsVisible = true" />
       </div>
     </aside>
     <el-scrollbar v-show="activeSection !== 'assets'" ref="pageScroll" class="pageScroll" @scroll="backgroundScrollTop = $event.scrollTop">
       <div class="pageBody">
         <el-main class="pageContent">
-          <homePage v-show="activeSection === 'home'" :disabled="creating || opening" :loading="creating" @create="createProject" @open="openProject" @showSection="showSection" />
-          <projectsPage v-show="activeSection === 'projects'" :disabled="creating || opening" :loading="creating || !!relocationPicker?.selecting" @create="createProject()" @open="openProject" />
-          <explorePage v-show="activeSection === 'explore'" :scrollElement="pageScroll?.wrapRef" />
+          <homePage
+            v-show="activeSection === 'home'"
+            :disabled="creating || opening"
+            :loading="creating"
+            :workspaceRoot="workspaceRoot"
+            :inspectMap="inspectMap"
+            :exportingDirectory="exportingDirectory"
+            :canRevealFolder="canRevealFolder"
+            @create="createProject"
+            @openExisting="openExistingProject"
+            @open="openProject"
+            @rename="renameProject"
+            @export="exportProject"
+            @reveal="revealProject"
+            @relocate="relocateProject"
+            @delete="requestDeleteProjects"
+            @showSection="showSection"
+          />
+          <projectsPage
+            v-show="activeSection === 'projects'"
+            :disabled="creating || opening"
+            :loading="creating || !!relocationPicker?.selecting"
+            :inspecting="inspecting"
+            :workspaceRoot="workspaceRoot"
+            :inspectMap="inspectMap"
+            :exportingDirectory="exportingDirectory"
+            :canRevealFolder="canRevealFolder"
+            @create="openCreateDialog"
+            @openExisting="openExistingProject"
+            @refresh="refreshProjectStates(true)"
+            @open="openProject"
+            @rename="renameProject"
+            @export="exportProject"
+            @reveal="revealProject"
+            @relocate="relocateProject"
+            @delete="requestDeleteProjects"
+          />
           <section v-if="!publicWeb && activeSection === 'pluginMarket'" class="marketPage" aria-labelledby="marketTitle">
             <h2 id="marketTitle">插件市场</h2>
             <pluginMarket />
@@ -53,41 +86,59 @@
     <!-- 素材库自带内部滚动，需要确定高度，所以与滚动区占同一格，而不放进滚动区。 -->
     <assetsPage v-if="currentUser?.role !== 'user'" v-show="activeSection === 'assets'" :active="activeSection === 'assets'" />
     <settings ref="settingsDialog" v-model="settingsVisible" />
-    <mobileConnect v-if="!publicWeb" v-model="mobileConnectVisible" />
     <workspacePicker ref="relocationPicker" hideTrigger />
+    <createProjectDialog
+      v-model="createDialogVisible"
+      :workspaceRoot="workspaceRoot"
+      :busy="creating || opening"
+      @created="handleProjectCreated"
+      @openExisting="openExistingProject"
+    />
+    <deleteProjectDialog
+      v-model="deleteDialogVisible"
+      :projects="deleteTargets"
+      :inspectMap="inspectMap"
+      :allDirectories="allProjectDirectories"
+      :workspaceRoot="workspaceRoot"
+      @deleted="handleProjectsDeleted"
+    />
   </div>
 </template>
 
 <script setup lang="ts">
 import { translate } from "@toonflow/i18n/vue";
 import axios from "axios";
-import { defineAsyncComponent, onMounted, onUnmounted, provide, ref, watch } from "vue";
+import { computed, defineAsyncComponent, onMounted, onUnmounted, provide, ref, watch } from "vue";
 import { useRouter } from "vue-router";
 import { ElMessage, ElMessageBox, type ScrollbarInstance } from "element-plus";
-import { IconHome, IconCompass, IconFolder } from "@tabler/icons-vue";
-import type { HomeAdvertisement, HomeAdvertisements } from "@toonflow/server/channel";
+import { IconHome, IconFolder } from "@tabler/icons-vue";
 import { brandLogoUrl } from "@/lib/appearance";
+import { actualPlatform } from "@/lib/platform";
 import { useWorkspaceStore, type Project } from "@/stores/workspace";
 import { currentUser, publicWeb } from "@/stores/multiTenant";
 import useWorkspaceFiles from "@/lib/workspaceFiles";
-import http from "@/lib/http";
+import {
+  extractErrorMessage,
+  inspectWorkspaceProjects,
+  sanitizePromptProjectName,
+  type ProjectInspectInfo,
+} from "@/lib/workspaceProjects";
+import saveFile from "@/lib/saveFile";
 import { waitForControlValue } from "@/lib/mcpControl";
 import settings from "@/components/settings/index.vue";
 import bg from "./bg.vue";
 import workspacePicker from "./workspacePicker.vue";
-import homeAdvertisementCarousel from "./homeAdvertisementCarousel.vue";
 import homeAccount from "./homeAccount.vue";
 import homePage from "./pages/home/index.vue";
 import projectsPage from "./pages/projects/index.vue";
-import explorePage from "./pages/explore/index.vue";
+import createProjectDialog from "./pages/projects/createProjectDialog.vue";
+import deleteProjectDialog from "./pages/projects/deleteProjectDialog.vue";
 import assetsPage from "./pages/assets/index.vue";
 import trumanMapPage from "./pages/trumanMap/index.vue";
 
 const settingsVisible = ref(false);
 const settingsDialog = ref<InstanceType<typeof settings>>();
 provide("openSettingsPanel", (id: string) => settingsDialog.value?.openPanel(id));
-const advertisements = ref<HomeAdvertisements>({ banner: null, banners: [], bannerMode: "carousel", bannerInterval: 5, sidebar: [] });
-const mobileConnectVisible = ref(false);
 const sidebarCollapsed = ref(false);
 const pageScroll = ref<ScrollbarInstance>();
 const backgroundScrollTop = ref(0);
@@ -95,9 +146,7 @@ const activeSection = ref("home");
 const homeSections = [
   { id: "home", label: "首页", icon: IconHome },
   { id: "projects", label: "项目", icon: IconFolder },
-  { id: "explore", label: "探索", icon: IconCompass },
 ];
-const mobileConnect = defineAsyncComponent(() => import("@/components/mobileConnect.vue"));
 const pluginMarket = defineAsyncComponent(() => import("@/components/settings/panels/pluginMarket/index.vue"));
 const router = useRouter();
 const pageLifetime = new AbortController();
@@ -105,15 +154,47 @@ const creating = ref(false);
 const opening = ref(false);
 const relocationPicker = ref<InstanceType<typeof workspacePicker>>();
 const workspaceStore = useWorkspaceStore();
+const workspaceRoot = ref("");
+const inspectMap = ref<Record<string, ProjectInspectInfo>>({});
+const inspecting = ref(false);
+const exportingDirectory = ref("");
+const createDialogVisible = ref(false);
+const deleteDialogVisible = ref(false);
+const deleteTargets = ref<Project[]>([]);
+const canRevealFolder = computed(() => !publicWeb.value && !actualPlatform.isRemoteConnection && !actualPlatform.isMobile);
+const allProjectDirectories = computed(() => workspaceStore.projectList.map(item => item.directory));
+let inspectController = new AbortController();
 
 onMounted(() => {
   // 已关闭官方促销/充值横幅拉取，保持首页纯本地离线展示。
+  const querySection = router.currentRoute.value.query.section;
+  if (typeof querySection === "string" && homeSections.some(item => item.id === querySection)) {
+    activeSection.value = querySection;
+  }
+  void refreshProjectStates(true);
 });
 
 onUnmounted(() => {
   pageLifetime.abort();
+  inspectController.abort();
   if (router.currentRoute.value.path !== "/workspace") workspaceStore.projectLoading = false;
 });
+
+watch(
+  () => workspaceStore.projectList.map(item => item.directory).join("\0"),
+  () => {
+    const known = new Set(workspaceStore.projectList.map(item => item.directory));
+    const pruned: Record<string, ProjectInspectInfo> = {};
+    for (const [dir, info] of Object.entries(inspectMap.value)) {
+      if (known.has(dir)) pruned[dir] = info;
+    }
+    inspectMap.value = pruned;
+    const missingFromCache = workspaceStore.projectList
+      .map(item => item.directory)
+      .filter(dir => !Object.hasOwn(pruned, dir));
+    if (missingFromCache.length) void refreshProjectStates(false, missingFromCache);
+  },
+);
 watch([creating, opening], ([creating, opening]) => {
   if (creating || opening) {
     workspaceStore.projectLoadingDrawn = false;
@@ -126,109 +207,6 @@ watch([creating, opening], ([creating, opening]) => {
 watch(() => currentUser.value?.role, role => {
   if (role === "user" && activeSection.value === "assets") showSection("home");
 });
-
-async function loadAdvertisements() {
-  // ACT: 默认读取后台配置；开发环境显式指定预览模式时才使用临时预览。
-  const preview = router.currentRoute.value.query.advertisementPreview;
-  if (import.meta.env.DEV && typeof preview === "string" && ["text", "image", "web", "carousel", "stack"].includes(preview)) {
-    const now = Date.now();
-    const previewSlides: { title: string; subtitle: string; color: string; actionType: HomeAdvertisement["actionType"]; actionTarget: string }[] = [
-      { title: "探索创作灵感", subtitle: "从一个想法，开始你的下一个作品", color: "#273442", actionType: preview === "web" ? "web" : "path", actionTarget: preview === "web" ? "https://github.com/HBAI-Ltd/Toonflow-app" : "/home?section=explore" },
-      { title: "搭建你的工作流", subtitle: "前往插件市场，发现更多创作工具", color: "#2c303b", actionType: "settings", actionTarget: "pluginMarket" },
-      { title: "一起创造更多", subtitle: "在 GitHub 了解 Toonflow 的新进展", color: "#243734", actionType: "web", actionTarget: "https://github.com/HBAI-Ltd/Toonflow-app" },
-    ];
-    const sidebar = previewSlides.map((slide, index): HomeAdvertisement => ({
-      title: slide.title,
-      content: "",
-      imageUrl: `data:image/svg+xml;charset=utf-8,${encodeURIComponent(`
-      <svg xmlns="http://www.w3.org/2000/svg" width="640" height="360" viewBox="0 0 640 360">
-        <defs><linearGradient id="background" x2="1" y2="1"><stop stop-color="${slide.color}"/><stop offset="1" stop-color="#13202f"/></linearGradient></defs>
-        <rect width="640" height="360" fill="url(#background)"/>
-        <circle cx="562" cy="60" r="150" fill="#409eff" opacity=".15"/>
-        <path d="M330 235H400V160H485" fill="none" stroke="#6db5ff" stroke-width="4"/>
-        <rect x="280" y="205" width="100" height="64" rx="12" fill="#337ecc"/>
-        <rect x="450" y="125" width="110" height="70" rx="12" fill="#409eff"/>
-        <circle cx="330" cy="237" r="12" fill="#fff" opacity=".85"/>
-        <path d="m495 146 25 14-25 14z" fill="#fff"/>
-        <g fill="#fff" font-family="Arial, Microsoft YaHei, sans-serif">
-          <text x="40" y="58" font-size="17" letter-spacing="3" opacity=".7">TOONFLOW · PREVIEW</text>
-          <text x="40" y="136" font-size="38" font-weight="bold">${slide.title}</text>
-          <text x="40" y="177" font-size="19" opacity=".7">${slide.subtitle}</text>
-          <text x="40" y="303" font-size="16" opacity=".6">侧栏轮播预览 · ${index + 1} / 3</text>
-        </g>
-      </svg>`)}`,
-      buttonText: "",
-      actionType: slide.actionType,
-      actionTarget: slide.actionTarget,
-      endsAt: null,
-      updatedAt: now,
-    }));
-    const bannerImage = `data:image/svg+xml;charset=utf-8,${encodeURIComponent(`
-      <svg xmlns="http://www.w3.org/2000/svg" width="1000" height="40" viewBox="0 0 1000 40">
-        <rect width="1000" height="40" rx="4" fill="#23262b"/>
-        <g fill="#d8dce3" font-family="Arial, Microsoft YaHei, sans-serif">
-          <text x="12" y="25" font-size="14" font-weight="500">创作灵感，从这里开始</text>
-          <text x="178" y="25" font-size="12" opacity=".65">探索更多工具，开始你的下一个作品</text>
-        </g>
-      </svg>`)}`;
-    const banner: HomeAdvertisement = {
-      title: "创作灵感，从这里开始",
-      content: "探索 **节点与技能**，开始你的下一个作品。\n[创作灵感](/home?section=explore) · [插件市场](settings:pluginMarket) · [项目主页](https://github.com/HBAI-Ltd/Toonflow-app)",
-      imageUrl: preview === "image" ? bannerImage : "",
-      buttonText: "发现工具",
-      actionType: "settings",
-      actionTarget: "pluginMarket",
-      endsAt: now + 2 * 86400000 + 3 * 3600000,
-      updatedAt: now,
-      appearance: { mode: preview === "image" ? "image" : "text", backgroundColor: "", backgroundEndColor: "", textColor: "", buttonColor: "", buttonTextColor: "" },
-    };
-    const banners = preview === "carousel" || preview === "stack"
-      ? previewSlides.map((slide, index): HomeAdvertisement => ({ ...banner, title: slide.title, content: index === 0 ? banner.content : slide.subtitle, buttonText: "立即查看", actionType: slide.actionType, actionTarget: slide.actionTarget }))
-      : [banner];
-    advertisements.value = {
-      banner: banners[0] ?? null,
-      banners,
-      bannerMode: preview === "stack" ? "stack" : "carousel",
-      bannerInterval: 5,
-      sidebar,
-    };
-    return;
-  }
-  try {
-    const result = await http<HomeAdvertisements>({ method: "GET", url: "/api/channel/community/getAdvertisements", signal: pageLifetime.signal });
-    if (!pageLifetime.signal.aborted) advertisements.value = result;
-  } catch (error) {
-    if (!pageLifetime.signal.aborted) console.warn("加载首页广告失败", error);
-  }
-}
-
-async function activateAdvertisement(advertisement: HomeAdvertisement) {
-  if (advertisement.actionType === "settings") {
-    if (!settingsDialog.value?.openPanel(advertisement.actionTarget)) ElMessage.warning("当前设备不支持该设置项");
-    return;
-  }
-  if (advertisement.actionType !== "path") return;
-  const target = advertisement.actionTarget;
-  if (!target.startsWith("/") || target.startsWith("//") || /[\\\u0000-\u0020]/.test(target)) return;
-  const resolved = router.resolve(target);
-  if (!resolved.matched.length) {
-    ElMessage.warning("当前版本不支持该页面");
-    return;
-  }
-  if (resolved.matched.some(route => ["/workspace", "/canvas"].includes(route.path)) && !workspaceStore.project?.directory) {
-    ElMessage.info("请先打开一个项目");
-    return;
-  }
-  try {
-    await router.push(target);
-    if (resolved.matched.some(route => route.path === "/home")) {
-      const section = typeof resolved.query.section === "string" ? resolved.query.section : resolved.hash.slice(1);
-      showSection(homeSections.some(item => item.id === section) ? section : "home");
-    }
-  } catch (error) {
-    ElMessage.error(error instanceof Error ? error.message : "无法打开页面");
-  }
-}
 
 function showSection(section: string) {
   activeSection.value = section;
@@ -245,6 +223,63 @@ async function enterWorkspace() {
   await router.push("/workspace");
 }
 
+async function refreshProjectStates(full = false, onlyDirectories?: string[]) {
+  if (pageLifetime.signal.aborted) return;
+  const targets = onlyDirectories ?? workspaceStore.projectList.map(item => item.directory);
+  if (full) {
+    inspectController.abort();
+    inspectController = new AbortController();
+  }
+  const signal = AbortSignal.any([pageLifetime.signal, inspectController.signal]);
+  if (full) inspecting.value = true;
+  try {
+    const result = await inspectWorkspaceProjects(targets, signal);
+    if (signal.aborted) return;
+    workspaceRoot.value = result.workspaceRoot;
+    inspectMap.value = full ? result.items : { ...inspectMap.value, ...result.items };
+  } catch (error) {
+    if (!signal.aborted && full) {
+      ElMessage.warning(extractErrorMessage(error, "检查项目目录状态失败"));
+    }
+  } finally {
+    if (full && !signal.aborted) inspecting.value = false;
+  }
+}
+
+function openCreateDialog() {
+  if (creating.value || opening.value) return;
+  createDialogVisible.value = true;
+}
+
+async function handleProjectCreated() {
+  if (creating.value || opening.value || pageLifetime.signal.aborted) return;
+  creating.value = true;
+  try {
+    await enterWorkspace();
+  } catch (err) {
+    ElMessage.error(extractErrorMessage(err, "无法进入新建项目，请重试"));
+  } finally {
+    creating.value = false;
+  }
+}
+
+async function openExistingProject() {
+  if (creating.value || opening.value) return;
+  const path = await relocationPicker.value?.chooseDirectory();
+  if (!path || creating.value || opening.value || pageLifetime.signal.aborted) return;
+  creating.value = true;
+  try {
+    const { directory, empty } = await useWorkspaceFiles(path).list();
+    if (empty) await useWorkspaceFiles(directory).writeJson("画布1.json", { toonflowCanvas: true, nodes: [], edges: [], viewport: { x: 0, y: 0, zoom: 1 } }, true);
+    await workspaceStore.openProject(directory);
+    await enterWorkspace();
+  } catch (err) {
+    ElMessage.error(extractErrorMessage(err, "无法打开项目文件夹，请重试"));
+  } finally {
+    creating.value = false;
+  }
+}
+
 async function openProject(project: Project) {
   if (creating.value || opening.value) return;
   opening.value = true;
@@ -253,41 +288,135 @@ async function openProject(project: Project) {
     try { await workspaceStore.openProject(directory); }
     catch (err) {
       if (!axios.isAxiosError(err) || err.response?.status !== 404) throw err;
+      inspectMap.value = {
+        ...inspectMap.value,
+        [project.directory]: {
+          directory: project.directory,
+          exists: false,
+          canDeleteDirectory: false,
+          isWorkspaceRoot: false,
+          inWorkspaceRoot: false,
+          deleteReason: "工作目录不存在或无法访问",
+          canvasCount: 0,
+          updatedAt: null,
+        },
+      };
       const reselect = await ElMessageBox.confirm(`项目“${project.name}”的文件夹不存在，是否重新选择文件夹？`, "工作目录不存在", {
-        confirmButtonText: "重新选择", cancelButtonText: "取消", type: "warning",
+        confirmButtonText: "重新定位", cancelButtonText: "取消", type: "warning",
       }).then(() => true, () => false);
       if (!reselect) return;
-      const directory = await relocationPicker.value?.chooseDirectory();
-      if (!directory) return;
-      await workspaceStore.openProject(directory, project.directory);
+      const nextDirectory = await relocationPicker.value?.chooseDirectory();
+      if (!nextDirectory) return;
+      await workspaceStore.openProject(nextDirectory, project.directory);
     }
     await enterWorkspace();
   } catch (err) {
-    ElMessage.error(axios.isAxiosError<{ message?: string }>(err)
-      ? err.response?.data.message || "无法打开项目，请重试"
-      : err instanceof Error ? err.message : "无法打开项目，请重试");
+    ElMessage.error(extractErrorMessage(err, "无法打开项目，请重试"));
   } finally { opening.value = false; }
 }
 
-// 首页面板传入创作请求；项目面板不传，改为选择文件夹新建或打开。
+async function relocateProject(project: Project) {
+  if (creating.value || opening.value) return;
+  const nextDirectory = await relocationPicker.value?.chooseDirectory();
+  if (!nextDirectory || pageLifetime.signal.aborted) return;
+  try {
+    const updated = await workspaceStore.addProject(nextDirectory, project.name, pageLifetime.signal, project.directory);
+    await refreshProjectStates(false, [updated.directory]);
+    ElMessage.success("已重新定位项目目录");
+  } catch (err) {
+    ElMessage.error(extractErrorMessage(err, "重新定位项目目录失败"));
+  }
+}
+
+async function renameProject(project: Project) {
+  const result = await ElMessageBox.prompt("请输入项目名称", "重命名项目", {
+    inputValue: project.name, confirmButtonText: "保存", cancelButtonText: "取消",
+    inputValidator: value => !!value?.trim() || "项目名称不能为空",
+  }).catch(() => null);
+  if (result) workspaceStore.renameProject(project.directory, result.value);
+}
+
+async function revealProject(project: Project) {
+  try {
+    await useWorkspaceFiles(project.directory).reveal("");
+  } catch (error) {
+    ElMessage.error(extractErrorMessage(error, "无法打开项目所在文件夹"));
+  }
+}
+
+async function exportProject(project: Project) {
+  if (creating.value || opening.value || exportingDirectory.value) return;
+  const directory = project.directory;
+  exportingDirectory.value = directory;
+  try {
+    let name = project.name.replace(/[<>:"/\\|?*\x00-\x1f\x7f-\x9f]/g, "_").slice(0, 120).replace(/[. ]+$/, "");
+    if (!name || /^(con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\.|$)/i.test(name)) name = "Super-Agent-TV";
+    const files = useWorkspaceFiles(directory);
+    await saveFile(() => files.exportZip(pageLifetime.signal), `${name}.zip`);
+  } catch (error) {
+    if (pageLifetime.signal.aborted) return;
+    let message = error instanceof Error ? error.message : translate("导出项目失败，请重试");
+    if (axios.isAxiosError(error)) {
+      const data = error.response?.data instanceof Blob
+        ? await error.response.data.text().then(JSON.parse).catch(() => null) : error.response?.data;
+      if (typeof data?.message === "string") message = data.message;
+    }
+    ElMessage.error(message);
+  } finally {
+    exportingDirectory.value = "";
+  }
+}
+
+function requestDeleteProjects(projects: Project[]) {
+  if (!projects.length || creating.value || opening.value) return;
+  deleteTargets.value = projects;
+  deleteDialogVisible.value = true;
+}
+
+function handleProjectsDeleted(directories: string[]) {
+  const next = { ...inspectMap.value };
+  for (const dir of directories) delete next[dir];
+  inspectMap.value = next;
+}
+
+// 首页面板传入创作请求；点击新建卡片时不传参数，弹出新建项目弹窗。
 async function createProject(request?: NonNullable<typeof workspaceStore.pendingAgentMessage>) {
   if (creating.value || opening.value) return;
-  const path = request ? request.directory : await relocationPicker.value?.chooseDirectory();
-  if (!path || creating.value || opening.value || pageLifetime.signal.aborted) return;
+  if (!request) {
+    openCreateDialog();
+    return;
+  }
   creating.value = true;
   try {
-    const { directory, empty } = await useWorkspaceFiles(path).list();
-    if (request && !empty) return ElMessage.warning("该文件夹不为空，请重新选择空文件夹；已有项目请使用“新建项目”入口或点击项目列表打开。");
-    if (empty) await useWorkspaceFiles(directory).writeJson("画布1.json", { toonflowCanvas: true, nodes: [], edges: [], viewport: { x: 0, y: 0, zoom: 1 } }, true);
+    if (!request.directory) {
+      const existingNames = workspaceStore.projectList.map(item => item.name);
+      const baseName = sanitizePromptProjectName(request.prompt, existingNames);
+      let created: Project;
+      try {
+        created = await workspaceStore.createProject(baseName, undefined, pageLifetime.signal);
+      } catch (err) {
+        if (!axios.isAxiosError(err) || err.response?.status !== 409) throw err;
+        created = await workspaceStore.createProject(`${baseName}-${Date.now().toString().slice(-4)}`, undefined, pageLifetime.signal);
+      }
+      if (request.prompt.trim() || request.attachments?.length) {
+        workspaceStore.pendingAgentMessage = { ...request, directory: created.directory };
+      }
+      await enterWorkspace();
+      return;
+    }
+    const { directory, empty } = await useWorkspaceFiles(request.directory).list();
+    if (!empty) {
+      ElMessage.warning("该文件夹不为空，请重新选择空文件夹，或点击目录右侧清除按钮自动新建项目。");
+      return;
+    }
+    await useWorkspaceFiles(directory).writeJson("画布1.json", { toonflowCanvas: true, nodes: [], edges: [], viewport: { x: 0, y: 0, zoom: 1 } }, true);
     await workspaceStore.openProject(directory);
-    if (request && (request.prompt.trim() || request.attachments?.length)) {
+    if (request.prompt.trim() || request.attachments?.length) {
       workspaceStore.pendingAgentMessage = { ...request, directory: workspaceStore.project!.directory };
     }
     await enterWorkspace();
   } catch (err) {
-    ElMessage.error(axios.isAxiosError<{ message?: string }>(err)
-      ? err.response?.data.message || "无法打开或创建项目，请重试"
-      : err instanceof Error ? err.message : "无法打开或创建项目，请重试");
+    ElMessage.error(extractErrorMessage(err, "无法打开或创建项目，请重试"));
   } finally {
     creating.value = false;
   }
@@ -408,16 +537,14 @@ async function createProject(request?: NonNullable<typeof workspaceStore.pending
           width: 30px;
           height: 30px;
           transition: opacity var(--sidebarFade) ease;
-
-          .dark & { filter: invert(1); }
         }
 
         .brandName {
-          max-width: 150px;
+          max-width: 156px;
           overflow: hidden;
-          font-size: 20px;
+          font-size: 17px;
           font-weight: 600;
-          letter-spacing: -0.5px;
+          letter-spacing: -0.3px;
           white-space: nowrap;
           transition: max-width var(--sidebarMotion) ease, opacity var(--sidebarFade) ease;
         }

@@ -2,16 +2,20 @@ import { defineStore } from "pinia";
 import { ref } from "vue";
 import axios from "axios";
 import type { AgentAttachment } from "@/components/agent/types";
+import { createWorkspaceProject } from "@/lib/workspaceProjects";
 
 export type Project = {
   directory: string;
   name: string;
   lastOpenedAt: number;
+  createdAt?: number;
+  pinned?: boolean;
 };
 
 export const useWorkspaceStore = defineStore("workspace", () => {
   const project = ref<Project | null>(null);
   const projectList = ref<Project[]>([]);
+  const lastParentDirectory = ref("");
   const projectLoading = ref(false);
   const projectLoadingDrawn = ref(false);
   const projectLoadingVisible = ref(false);
@@ -43,13 +47,30 @@ export const useWorkspaceStore = defineStore("workspace", () => {
     signal?.throwIfAborted();
     if (data.code !== 200 || !data.data?.directory) throw new Error(data.message || "工作目录校验失败");
     const checkedDirectory = data.data.directory;
-    const existing = projectList.value.find(project => project.directory === previousDirectory)
-      ?? projectList.value.find(project => project.directory === checkedDirectory);
-    const added = { directory: checkedDirectory, name: name?.trim() || existing?.name || checkedDirectory.split(/[\\/]/).filter(Boolean).at(-1) || checkedDirectory, lastOpenedAt: Date.now() };
+    const existing = projectList.value.find(item => item.directory === previousDirectory)
+      ?? projectList.value.find(item => item.directory === checkedDirectory);
+    const now = Date.now();
+    const added: Project = {
+      directory: checkedDirectory,
+      name: name?.trim() || existing?.name || checkedDirectory.split(/[\\/]/).filter(Boolean).at(-1) || checkedDirectory,
+      lastOpenedAt: now,
+      createdAt: existing?.createdAt ?? existing?.lastOpenedAt ?? now,
+      ...(existing?.pinned ? { pinned: true } : {}),
+    };
     projectList.value = [
       added,
       ...projectList.value.filter(item => item.directory !== previousDirectory && item.directory !== checkedDirectory),
     ];
+    return added;
+  }
+
+  async function createProject(name: string, parentDirectory?: string, signal?: AbortSignal, useParentDirectly = false) {
+    const created = await createWorkspaceProject(name, parentDirectory, signal, useParentDirectly);
+    signal?.throwIfAborted();
+    const added = await addProject(created.directory, created.name, signal);
+    project.value = added;
+    pendingAgentMessage.value = null;
+    if (!useParentDirectly && parentDirectory !== undefined) lastParentDirectory.value = parentDirectory.trim();
     return added;
   }
 
@@ -65,15 +86,58 @@ export const useWorkspaceStore = defineStore("workspace", () => {
     if (project.value?.directory === path) project.value = target;
   }
 
+  function togglePinProject(path: string) {
+    const target = projectList.value.find(item => item.directory === path);
+    if (!target) return;
+    target.pinned = !target.pinned;
+    if (project.value?.directory === path) project.value = { ...target };
+  }
+
+  function setPinnedProjects(paths: string[], pinned: boolean) {
+    const targetSet = new Set(paths);
+    if (!targetSet.size) return;
+    projectList.value = projectList.value.map(item => targetSet.has(item.directory) ? { ...item, pinned } : item);
+    if (project.value && targetSet.has(project.value.directory)) {
+      project.value = { ...project.value, pinned };
+    }
+  }
+
   function removeProject(path: string) {
     projectList.value = projectList.value.filter(item => item.directory !== path);
     if (project.value?.directory === path) project.value = null;
   }
 
-  return { project, projectList, sceneList, projectLoading, projectLoadingDrawn, projectLoadingVisible, pendingAgentMessage, addProject, addScene, renameScene, removeScene, openProject, renameProject, removeProject };
+  function removeProjects(paths: string[]) {
+    const targetSet = new Set(paths);
+    if (!targetSet.size) return;
+    projectList.value = projectList.value.filter(item => !targetSet.has(item.directory));
+    if (project.value && targetSet.has(project.value.directory)) project.value = null;
+  }
+
+  return {
+    project,
+    projectList,
+    lastParentDirectory,
+    sceneList,
+    projectLoading,
+    projectLoadingDrawn,
+    projectLoadingVisible,
+    pendingAgentMessage,
+    addProject,
+    createProject,
+    addScene,
+    renameScene,
+    removeScene,
+    openProject,
+    renameProject,
+    togglePinProject,
+    setPinnedProjects,
+    removeProject,
+    removeProjects,
+  };
 }, {
   persist: {
     key: "toonflow.projectList",
-    pick: ["project", "projectList", "sceneList"],
+    pick: ["project", "projectList", "sceneList", "lastParentDirectory"],
   },
 });

@@ -23,7 +23,7 @@
         </svg>
         <div class="versionInfo">
           <div class="releaseIdentity">
-            <h2 :id="titleId">更新说明</h2><span dir="ltr">Toonflow v{{ version }}</span>
+            <h2 :id="titleId">更新说明</h2><span dir="ltr">Super-Agent-TV v{{ version }}</span>
           </div>
           <div class="buildInfo"><span>构建代码</span><code dir="ltr">{{ buildCode }}</code></div>
         </div>

@@ -333,8 +333,19 @@ async function postJson<T>(url: string, body: unknown, signal: AbortSignal): Pro
 }
 
 /** 语音模式生成：音色设计 / 声音克隆走 /api/tts/speak，声音替换走 /api/tts/convert；输出直接写入节点音频。 */
-async function generateVoice() {
-  if (!canGenerateVoice.value || busy.value) return;
+async function generateVoice(throwOnError = false) {
+  if (busy.value || disposed) {
+    if (throwOnError) throw new Error("音频正在处理或节点已关闭，请稍后重试");
+    return;
+  }
+  if (!canGenerateVoice.value) {
+    if (throwOnError) {
+      if (voiceMode.value === "design") throw new Error("请先填写待朗读文本或连接文本节点");
+      if (voiceMode.value === "clone") throw new Error("请填写待朗读文本，并选择已保存音色或提供参考音频与参考文本");
+      throw new Error("请先连接或上传原始音频，并选择已保存音色或提供参考音频与参考文本");
+    }
+    return;
+  }
   voiceProgress.value = "正在准备文本与参考音频…";
   voiceGenerating.value = true;
   const request = new AbortController();
@@ -372,6 +383,7 @@ async function generateVoice() {
     voiceProgress.value = "正在保存并加载音频…";
     await updateNodeInternals();
   } catch (error) {
+    if (throwOnError) throw error;
     if (!request.signal.aborted) showNodeError(error, "语音生成失败");
   } finally {
     if (generationController === request) generationController = undefined;
@@ -585,7 +597,23 @@ nodeEvent.on("delete", async () => {
 
 function getConfig() {
   return {
-    config: { providerId: selectedModel.value?.providerId ?? "", modelId: selectedModel.value?.modelId ?? "", language: data.value.language, sampleRate: data.value.sampleRate, format: data.value.format, other: { ...data.value.other } },
+    config: {
+      voiceMode: voiceMode.value,
+      providerId: selectedModel.value?.providerId ?? "",
+      modelId: selectedModel.value?.modelId ?? "",
+      language: data.value.language,
+      sampleRate: data.value.sampleRate,
+      format: data.value.format,
+      other: { ...data.value.other },
+      text: data.value.text ?? "",
+      instruction: data.value.instruction ?? "",
+      voiceId: data.value.voiceId ?? "",
+      refText: data.value.refText ?? "",
+      reference: data.value.reference ?? null,
+      source: data.value.source ?? null,
+    },
+    voiceModes: voiceModeOptions,
+    voices: voices.value,
     models: visibleModels.value,
     languages: languageOptions,
     sampleRates: sampleRateOptions,
@@ -594,65 +622,119 @@ function getConfig() {
   };
 }
 
+const audioRefSchema = z.strictObject({
+  path: z.string().min(1).max(4096),
+  mimeType: z.string().regex(/^audio\/[a-zA-Z0-9.+-]+$/),
+});
+
+async function validateWorkspaceAudio(path: string, signal?: AbortSignal) {
+  const content = await files.getWorkspaceFiles().read(path);
+  signal?.throwIfAborted();
+  if (!content.byteLength || content.byteLength > 100 * 1024 * 1024) throw new Error("音频不能为空且不能超过 100 MB");
+}
+
+nodeTools.register({
+  name: "setAudio",
+  description: "选择工作区内已有的音频文件作为此节点的输出，path 使用工作区相对路径；与云端音频生成及本地语音合成共用同一节点",
+  parameters: audioRefSchema,
+  async execute({ path, mimeType }, { signal }) {
+    signal?.throwIfAborted();
+    if (busy.value || disposed) throw new Error("音频处理中或节点已关闭，请稍后重试");
+    uploading.value = true;
+    try {
+      await validateWorkspaceAudio(path, signal);
+      outputs.value.audio = { dataType: "AUDIO", value: { url: path, mimeType } };
+      return outputs.value.audio;
+    } finally {
+      uploading.value = false;
+    }
+  },
+});
+
 nodeTools.register({
   name: "getConfig",
-  description: "读取此音频生成节点的配置、自定义配置 other、可选音频模型、语种、采样率、输出格式与输入数量限制，models 中的 rules 声明自定义字段，不含密钥；文本不限，图片与音频互斥且合计最多一个，具体模型能力由供应商校验",
+  description: "读取此统一语音节点的模式（cloud 云端音频 / design 音色设计 / clone 声音克隆 / convert 声音替换）、云端音频模型与配置、本地 TTS 文本/音色描述/已保存音色列表 voices、语种、采样率、格式与输入数量限制，不含密钥",
   parameters: z.strictObject({}),
   async execute(_args, { signal }) {
     signal?.throwIfAborted();
-    await loadModels();
+    await Promise.all([loadModels(), loadVoices()]);
     signal?.throwIfAborted();
     return getConfig();
   },
 });
 nodeTools.register({
   name: "setConfig",
-  description: "修改音频生成模型、语种、采样率、格式或自定义配置 other；先用 getConfig 查询选项，providerId 与 modelId 必须同时提供；other 按目标模型 rules 的 field 和值要求填写，仅更新传入字段，其余保留，切换模型时使用新模型默认值；不修改提示词、不启动生成",
+  description: "修改此统一语音节点的模式 voiceMode（cloud/design/clone/convert）、云端模型与音频参数（providerId/modelId/language/sampleRate/format/other）或本地 Breeze-TTS-2 参数（text/instruction/voiceId/refText/reference/source）；先用 getConfig 查询模型与音色，不启动生成",
   parameters: z.strictObject({
+    voiceMode: z.enum(["cloud", "design", "clone", "convert"]).optional(),
     providerId: z.string().min(1).optional(),
     modelId: z.string().min(1).optional(),
     language: z.string().optional(),
     sampleRate: z.number().int().positive().optional(),
     format: z.string().optional(),
     other: z.record(z.string(), z.json()).optional(),
+    text: z.string().optional(),
+    instruction: z.string().optional(),
+    voiceId: z.string().optional(),
+    refText: z.string().optional(),
+    reference: audioRefSchema.nullable().optional(),
+    source: audioRefSchema.nullable().optional(),
   }).refine(args => (args.providerId === undefined) === (args.modelId === undefined), "providerId 与 modelId 必须同时提供"),
   async execute(args, { signal }) {
     signal?.throwIfAborted();
     if (busy.value || disposed) throw new Error("音频正在处理或节点已关闭，请稍后修改配置");
-    await loadModels();
+    await Promise.all([loadModels(), loadVoices()]);
     signal?.throwIfAborted();
     if (busy.value || disposed) throw new Error("音频正在处理或节点已关闭，请稍后修改配置");
-    const choice = args.modelId === undefined ? selectedModel.value : findNodeModel(models.value, { providerId: args.providerId ?? "", modelId: args.modelId });
-    if (!choice) throw new Error("请选择 getConfig 返回的有效音频模型");
-    if (args.language !== undefined && !languageOptions.some(item => item.value === args.language)) throw new Error("请选择 getConfig 返回的有效语种");
-    if (args.sampleRate !== undefined && !sampleRateOptions.includes(args.sampleRate)) throw new Error("请选择 getConfig 返回的有效采样率");
-    if (args.format !== undefined && !formatOptions.includes(args.format)) throw new Error("请选择 getConfig 返回的有效输出格式");
-    const other = getModelFormValues(choice, choice === selectedModel.value ? data.value.other : {}, args.other);
-    data.value.model = getNodeModelKey(choice);
-    if (args.language !== undefined) data.value.language = args.language;
-    if (args.sampleRate !== undefined) data.value.sampleRate = args.sampleRate;
-    if (args.format !== undefined) data.value.format = args.format;
-    data.value.other = other;
+    const nextMode = args.voiceMode ?? voiceMode.value;
+    const updatingCloud = args.modelId !== undefined || args.language !== undefined || args.sampleRate !== undefined || args.format !== undefined || args.other !== undefined;
+    if (updatingCloud) {
+      const choice = args.modelId === undefined ? selectedModel.value : findNodeModel(models.value, { providerId: args.providerId ?? "", modelId: args.modelId });
+      if (!choice) throw new Error("请选择 getConfig 返回的有效音频模型");
+      if (args.language !== undefined && !languageOptions.some(item => item.value === args.language)) throw new Error("请选择 getConfig 返回的有效语种");
+      if (args.sampleRate !== undefined && !sampleRateOptions.includes(args.sampleRate)) throw new Error("请选择 getConfig 返回的有效采样率");
+      if (args.format !== undefined && !formatOptions.includes(args.format)) throw new Error("请选择 getConfig 返回的有效输出格式");
+      const other = getModelFormValues(choice, choice === selectedModel.value ? data.value.other : {}, args.other);
+      data.value.model = getNodeModelKey(choice);
+      if (args.language !== undefined) data.value.language = args.language;
+      if (args.sampleRate !== undefined) data.value.sampleRate = args.sampleRate;
+      if (args.format !== undefined) data.value.format = args.format;
+      data.value.other = other;
+    }
+    if (args.reference) await validateWorkspaceAudio(args.reference.path, signal);
+    if (args.source) await validateWorkspaceAudio(args.source.path, signal);
+    if (args.voiceMode !== undefined) data.value.voiceMode = nextMode;
+    if (args.text !== undefined) data.value.text = args.text;
+    if (args.instruction !== undefined) data.value.instruction = args.instruction;
+    if (args.voiceId !== undefined) data.value.voiceId = args.voiceId;
+    if (args.refText !== undefined) data.value.refText = args.refText;
+    if (args.reference !== undefined) data.value.reference = args.reference ? { url: args.reference.path, mimeType: args.reference.mimeType } : undefined;
+    if (args.source !== undefined) data.value.source = args.source ? { url: args.source.path, mimeType: args.source.mimeType } : undefined;
     return getConfig();
   },
 });
 nodeTools.register({
   name: "setPrompt",
-  description: "修改此节点的音频生成提示词或待朗读文本，仅接收 prompt，支持 {{ref 1}} 等参考标记；语种 language、采样率 sampleRate、格式 format 等配置须先用 node:getConfig 查询能力，再单独调用 node:setConfig；不启动生成",
+  description: "修改此节点的音频生成提示词或待朗读文本，仅接收 prompt，支持 {{ref 1}} 等参考标记；本地语音模式（design/clone/convert）下同步写入待朗读文本 text；模式、音色与音频参数请通过 node:setConfig 配置；不启动生成",
   parameters: z.strictObject({ prompt: z.string() }),
   execute({ prompt }) {
     if (deleting.value || disposed) throw new Error("节点正在删除或已关闭，请稍后修改");
     data.value.prompt = prompt;
     data.value.promptModel = prompt.split("\n").map(text => [{ type: "Write", text }]);
-    return { prompt };
+    if (isVoiceMode.value) data.value.text = prompt;
+    return { prompt, voiceMode: voiceMode.value };
   },
 });
 nodeTools.register({
   name: "generateAudio",
-  description: "使用当前提示词、模型、语种、采样率、格式和可选参考图片或音频启动后台生成；图片与音频互斥且合计最多一个，文本不限；立即返回已开始，用 getGenerationStatus 查询结果、cancelGeneration 停止",
+  description: "按当前 voiceMode 启动音频生成：cloud 模式启动云端后台生成并立即返回已开始（用 getGenerationStatus 查询、cancelGeneration 停止）；design/clone/convert 模式调用本地 Breeze-TTS-2 合成并返回输出音频",
   parameters: z.strictObject({}),
-  execute(_args, { signal }) {
+  async execute(_args, { signal }) {
     signal?.throwIfAborted();
+    if (isVoiceMode.value) {
+      await generateVoice(true);
+      return { status: "succeeded", voiceMode: voiceMode.value, output: outputs.value.audio ?? null };
+    }
     return startGeneration();
   },
 });

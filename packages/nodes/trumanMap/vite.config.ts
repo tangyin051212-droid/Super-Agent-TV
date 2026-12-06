@@ -6,7 +6,7 @@ const config = createNodeConfig({
   name: "trumanMap",
   displayName: "白模预演TrumanMap",
   author: "Toonflow",
-  github: "https://github.com/HBAI-Ltd/Toonflow-app",
+  github: "https://github.com/tangyin051212-droid/Super-Agent-TV",
 }, import.meta.url);
 
 export default { ...config, plugins: [compactAnimationData(), compressNode(), ...config.plugins ?? []] };

@@ -6,11 +6,10 @@
           <section class="welcomeMessage" aria-label="开始新对话">
             <div class="welcomeHeader">
               <span class="welcomeIcon" aria-hidden="true">
-                <img v-if="isWarmTheme" class="welcomeWarmLogo" :src="brandLogoUrl" alt="" />
-                <span v-else class="welcomeLogo" :style="{ maskImage: `url(${brandLogoUrl})` }" />
+                <img class="welcomeLogo" :src="brandLogoUrl" alt="" />
               </span>
               <div>
-                <p class="welcomeLabel">你好，我是 Toonflow 助手</p>
+                <p class="welcomeLabel">你好，我是 Super-Agent-TV 助手</p>
                 <h3>从一个想法开始</h3>
               </div>
             </div>
@@ -93,7 +92,7 @@
 import { computed, nextTick, onUpdated, ref, watch, type ComponentPublicInstance } from "vue";
 import { defaultRangeExtractor, observeElementRect, useVirtualizer } from "@tanstack/vue-virtual";
 import { IconArrowDown, IconArrowFork, IconArrowUpRight, IconAtom, IconCalendarClock, IconChevronDown, IconChevronRight, IconCopy, IconCornerDownRight, IconMovie, IconPencil, IconPhoto, IconTrash, IconUsersGroup, IconVector, IconX } from "@tabler/icons-vue";
-import { brandLogoUrl, isWarmTheme } from "@/lib/appearance";
+import { brandLogoUrl } from "@/lib/appearance";
 import browserPanel from "@toonflow/tool-browser/panel";
 import { isBrowserTool } from "@toonflow/tool-browser/client";
 import type { AgentToolCall } from "@toonflow/server/agent/types";
@@ -284,15 +283,6 @@ const welcomeSuggestions = [
           color: var(--el-color-primary);
 
           .welcomeLogo {
-            width: 28px;
-            height: 28px;
-            background: currentColor;
-            mask-size: contain;
-            mask-position: center;
-            mask-repeat: no-repeat;
-          }
-
-          .welcomeWarmLogo {
             width: 28px;
             height: 28px;
             object-fit: contain;

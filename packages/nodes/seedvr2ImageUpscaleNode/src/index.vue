@@ -66,7 +66,7 @@ import { computed, onScopeDispose, ref, shallowRef, watch } from "vue";
 import { ElButton, ElCard, ElMessage, ElOption, ElSelect } from "element-plus";
 import { IconArrowUp, IconFolder, IconPlayerStop, IconSparkles, IconTransfer, IconUpload, IconZoomScan } from "@tabler/icons-vue";
 import {
-  getNodeModelIdentity, nodeSkeleton, useNode as useNodeScaffold,
+  getNodeModelIdentity, nodeSkeleton, nodeTools, useNode as useNodeScaffold, z,
   type NodeHandle, type NodeMediaModel,
 } from "@toonflow/nodes-scaffold/runtime";
 import { useNodePersistence } from "@toonflow/nodes-scaffold/nodeDocument";
@@ -223,6 +223,99 @@ function resizeImage(event: Event) {
 }
 
 onScopeDispose(() => controller?.abort());
+
+function getConfig() {
+  return {
+    config: { scale: scale.value },
+    scaleOptions,
+    modelAvailable: !!upscaleModel.value,
+    model: upscaleModel.value ? { providerId: upscaleModel.value.providerId, modelId: upscaleModel.value.modelId, label: upscaleModel.value.label } : null,
+    sourceImage: sourceImage.value ?? null,
+    outputImage: outputFile.value ?? null,
+  };
+}
+
+nodeTools.register({
+  name: "setImage",
+  description: "选择工作区内已有的图片文件作为放大原图，path 使用工作区相对路径；不启动放大",
+  parameters: z.strictObject({
+    path: z.string().min(1).max(4096),
+    mimeType: z.string().regex(/^image\/[a-zA-Z0-9.+-]+$/),
+  }),
+  async execute({ path, mimeType }, { signal }) {
+    signal?.throwIfAborted();
+    if (busy.value) throw new Error("图片正在处理，请稍后重试");
+    uploading.value = true;
+    try {
+      const content = await files.getWorkspaceFiles().read(path);
+      signal?.throwIfAborted();
+      if (!content.byteLength || content.byteLength > 100 * 1024 * 1024) throw new Error("图片不能为空且不能超过 100 MB");
+      (data.value as { source?: MediaValue }).source = { url: path, mimeType };
+      return { sourceImage: { url: path, mimeType } };
+    } finally {
+      uploading.value = false;
+    }
+  },
+});
+
+nodeTools.register({
+  name: "getConfig",
+  description: "读取此 SeedVR2 3B 图片放大节点的放大倍数（原画/1.5x/2x/3x/4x）、ComfyUI 模型就绪状态以及原图/输出信息",
+  parameters: z.strictObject({}),
+  async execute(_args, { signal }) {
+    signal?.throwIfAborted();
+    await loadModels(signal);
+    signal?.throwIfAborted();
+    return getConfig();
+  },
+});
+
+nodeTools.register({
+  name: "setConfig",
+  description: "修改 SeedVR2 3B 图片放大倍数（原画/1.5x/2x/3x/4x）；不启动放大",
+  parameters: z.strictObject({ scale: z.enum(scaleOptions) }),
+  execute({ scale: nextScale }) {
+    if (busy.value) throw new Error("图片正在处理，请稍后修改配置");
+    scale.value = nextScale;
+    return getConfig();
+  },
+});
+
+nodeTools.register({
+  name: "generateImage",
+  description: "启动 ComfyUI SeedVR2 3B 图片放大后台任务；立即返回已开始，用 getGenerationStatus 查询结果、cancelGeneration 停止",
+  parameters: z.strictObject({}),
+  async execute(_args, { signal }) {
+    signal?.throwIfAborted();
+    if (busy.value) throw new Error("图片正在处理，请等待完成");
+    const source = sourceImage.value;
+    if (!source) throw new Error("请先连接上游图片或通过 setImage 设置图片");
+    if (!getPersistence?.()) throw new Error("画布尚未就绪，无法放大图片");
+    await loadModels(signal);
+    signal?.throwIfAborted();
+    const model = upscaleModel.value;
+    if (!model) throw new Error("未找到 SeedVR2 3B 图片放大模型，请确认 ComfyUI 服务已启动且包含对应工作流");
+    const factor = scaleFactorMap[scale.value];
+    const runController = new AbortController();
+    controller = runController;
+    void generation.run(async directory => {
+      const results = await generation.generate("image", {
+        ...getNodeModelIdentity(model),
+        directory,
+        outputDirectory: files.nodeMediaOutputDirectory(id, "image"),
+        prompt: "图片放大",
+        images: [{ path: source.url, mimeType: source.mimeType }],
+        other: { rescale: factor },
+      }, runController.signal);
+      const first = results[0];
+      if (!first) throw new Error("SeedVR2 未返回放大图片");
+      writeOutput({ url: first.path, mimeType: first.mimeType });
+    }).catch(error => showNodeError(error, "图片放大失败")).finally(() => {
+      if (controller === runController) controller = undefined;
+    });
+    return { status: "generating", scale: scale.value };
+  },
+});
 </script>
 
 <style scoped lang="scss">

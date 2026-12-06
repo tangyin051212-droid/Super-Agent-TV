@@ -78,7 +78,7 @@ async function restoreInstallRegistration(installDirectory: string) {
         }
         // ACT: 自动更新不经过 NSIS；仅补全缺失协议，已有注册（包括其他安装）保持不动。
         if (!protocolExists) {
-          for (const [key, value] of [[protocolKey, "URL:Toonflow Protocol"], [`${protocolKey}\\DefaultIcon`, `"${resolve(PATHS.RESOURCES_FOLDER, "app.ico")}",0`], [commandKey, command]]) {
+          for (const [key, value] of [[protocolKey, "URL:Super-Agent-TV Protocol"], [`${protocolKey}\\DefaultIcon`, `"${resolve(PATHS.RESOURCES_FOLDER, "app.ico")}",0`], [commandKey, command]]) {
             await execFileAsync("reg.exe", ["add", key, "/ve", "/t", "REG_SZ", "/d", value, "/f"], { windowsHide: true });
           }
           await execFileAsync("reg.exe", ["add", protocolKey, "/v", "URL Protocol", "/t", "REG_SZ", "/d", "", "/f"], { windowsHide: true });
@@ -106,6 +106,8 @@ async function start() {
     const installDirectory = resolve(PATHS.RESOURCES_FOLDER, process.platform === "darwin" ? "../../.." : "../..");
     const dataDirectory = process.env.TOONFLOW_DATA_DIR ?? (process.platform === "linux"
       ? resolve(Utils.paths.appData, "toonflow/data") : resolve(installDirectory, "data"));
+    // ACT: 在任何服务端模块加载前锁定数据目录，防止 conf 回退到相对源码路径。
+    process.env.TOONFLOW_DATA_DIR = resolve(dataDirectory);
     // ACT: 先显示原生动画，再加载服务，避免初始化期间没有反馈。
     const startupSettings = await file(resolve(dataDirectory, "settings.json")).json().catch((error) => {
       if (error.code !== "ENOENT") console.error("读取启动设置失败，使用默认启动动画：", error);
@@ -116,7 +118,7 @@ async function start() {
     if (process.platform === "darwin") {
       // ACT: WKWebView 的 Command 编辑快捷键由原生菜单角色交给当前响应者处理。
       ApplicationMenu.setApplicationMenu([
-        { label: "Toonflow", submenu: [
+        { label: "Super-Agent-TV", submenu: [
           { role: "about" },
           { type: "separator" },
           { role: "hide" },
@@ -165,10 +167,13 @@ async function start() {
       nodesRoot: resolve(PATHS.VIEWS_FOLDER, "../nodes"),
       extRoot: resolve(PATHS.VIEWS_FOLDER, "../ext"),
       skillsRoot: resolve(PATHS.VIEWS_FOLDER, "../skills"),
+      providersRoot: resolve(PATHS.VIEWS_FOLDER, "../providers"),
       // ACT: 暂不安装内置团队，随团队打包一同恢复。
       // agentsRoot: resolve(PATHS.VIEWS_FOLDER, "../agents"),
       pluginRevision: hash,
     });
+    const { startMuseKeepalive, shutdownMuseRuntime } = await import("@toonflow/server/muse");
+    const { shutdownDoubaoRuntime } = await import("@toonflow/server/doubao");
     const hostSecret = randomBytes(32).toString("hex");
     const { registerHostClient } = await import("@toonflow/server/multiTenant");
     registerHostClient(app, hostSecret);
@@ -184,6 +189,7 @@ async function start() {
       void Utils.showMessageBox({ type: "error", title: t`设备连接失败`, message: error instanceof Error ? error.message : String(error) });
     });
     if (isClosing) { await connection.close(); return; }
+    if (!connection.remote) startMuseKeepalive();
     console.log(`桌面服务：http://127.0.0.1:${connection.port}`);
 
     const { workArea } = Screen.getPrimaryDisplay();
@@ -191,7 +197,7 @@ async function start() {
     const width = Math.min(1280, workArea.width - 64);
     const height = Math.min(960, workArea.height - 64);
     const mainWindow = new BrowserWindow({
-      title: "Toonflow",
+      title: "Super-Agent-TV",
       url: getMainWindowUrl(connection.port, connection.remote, connection.hostMode),
       navigationRules: JSON.stringify(getNavigationRules(connection.port)),
       // ACT: Windows SDK 未接管普通新窗口请求，在创建 WebView 弹窗前交给宿主。
@@ -276,7 +282,7 @@ async function start() {
         // ACT: 页面未就绪或加载失败时保留原生后备，正常界面使用应用内弹窗。
         const result = await Utils.showMessageBox({
           type: "warning",
-          title: t`退出 Toonflow`,
+          title: t`退出 Super-Agent-TV`,
           message: t`退出后，正在运行的任务将被中断。确定要退出吗？`,
           buttons: [t`取消`, t`退出`],
           defaultId: 0,
@@ -326,7 +332,7 @@ async function start() {
         const creationWidth = Math.min(1100, workArea.width - 64);
         const creationHeight = Math.min(800, workArea.height - 64);
         const opened = creationWindow = new BrowserWindow({
-          title: "Toonflow",
+          title: "Super-Agent-TV",
           url: "http://127.0.0.1:10888/#/home",
           navigationRules: JSON.stringify(getNavigationRules(10888)),
           sandbox: true,
@@ -540,6 +546,8 @@ async function start() {
       closeCreationWindow();
       void connection.close().catch(error => console.error("设备连接关闭失败：", error));
       void closeBrowsers().catch(error => console.error("浏览器关闭失败：", error));
+      void shutdownMuseRuntime().catch(error => console.error("Muse 运行时关闭失败：", error));
+      void shutdownDoubaoRuntime().catch(error => console.error("豆包运行时关闭失败：", error));
       deliverInstall = undefined;
       pendingInstalls.length = 0;
       splash?.close();

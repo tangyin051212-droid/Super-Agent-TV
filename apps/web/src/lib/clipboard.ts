@@ -111,6 +111,15 @@ export async function writeClipboardImage(image: Blob): Promise<void> {
 }
 export async function writeClipboardText(text: string): Promise<void> {
   if (!actualPlatform.isDesktop) return navigator.clipboard.writeText(text);
-  const { data } = await axios.post<{ code: number; message: string }>("/api/desktop/clipboard/write", { text }, { headers });
-  if (data.code !== 200) throw new Error(data.message || "写入剪贴板失败");
+  try {
+    const { data } = await axios.post<{ code: number; message: string }>("/api/desktop/clipboard/write", { text }, { headers });
+    if (data.code !== 200) throw new Error(data.message || "写入剪贴板失败");
+  } catch (error) {
+    // ACT: 桌面原生剪贴板接口不可用时回退浏览器剪贴板，确保长提示词一键复制可用。
+    if (navigator.clipboard?.writeText) {
+      await navigator.clipboard.writeText(text);
+      return;
+    }
+    throw error;
+  }
 }

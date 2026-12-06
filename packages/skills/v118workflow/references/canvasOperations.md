@@ -5,7 +5,7 @@
 ## 读取与定位
 
 1. `getCanvas({ include: ["canvases"] })` 列举画布，按分页结果匹配项目索引中的真实 ID。ID 与文件路径有关，不按标题猜 ID；用文件读取/列目录能力核对真实相对路径。
-2. 仅当前激活/本轮绑定画布可操作。到其他画布先 `switchCanvas({ canvasId })`，等待保存并使用返回的新 ID；五个读取工具的 `canvasId` 是校验目标，不能用它直接读取未激活画布。
+2. 读写节点、连线和节点函数时，支持在 `canvasId` 传入后台画布 ID 直接操作而无需切换界面；只有需要改变当前激活画布时才调用 `switchCanvas({ canvasId })`。省略 `canvasId` 时操作本轮绑定的画布。
 3. 用 `findCanvasNodes` 查已有节点；已知 ID 时直接 `getCanvasNodes({ nodeIds, fields: ["label", "data", "outputs", "ports"] })`。节点详情一次最多 20 个，避免拉整图。
 4. `hasMore/nextCursor` 表示继续同一查询。节点值的 `truncated` 需按返回 `path/nextOffset` 分段读取，不能把截断剧本或提示词当全文。长文本可用 `path: ["outputs", "text", "value"]` 和返回偏移续读，以实际节点输出为准。
 
@@ -28,21 +28,21 @@
 
 ## 新增和填写节点
 
-需要新节点时才调用 `getCanvas({ include: ["nodeTypes"] })`，从 `availableNodeTypes` 取真实类型；用 `addNode({ type, position: { x, y }, label })` 创建并保存返回的节点 ID。
+需要新节点时才调用 `getCanvas({ include: ["nodeTypes"] })`，从 `availableNodeTypes` 取真实类型；批量搭建用 `addNodes({ nodes: [{ type, position: { x, y }, label }, ...] })` 一次创建并保存返回的节点 ID（单个可用 `addNode`）。新建节点默认尺寸为 `440×272`。
 
-先 `getNodeTools({ nodeIds: [nodeId] })` 读取完整函数定义，再 `nodeTools({ nodeId, name, args })`。保留返回的 `node:` 前缀，参数按该函数 schema 填写。当前常见能力如下，不能假设第三方节点也有这些函数：
+先 `getNodeTools({ nodeIds: [...] })` 读取完整函数定义，再 `nodeTools({ nodeId, name, args })` 或批量 `batchNodeTools({ calls: [...] })`。保留返回的 `node:` 前缀，参数按该函数 schema 填写。当前常见能力如下，不能假设第三方节点也有这些函数：
 
 | 目的 | 发现后使用的函数 |
 | --- | --- |
 | 剧本、方案、阶段记录 | 文本节点 `node:setText`；通过文本输出回读，不能仅改标签 |
-| 同工作区图片引用 | 图片素材节点 `node:setImage`，传真实工作区 `path` 与匹配的 `mimeType` |
-| 图像/视频提示词 | 对应生成节点 `node:setPrompt` |
-| 配置与模型能力 | `node:getConfig`、`node:setConfig`；变更后再次核对配置 |
-| 发起并追踪生成 | 图片 `node:generateImage`、视频 `node:generateVideo`，状态 `node:getGenerationStatus`；只在该节点实际提供时调用 |
+| 同工作区媒体引用 | 统一图片节点 `node:setImage`、统一视频节点 `node:setVideo`、统一语音节点 `node:setAudio`（传真实工作区 `path` 与匹配的 `mimeType`） |
+| 图像/视频/音频提示词 | 对应生成节点 `node:setPrompt` |
+| 配置与模型能力 | `node:getConfig`、`node:setConfig`（图片节点从 `visibleModels` 选型；ComfyUI 视频分辨率使用 `0.1MP`–`1MP` 百万像素档位；统一语音节点支持 `voiceMode` 切换云端与本地 Breeze-TTS-2）；变更后再次核对配置 |
+| 发起并追踪生成 | `node:generateImage`、`node:generateVideo`、`node:generateAudio`，状态 `node:getGenerationStatus`、取消 `node:cancelGeneration`（老照片修复与 SeedVR2 3B 图片/视频放大同样遵循该约定） |
 
-原生文本函数参数为 `{ text: "完整正文" }`，提示词函数为 `{ prompt: "专用提示词" }`。`node:setText` 回执不含文件路径；需定位正文文件时再读实际 `data.textPath`。通过已有生成节点的 `node:getConfig` 查询模型能力；生成时仍须核对目标节点的实际配置。配置中的 `providerId/modelId` 成对设置，`mode`、时长和分辨率使用实时回执支持的值，不自己拼模式名称。
+原生文本函数参数为 `{ text: "完整正文" }`，提示词函数为 `{ prompt: "专用提示词" }`。`node:setText` 回执不含文件路径；需定位正文文件时再读实际 `data.textPath`（通常在 `资产/<画布名>/<nodeId>/content.md`）。通过已有生成节点的 `node:getConfig` 查询模型能力；生成时仍须核对目标节点的实际配置。配置中的 `providerId/modelId` 成对设置，`mode`、时长和分辨率使用实时回执支持的值，不自己拼模式名称。
 
-确认写入结果后按需 `fitCanvas({ nodeIds })`。局部流程仅摆放本批节点，不自动整理用户整个画布；`arrangeCanvas` 是整图整理，不接受局部节点范围。
+确认写入结果后按需 `fitCanvas({ nodeIds })` 或 `arrangeCanvas({ nodeIds, direction: "LR" })` 局部整理；不传入 `nodeIds` 时 `arrangeCanvas` 整理整幅画布。
 
 ## 跨画布资产复用
 

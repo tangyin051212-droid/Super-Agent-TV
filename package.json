@@ -1,6 +1,6 @@
 {
-  "name": "toonflow",
-  "description": "Super Agent TV：开源 AI 短剧、漫剧与视频创作平台，内置自由画布、接入豆包(Dola)与 Muse、支持 ComfyUI 本地工作流与 AI Agent 节点编排。",
+  "name": "super-agent-tv",
+  "description": "Super-Agent-TV：开源 AI 短剧、漫剧与视频创作平台，内置自由画布、接入豆包(Dola)与 Muse、支持 ComfyUI 本地工作流与 AI Agent 节点编排。",
   "author": "tangyin051212-droid",
   "license": "MIT",
   "homepage": "https://github.com/tangyin051212-droid/Super-Agent-TV#readme",

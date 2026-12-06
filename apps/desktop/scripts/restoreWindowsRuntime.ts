@@ -33,13 +33,33 @@ const vsPath = existsSync(vswhere)
   ? (await $`${vswhere} -latest -products ${"*"} -requires ${vcComponent} -property installationPath`.quiet()).stdout.toString().trim()
   : "";
 const redistVersionFile = join(vsPath, "VC/Auxiliary/Build/Microsoft.VCRedistVersion.default.txt");
-if (!vsPath || !existsSync(redistVersionFile)) {
-  // 开发构建不要求 C++ 生成工具；制作安装包时 packageWindows.ts 会校验归档中必须包含这些文件。
-  console.warn(`未找到 Visual Studio C++ 生成工具（${vcComponent}），未附带 VC++ 运行库。`);
-} else {
+const quotePowerShell = (value: string) => `'${value.replaceAll("'", "''")}'`;
+if (vsPath && existsSync(redistVersionFile)) {
   const redistDir = join(vsPath, "VC/Redist/MSVC", (await file(redistVersionFile).text()).trim(), process.arch === "arm64" ? "arm64" : "x64");
   const crtDirs = readdirSync(redistDir).filter(name => /^Microsoft\.VC\d+\.CRT$/.test(name));
   if (crtDirs.length !== 1) throw new Error(`VC++ 运行库目录应为 1 个，实际为 ${crtDirs.length}：${redistDir}`);
   for (const name of vcRuntimeFiles) copyFileSync(join(redistDir, crtDirs[0]!, name), join(dirname(targets[0]!), name));
   console.log(`已附带 VC++ 运行库：${join(redistDir, crtDirs[0]!)}`);
+} else if (process.arch === "x64") {
+  // ACT: 未安装 VS 生成工具时，回退使用本机 System32 中经过微软签名校验的 64 位 VC++ 运行库。
+  const systemDir = join(process.env.WINDIR!, "System32");
+  const systemFiles = vcRuntimeFiles.map(name => join(systemDir, name));
+  if (systemFiles.every(existsSync)) {
+    await $`powershell.exe -NoProfile -NonInteractive -Command ${`
+$ErrorActionPreference = 'Stop'
+Import-Module "$PSHOME/Modules/Microsoft.PowerShell.Security/Microsoft.PowerShell.Security.psd1"
+foreach ($path in @(${systemFiles.map(quotePowerShell).join(", ")})) {
+  $signature = Get-AuthenticodeSignature -LiteralPath $path
+  if ($signature.Status -ne 'Valid' -or $signature.SignerCertificate.Subject -notmatch 'O=Microsoft Corporation') {
+    throw "Microsoft signature verification failed: $path"
+  }
+}`}`;
+    for (const name of vcRuntimeFiles) copyFileSync(join(systemDir, name), join(dirname(targets[0]!), name));
+    console.log(`已附带系统目录微软签名 VC++ 运行库：${systemDir}`);
+  } else {
+    console.warn(`未找到 Visual Studio C++ 生成工具（${vcComponent}）或完整系统 VC++ 运行库，未附带 VC++ 运行库。`);
+  }
+} else {
+  // 开发构建不要求 C++ 生成工具；制作安装包时 packageWindows.ts 会校验归档中必须包含这些文件。
+  console.warn(`未找到 Visual Studio C++ 生成工具（${vcComponent}），未附带 VC++ 运行库。`);
 }

@@ -6,7 +6,7 @@ import { promisify } from "node:util";
 import readMacPackageIdentity from "./macPackageIdentity";
 
 const execFileAsync = promisify(execFile);
-const appIdentifier = "local.toonflow.desktop";
+const appIdentifier = "local.superAgentTv.desktop";
 type installerTarget = { version: string; hash: string };
 
 export async function verifyMacInstaller(path: string, resourcesDirectory: string, target: installerTarget) {

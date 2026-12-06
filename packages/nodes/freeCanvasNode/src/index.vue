@@ -392,11 +392,40 @@ nodeEvent.on("delete", async () => {
 });
 
 nodeTools.register({
+  name: "setImage",
+  description: "选择工作区内已有的图片文件作为此自由画布节点的底图输出，path 使用工作区相对路径",
+  parameters: z.strictObject({
+    path: z.string().min(1).max(4096),
+    mimeType: z.string().regex(/^image\/[a-zA-Z0-9.+-]+$/),
+  }),
+  async execute({ path, mimeType }, { signal }) {
+    signal?.throwIfAborted();
+    if (busy.value) throw new Error("图片正在处理，请稍后重试");
+    uploading.value = true;
+    try {
+      const content = await files.getWorkspaceFiles().read(path);
+      signal?.throwIfAborted();
+      if (!content.byteLength || content.byteLength > 100 * 1024 * 1024) throw new Error("图片不能为空且不能超过 100 MB");
+      outputs.value.image = { dataType: "IMAGE", value: { url: path, mimeType } };
+      return outputs.value.image;
+    } finally {
+      uploading.value = false;
+    }
+  },
+});
+
+nodeTools.register({
   name: "getCanvasInfo",
-  description: "读取自由画布节点的图片输出与工作区路径",
+  description: "读取自由画布节点的图片输出、连线参考图清单及已生成的下游结果节点信息",
   parameters: z.strictObject({}),
   execute() {
-    return { image: outputFile.value ?? null };
+    return {
+      image: outputFile.value ?? null,
+      incomingImage: incomingImage.value ?? null,
+      referenceCount: referenceImages.value.length,
+      references: referenceImages.value.map(({ label, url, mimeType }) => ({ label, url, mimeType })),
+      downstreamResults: downstreamResults.value,
+    };
   },
 });
 </script>

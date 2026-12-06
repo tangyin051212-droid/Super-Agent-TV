@@ -101,7 +101,7 @@ internal sealed class downloadWindow : Form
         quietMode = quiet;
         targetDirectory = directory;
         cacheDirectory = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
-            "local.toonflow.desktop", "runtime", "bun", runtimeConfig.version, "windows" + runtimeConfig.architecture);
+            "local.superAgentTv.desktop", "runtime", "bun", runtimeConfig.version, "windows" + runtimeConfig.architecture);
         SuspendLayout();
         DoubleBuffered = true;
         ResizeRedraw = true;

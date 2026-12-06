@@ -1,9 +1,9 @@
 <template>
   <div class="about">
     <div class="brand">
-      <div class="brandMark"><img class="brandLogo" :src="brandLogoUrl" alt="Toonflow Logo" /></div>
+      <div class="brandMark"><img class="brandLogo" :src="brandLogoUrl" alt="Super-Agent-TV Logo" /></div>
       <div class="brandInfo">
-        <h3>Toonflow</h3>
+        <h3>Super-Agent-TV</h3>
         <div class="brandMeta">
           <span v-if="currentVersion">v{{ currentVersion }}</span>
           <el-tag v-if="clientBuild?.channel || snapshot?.channel" type="info" size="small" round>{{ clientBuild?.channel || snapshot?.channel }}</el-tag>
@@ -18,20 +18,19 @@
             <icon-refresh :size="18" aria-hidden="true" />
             <span>版本更新</span>
           </div>
+          <p class="cardDescription">在设置页手动检查更新，联网后直接从 GitHub 仓库获取最新版本信息。</p>
         </div>
         <div class="updateActions">
-          <el-button v-if="isMobile" tag="a" size="small" type="primary" plain :href="`${repositoryUrl}/releases/latest`" target="_blank" rel="noopener noreferrer">
-            前往 GitHub 更新
+          <el-button tag="a" size="small" :href="releasePageUrl" target="_blank" rel="noopener noreferrer">
+            GitHub 发布页
           </el-button>
-          <template v-else>
-            <el-select :modelValue="updateSource" aria-label="更新源" size="small" :disabled="working || sourceSaving" @change="saveUpdateSource">
+          <template v-if="!isMobile">
+            <el-select v-if="customUpdateUrl" :modelValue="updateSource" aria-label="更新源" size="small" :disabled="working || sourceSaving" @change="saveUpdateSource">
               <template #prefix>
-                <icon-brand-github v-if="updateSource === 'github'" :size="14" aria-hidden="true" />
-                <icon-world v-else :size="14" aria-hidden="true" />
+                <icon-brand-github :size="14" aria-hidden="true" />
               </template>
-              <el-option label="官方源" value="official" />
               <el-option label="GitHub" value="github" />
-              <el-option v-if="customUpdateUrl" label="自定义源" value="custom" />
+              <el-option label="自定义源" value="custom" />
             </el-select>
             <el-badge isDot :hidden="!hasDesktopUpdate">
               <el-button size="small" type="primary" plain :loading="checking" :disabled="sourceSaving" @click="openUpdate">
@@ -41,9 +40,19 @@
           </template>
         </div>
       </div>
-      <div v-if="isLocalDesktop" class="autoUpdateSetting">
-        <span>自动更新</span>
-        <el-switch :modelValue="desktopAutoUpdate" size="small" :loading="autoUpdateSaving" :disabled="!actualPlatform.isLocalDesktop" aria-label="自动更新" @change="(value) => saveAutoUpdate(value === true)" />
+      <div v-if="!isMobile && statusSummary" class="updateStatusRow" :class="statusTone">
+        <span>{{ statusSummary }}</span>
+        <el-button
+          v-if="!checking && !updateError && snapshot?.updateAvailable && !snapshot.canUpdate"
+          tag="a"
+          type="primary"
+          link
+          size="small"
+          :href="releasePageUrl"
+          target="_blank"
+          rel="noopener noreferrer">
+          前往 GitHub 下载
+        </el-button>
       </div>
       <div v-if="!isMobile && snapshot?.hash" class="buildInfo">
         <span>构建标识</span>
@@ -52,102 +61,74 @@
       <div v-if="!isMobile && snapshot?.installFailure" class="installFailureNotice" role="alert">
         <strong>上次更新未成功</strong>
         <p>{{ snapshot.installFailure.message }}</p>
-        <p>请前往 GitHub 最新发布页或官网 toonflow.net，选择适合当前系统的完整安装包，关闭客户端后重新安装。</p>
+        <p>请前往 GitHub 最新发布页选择适合当前系统的完整安装包，关闭客户端后重新安装。</p>
         <el-button tag="a" type="primary" size="small" :href="snapshot.installFailure.downloadUrl" target="_blank" rel="noopener noreferrer">前往下载页</el-button>
-        <el-button tag="a" size="small" href="https://toonflow.net" target="_blank" rel="noopener noreferrer">前往官网</el-button>
       </div>
     </el-card>
 
     <el-card class="infoCard repositoryCard" shadow="never">
-      <a class="repositoryLink" :href="repositoryUrl" target="_blank" rel="noopener noreferrer" aria-label="GitHub 仓库：HBAI-Ltd/Toonflow-app">
+      <a class="repositoryLink" :href="repositoryUrl" target="_blank" rel="noopener noreferrer" aria-label="GitHub 仓库：tangyin051212-droid/Super-Agent-TV">
         <icon-brand-github class="repositoryIcon" :size="22" aria-hidden="true" />
         <div class="repositoryInfo">
           <span class="repositoryTitle">GitHub 仓库</span>
+          <span class="repositoryUrl" dir="ltr">{{ repositoryUrl }}</span>
         </div>
         <icon-external-link class="externalIcon" :size="16" aria-hidden="true" />
+      </a>
+    </el-card>
+
+    <el-card class="infoCard communityCard" shadow="never">
+      <div class="communityRow">
+        <div class="communityCopy">
+          <div class="cardLabel">
+            <icon-qrcode :size="18" aria-hidden="true" />
+            <span>加入交流群</span>
+          </div>
+          <p class="cardDescription">扫描右侧二维码加入 Super-Agent-TV 交流群，欢迎反馈建议、交流创作技巧与使用心得。</p>
+          <el-button class="qrZoomButton" size="small" :icon="IconQrcode" @click="qrVisible = true">查看大图</el-button>
+        </div>
+        <button class="communityQrThumb" type="button" aria-label="放大查看交流群二维码" @click="qrVisible = true">
+          <img :src="communityQrCodeUrl" alt="Super-Agent-TV 交流群二维码" />
+        </button>
+      </div>
+    </el-card>
+
+    <el-card class="infoCard acknowledgementCard" shadow="never">
+      <div class="cardLabel">
+        <icon-git-fork :size="18" aria-hidden="true" />
+        <span>开源参考与致谢</span>
+      </div>
+      <p class="acknowledgementCopy">
+        Super-Agent-TV 借鉴参考自开源项目 Toonflow，并在此基础上进行了持续深度定制与独立开发。特此注明来源，感谢原项目团队的开源贡献。
+      </p>
+      <a class="upstreamLink" :href="upstreamRepositoryUrl" target="_blank" rel="noopener noreferrer" aria-label="Toonflow 原项目仓库">
+        <icon-brand-github :size="16" aria-hidden="true" />
+        <span>原项目参考：Toonflow</span>
+        <code dir="ltr">{{ upstreamRepositoryUrl }}</code>
+        <icon-external-link class="externalIcon" :size="14" aria-hidden="true" />
       </a>
     </el-card>
 
     <el-card class="infoCard" shadow="never">
       <div class="cardHeader">
         <div class="cardLabel">
-          <icon-brand-wechat :size="20" aria-hidden="true" />
-          <span>微信交流群</span>
-        </div>
-        <el-popover trigger="click" placement="top" title="微信扫码加入交流群" :width="196">
-          <template #reference>
-            <el-button size="small" :icon="IconQrcode">展示二维码</el-button>
-          </template>
-          <q-r-code
-            :value="communityUrl"
-            :size="168"
-            type="svg"
-            color="#000000"
-            bgColor="#ffffff"
-            borderless
-            role="img"
-            aria-label="Toonflow 交流群二维码" />
-          <div class="tips">
-            Toonflow 是为爱发电的开源项目。欢迎文明交流、友善反馈；回复可能需要一些时间，请避免责问或命令式沟通，感谢你的理解与尊重。
-          </div>
-        </el-popover>
-      </div>
-    </el-card>
-
-    <el-card class="infoCard" shadow="never">
-      <div class="cardHeader">
-        <div class="cardLabel">
           <icon-shield-lock :size="20" aria-hidden="true" />
-          <span>隐私</span>
+          <span>隐私说明</span>
         </div>
         <el-button size="small" aria-haspopup="dialog" @click="privacyVisible = true">查看</el-button>
       </div>
     </el-card>
 
-    <section class="sponsorPanel" aria-label="赞助商">
-      <h3 class="sponsorTitle">
-        <icon-gift :size="20" aria-hidden="true" />
-        赞助商
-        <span class="sponsorHint">排名不分先后</span>
-        <el-popover trigger="click" placement="top" title="微信扫码洽谈商务合作" :width="196">
-          <template #reference>
-            <el-button class="sponsorContact" size="small" type="primary" link>成为赞助商</el-button>
-          </template>
-          <q-r-code
-            value="https://work.weixin.qq.com/u/vc66e4c7f8432af0d8?v=5.0.13.84802&bb=c03c3ad130"
-            :size="168"
-            type="svg"
-            color="#000000"
-            bgColor="#ffffff"
-            borderless
-            role="img"
-            aria-label="Toonflow 商务合作二维码" />
-        </el-popover>
-      </h3>
-      <div v-if="sponsors.length" class="sponsorGrid" @keydown.esc="closeSponsor">
-        <el-popover
-          v-for="sponsor in sponsors"
-          :key="sponsor.id"
-          role="dialog"
-          placement="top-start"
-          :title="sponsor.name"
-          width="min(360px, calc(100vw - 32px))"
-          :visible="activeSponsorId === sponsor.id"
-          :hideAfter="0"
-          :persistent="false"
-          @update:visible="(visible) => setSponsorVisible(sponsor.id, visible)">
-          <template #reference>
-            <button class="sponsorEntry" type="button" :aria-label="`查看 ${sponsor.name} 详情`">
-              <span v-if="sponsor.logoUrl" class="sponsorLogo"><img :src="sponsor.logoUrl" :alt="`${sponsor.name} logo`" /></span>
-              <span class="sponsorName">{{ sponsor.name }}</span>
-            </button>
-          </template>
-          <messageMarkdown v-if="sponsor.readme.trim()" class="sponsorReadme" :content="sponsor.readme" @keydown.esc="closeSponsor" />
-        </el-popover>
+    <el-dialog v-model="qrVisible" title="加入交流群" width="min(360px, calc(100vw - 32px))" alignCenter appendToBody>
+      <div class="qrDialogBody">
+        <div class="qrFrame">
+          <img :src="communityQrCodeUrl" alt="Super-Agent-TV 交流群二维码" />
+        </div>
+        <p class="tips">扫码加入 Super-Agent-TV 交流群，欢迎文明交流、分享工作流与反馈问题。</p>
       </div>
-    </section>
+    </el-dialog>
 
-    <el-dialog v-model="privacyVisible" title="隐私" width="min(660px, calc(100vw - 32px))" alignCenter appendToBody destroyOnClose>
+    <el-dialog v-model="privacyVisible" title="隐私说明" width="min(560px, calc(100vw - 32px))" alignCenter appendToBody destroyOnClose>
       <privacy />
     </el-dialog>
 
@@ -200,7 +181,7 @@
       </div>
       <template #footer>
         <el-button size="small" @click="resultVisible = false">关闭</el-button>
-        <el-button v-if="updateError && !snapshot?.installFailure && !updateInProgress" tag="a" size="small" :href="`${repositoryUrl}/releases/latest`" target="_blank" rel="noopener noreferrer">前往下载页</el-button>
+        <el-button v-if="updateError && !snapshot?.installFailure && !updateInProgress" tag="a" size="small" :href="releasePageUrl" target="_blank" rel="noopener noreferrer">前往 GitHub 发布页</el-button>
         <el-button v-if="snapshot?.installFailure" tag="a" type="primary" size="small" :href="snapshot.installFailure.downloadUrl" target="_blank" rel="noopener noreferrer">前往下载页</el-button>
         <el-button v-else-if="snapshot?.updating && !working" size="small" type="primary" @click="runUpdate('read')">重新读取状态</el-button>
         <el-button
@@ -211,6 +192,16 @@
           @click="runUpdate(snapshot.updateReady ? 'apply' : 'download')">
           {{ snapshot.updateReady ? (snapshot.usesSystemInstaller ? "打开系统安装器" : "重启并更新") : "下载更新" }}
         </el-button>
+        <el-button
+          v-else-if="!checking && !updateError && snapshot?.updateAvailable"
+          tag="a"
+          size="small"
+          type="primary"
+          :href="releasePageUrl"
+          target="_blank"
+          rel="noopener noreferrer">
+          前往 GitHub 下载
+        </el-button>
       </template>
     </el-dialog>
   </div>
@@ -218,13 +209,11 @@
 
 <script setup lang="ts">
 import { translate, t } from "@toonflow/i18n/vue";
-
 import { computed, defineAsyncComponent, onMounted, onBeforeUnmount, ref } from "vue";
 import { publicWeb } from "@/stores/multiTenant";
 import axios from "axios";
 import { ElMessage } from "element-plus";
-import { actualPlatform, isMobile, isLocalDesktop, isRemoteConnection } from "@/lib/platform";
-import { QRCode } from "tdesign-vue-next";
+import { actualPlatform, isMobile, isRemoteConnection } from "@/lib/platform";
 import {
   IconRefresh,
   IconBrandGithub,
@@ -233,37 +222,34 @@ import {
   IconArrowUpCircle,
   IconCircleCheck,
   IconArrowRight,
-  IconGift,
-  IconBrandWechat,
   IconQrcode,
+  IconGitFork,
+  IconShieldLock,
 } from "@tabler/icons-vue";
+import communityQrCodeUrl from "@toonflow/assets/communityQrCode.png";
 import { brandLogoUrl } from "@/lib/appearance";
-import type { Sponsor } from "@toonflow/server/channel";
-import http from "@/lib/http";
 import { saveSettings } from "@/stores/settings";
 import {
-  desktopAutoUpdate,
   desktopUpdateSource as updateSource,
   desktopUpdateCustomUrl as customUpdateUrl,
   desktopUpdateSnapshot as snapshot,
   desktopUpdateError as updateError,
   desktopUpdateAction as action,
   desktopUpdateChecking,
+  desktopUpdateChecked,
   hasDesktopUpdate,
   runDesktopUpdate,
-  startDesktopUpdate,
 } from "@/stores/desktopUpdate";
 
-const messageMarkdown = defineAsyncComponent(() => import("@/components/messageMarkdown.vue"));
 const privacy = defineAsyncComponent(() => import("./privacy.vue"));
-const repositoryUrl = "https://github.com/HBAI-Ltd/Toonflow-app";
-const communityUrl = "https://work.weixin.qq.com/u/vc66e4c7f8432af0d8?v=5.0.13.84802&bb=c03c3ad130";
+const repositoryUrl = "https://github.com/tangyin051212-droid/Super-Agent-TV";
+const upstreamRepositoryUrl = "https://github.com/HBAI-Ltd/Toonflow-app";
+const releasePageUrl = computed(() => snapshot.value?.releaseUrl || `${repositoryUrl}/releases/latest`);
 const clientBuild = ref<{ version: string; channel: string }>();
 const currentVersion = computed(() => actualPlatform.isDesktop && actualPlatform.isRemoteConnection
   ? clientBuild.value?.version || "" : snapshot.value?.version || import.meta.env.appVersion);
 const isPatchUpdate = computed(() => !!snapshot.value?.updateAvailable && snapshot.value.latestVersion === snapshot.value.version);
 const sourceSaving = ref(false);
-const autoUpdateSaving = ref(false);
 const checking = computed(() => desktopUpdateChecking.value);
 const working = computed(() => !!action.value);
 const updateInProgress = computed(() => working.value || !!snapshot.value?.updating);
@@ -272,43 +258,52 @@ const updatePercentage = computed(() => !updateInProgress.value && snapshot.valu
   : updateProgress.value?.total ? Math.min(100, Math.floor(updateProgress.value.received / updateProgress.value.total * 100)) : 0);
 const resultVisible = ref(false);
 const privacyVisible = ref(false);
-const activeSponsorId = ref<number>();
+const qrVisible = ref(false);
 const controller = new AbortController();
+
+const statusSummary = computed(() => {
+  if (!actualPlatform.isLocalDesktop) return "";
+  if (checking.value) return translate("正在从 GitHub 仓库检查新版本…");
+  if (snapshot.value?.installFailure) return "";
+  if (updateError.value) return updateError.value;
+  if (snapshot.value?.updateAvailable) return t`发现新版本 v${snapshot.value.latestVersion}`;
+  if (desktopUpdateChecked.value && currentVersion.value) return t`当前已是最新版本 v${currentVersion.value}`;
+  return "";
+});
+const statusTone = computed(() => {
+  if (checking.value) return "muted";
+  if (updateError.value) return "warning";
+  if (snapshot.value?.updateAvailable) return "primary";
+  return "success";
+});
+
 const resultTitle = computed(() => {
   if (snapshot.value?.installFailure) return translate("上次更新未成功");
-  if (updateError.value) return translate("更新未完成");
+  if (updateError.value) return translate("检查更新未完成");
   if (checking.value) return translate("正在检查更新");
   if (action.value === "read") return translate("正在读取更新状态");
   if (action.value === "apply") return snapshot.value?.usesSystemInstaller ? translate("正在准备更新") : translate("正在重启并更新");
   if (working.value) return translate("正在准备更新");
   if (snapshot.value?.updateReady) return translate("更新已准备完成");
   if (isPatchUpdate.value) return translate("发现小补丁更新");
-  return snapshot.value?.updateAvailable ? translate("发现新版本") : translate("暂无更新");
+  return snapshot.value?.updateAvailable ? translate("发现新版本") : translate("当前已是最新版本");
 });
 const resultMessage = computed(() => {
   if (snapshot.value?.installFailure) return snapshot.value.installFailure.message;
   if (updateError.value) return updateError.value;
-  if (checking.value) return translate("正在获取最新版本信息…");
+  if (checking.value) return translate("正在联网获取 GitHub 仓库最新版本信息…");
   if (action.value === "read") return translate("正在确认客户端的更新状态，请稍候…");
   if (snapshot.value?.usesSystemInstaller && (action.value === "apply" || snapshot.value.updateReady)) {
-    return translate("打开安装器后，请保存工作并退出 Toonflow。安装完成后重新打开应用。");
+    return translate("打开安装器后，请保存工作并退出 Super-Agent-TV。安装完成后重新打开应用。");
   }
   if (action.value === "apply") return translate("客户端即将关闭，更新完成后会自动重新打开。");
   if (working.value) return translate("正在下载并校验更新包，可以关闭此弹窗继续使用。");
   if (snapshot.value?.updateReady) return translate("点击“重启并更新”安装新版本，请先完成正在进行的任务。");
   if (!snapshot.value?.updateAvailable) return t`当前已是最新版本 v${currentVersion.value}`;
   if (snapshot.value.usesSystemInstaller) return translate("下载完成后，可通过系统安装器更新。");
-  return snapshot.value.canUpdate ? translate("有新的版本可用，下载完成后可重启更新。") : translate("当前客户端不支持应用内更新，请下载安装包。");
-});
-
-const sponsors = ref<Sponsor[]>([]);
-
-onMounted(async () => {
-  try {
-    sponsors.value = await http<Sponsor[]>({ method: "GET", url: "/api/channel/community/getSponsorList", signal: controller.signal });
-  } catch (error) {
-    if (!controller.signal.aborted) ElMessage.error(getUpdateError(error));
-  }
+  return snapshot.value.canUpdate
+    ? translate("GitHub 仓库有新版本可用，下载完成后可重启更新。")
+    : translate("GitHub 仓库已发布新版本，请点击下方按钮前往发布页下载最新安装包。");
 });
 
 onMounted(async () => {
@@ -319,22 +314,15 @@ onMounted(async () => {
       clientBuild.value = data.data;
       return;
     }
-    await runDesktopUpdate("read");
+    const localSnapshot = await runDesktopUpdate("read");
+    if (!controller.signal.aborted && !desktopUpdateChecked.value && localSnapshot.channel !== "dev" && !localSnapshot.updating && !localSnapshot.installFailure) {
+      await runDesktopUpdate("check").catch(() => {});
+    }
   } catch {
-    // ACT: 本机版本读取失败不阻塞关于页；远程页面的构建版本不冒充客户端版本。
+    // ACT: 本机版本读取或联网检查失败不阻塞关于页展示。
   }
 });
 onBeforeUnmount(() => controller.abort());
-
-function setSponsorVisible(id: number, visible: boolean) {
-  if (visible || activeSponsorId.value === id) activeSponsorId.value = visible ? id : undefined;
-}
-
-function closeSponsor(event: KeyboardEvent) {
-  if (!activeSponsorId.value) return;
-  event.stopPropagation();
-  activeSponsorId.value = undefined;
-}
 
 function openUpdate() {
   resultVisible.value = true;
@@ -345,7 +333,7 @@ function openUpdate() {
 async function saveUpdateSource(source: string) {
   if (actualPlatform.isRemoteConnection) return;
   if (source === updateSource.value || sourceSaving.value || working.value) return;
-  if (source !== "official" && source !== "github" && (source !== "custom" || !customUpdateUrl.value)) return;
+  if (source !== "github" && (source !== "custom" || !customUpdateUrl.value)) return;
   sourceSaving.value = true;
   try {
     await saveSettings(() => ({ desktopUpdateSource: source }));
@@ -353,19 +341,6 @@ async function saveUpdateSource(source: string) {
     ElMessage.error(getUpdateError(error));
   } finally {
     sourceSaving.value = false;
-  }
-}
-
-async function saveAutoUpdate(enabled: boolean) {
-  if (!actualPlatform.isLocalDesktop || autoUpdateSaving.value || enabled === desktopAutoUpdate.value) return;
-  autoUpdateSaving.value = true;
-  try {
-    await saveSettings(() => ({ desktopAutoUpdate: enabled }));
-    if (enabled) void startDesktopUpdate().catch(() => {});
-  } catch (error) {
-    ElMessage.error(getUpdateError(error));
-  } finally {
-    autoUpdateSaving.value = false;
   }
 }
 
@@ -422,10 +397,6 @@ async function runUpdate(nextAction: "read" | "check" | "download" | "apply") {
         width: 42px;
         height: 42px;
         object-fit: contain;
-
-        .dark & {
-          filter: invert(1);
-        }
       }
     }
 
@@ -458,47 +429,43 @@ async function runUpdate(nextAction: "read" | "check" | "download" | "apply") {
       padding: 14px;
     }
 
+    .cardLabel {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      color: var(--el-text-color-primary);
+      font-size: 14px;
+      font-weight: 600;
+    }
+
+    .cardDescription {
+      margin: 6px 0 0;
+      color: var(--el-text-color-secondary);
+      font-size: 12px;
+      line-height: 1.6;
+    }
+
     .cardHeader {
       display: flex;
       align-items: center;
       justify-content: space-between;
       flex-wrap: wrap;
       gap: 12px;
-
-      .cardLabel {
-        display: flex;
-        align-items: center;
-        gap: 8px;
-        color: var(--el-text-color-primary);
-        font-size: 14px;
-        font-weight: 600;
-      }
     }
 
     &.updateCard {
-      .autoUpdateSetting {
-        display: flex;
-        align-items: center;
-        justify-content: space-between;
-        gap: 8px;
-        margin-top: 8px;
-        color: var(--el-text-color-primary);
-        font-size: 13px;
-      }
-
       .cardHeader {
+        align-items: flex-start;
+
         .updateCopy {
           flex: 1;
-          min-width: 120px;
-
-          .cardDescription {
-            margin-top: 4px;
-          }
+          min-width: 180px;
         }
 
         .updateActions {
           display: flex;
           align-items: center;
+          flex-wrap: wrap;
           gap: 8px;
 
           a {
@@ -509,6 +476,33 @@ async function runUpdate(nextAction: "read" | "check" | "download" | "apply") {
             width: 120px;
           }
         }
+      }
+
+      .updateStatusRow {
+        display: flex;
+        align-items: center;
+        flex-wrap: wrap;
+        gap: 8px;
+        margin-top: 10px;
+        padding: 8px 10px;
+        border-radius: var(--ui-radius);
+        background: var(--el-fill-color-light);
+        font-size: 12px;
+        line-height: 1.5;
+
+        &.muted { color: var(--el-text-color-secondary); }
+        &.success { color: var(--el-color-success); }
+        &.primary {
+          background: var(--el-color-primary-light-9);
+          color: var(--el-color-primary);
+          font-weight: 500;
+        }
+        &.warning {
+          background: var(--el-color-warning-light-9);
+          color: var(--el-color-warning);
+        }
+
+        a { text-decoration: none; }
       }
     }
 
@@ -572,83 +566,62 @@ async function runUpdate(nextAction: "read" | "check" | "download" | "apply") {
           display: flex;
           flex: 1;
           flex-direction: column;
-          gap: 6px;
+          gap: 4px;
           min-width: 0;
 
           .repositoryTitle {
             font-size: 14px;
             font-weight: 600;
           }
+
+          .repositoryUrl {
+            color: var(--el-text-color-secondary);
+            font-size: 12px;
+            overflow-wrap: anywhere;
+          }
         }
       }
     }
-  }
 
-  .sponsorPanel {
-    margin-top: 8px;
-    min-width: 0;
-
-    .sponsorTitle {
-      display: flex;
-      align-items: center;
-      flex-wrap: wrap;
-      gap: 8px;
-      margin: 0 0 8px;
-      color: var(--el-text-color-primary);
-      font-size: 16px;
-      font-weight: 600;
-
-      .sponsorHint {
-        color: var(--el-text-color-secondary);
-        font-size: 12px;
-        font-weight: 400;
-      }
-
-      .sponsorContact {
-        margin-left: auto;
-      }
-    }
-
-    .sponsorGrid {
-      display: grid;
-      grid-template-columns: repeat(auto-fill, minmax(min(100%, 110px), 1fr));
-      gap: 6px;
-
-      .sponsorEntry {
+    &.communityCard {
+      .communityRow {
         display: flex;
         align-items: center;
-        gap: 8px;
-        min-width: 0;
-        height: 48px;
-        padding: 7px 8px;
-        border: 1px solid var(--el-border-color-lighter);
-        border-radius: var(--ui-radius);
-        background: var(--el-bg-color);
-        color: var(--el-text-color-primary);
-        font: inherit;
-        text-align: left;
-        cursor: pointer;
+        justify-content: space-between;
+        flex-wrap: wrap;
+        gap: 16px;
 
-        &:hover,
-        &[aria-expanded="true"] {
-          border-color: var(--el-border-color-darker);
-          background: var(--el-fill-color-light);
+        .communityCopy {
+          flex: 1 1 220px;
+          min-width: 0;
+
+          .qrZoomButton {
+            margin-top: 12px;
+          }
         }
 
-        &:focus-visible {
-          outline: 2px solid var(--el-color-primary);
-          outline-offset: 2px;
-        }
-
-        .sponsorLogo {
-          display: block;
+        .communityQrThumb {
+          display: grid;
+          place-items: center;
           flex-shrink: 0;
-          width: 32px;
-          height: 32px;
-          padding: 4px;
-          box-sizing: border-box;
+          width: 120px;
+          height: 120px;
+          padding: 8px;
+          border: 1px solid var(--el-border-color-light);
           border-radius: var(--ui-radius);
-          background: #fff;
+          background: #ffffff;
+          cursor: pointer;
+          transition: border-color 0.2s, transform 0.2s;
+
+          &:hover {
+            border-color: var(--el-color-primary);
+            transform: scale(1.02);
+          }
+
+          &:focus-visible {
+            outline: 2px solid var(--el-color-primary);
+            outline-offset: 2px;
+          }
 
           img {
             display: block;
@@ -657,17 +630,74 @@ async function runUpdate(nextAction: "read" | "check" | "download" | "apply") {
             object-fit: contain;
           }
         }
+      }
+    }
 
-        .sponsorName {
-          flex: 1;
-          min-width: 0;
-          overflow: hidden;
-          text-overflow: ellipsis;
-          white-space: nowrap;
-          font-size: 13px;
-          font-weight: 500;
+    &.acknowledgementCard {
+      .acknowledgementCopy {
+        margin: 8px 0 12px;
+        color: var(--el-text-color-regular);
+        font-size: 13px;
+        line-height: 1.7;
+      }
+
+      .upstreamLink {
+        display: flex;
+        align-items: center;
+        flex-wrap: wrap;
+        gap: 8px;
+        padding: 10px 12px;
+        border: 1px solid var(--el-border-color-lighter);
+        border-radius: var(--ui-radius);
+        background: var(--el-fill-color-extra-light);
+        color: var(--el-text-color-primary);
+        font-size: 13px;
+        text-decoration: none;
+        transition: border-color 0.2s, background-color 0.2s;
+
+        &:hover {
+          border-color: var(--el-color-primary);
+          background: var(--el-fill-color-light);
+        }
+
+        code {
+          color: var(--el-text-color-secondary);
+          font-size: 12px;
+          overflow-wrap: anywhere;
+        }
+
+        .externalIcon {
+          margin-left: auto;
+          flex-shrink: 0;
+          color: var(--el-text-color-secondary);
         }
       }
+    }
+  }
+}
+
+.qrDialogBody {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 14px;
+
+  .qrFrame {
+    display: grid;
+    place-items: center;
+    width: 260px;
+    max-width: 100%;
+    aspect-ratio: 1;
+    padding: 12px;
+    border-radius: var(--ui-radius);
+    background: #ffffff;
+    border: 1px solid var(--el-border-color-lighter);
+
+    img {
+      display: block;
+      width: 100%;
+      height: 100%;
+      object-fit: contain;
     }
   }
 }
@@ -677,12 +707,7 @@ async function runUpdate(nextAction: "read" | "check" | "download" | "apply") {
   color: var(--el-text-color-secondary);
   font-size: 12px;
   line-height: 1.7;
-}
-
-.sponsorReadme {
-  max-height: min(320px, 50vh);
-  overflow-y: auto;
-  overflow-wrap: anywhere;
+  text-align: center;
 }
 
 .updateResult {
@@ -803,10 +828,10 @@ async function runUpdate(nextAction: "read" | "check" | "download" | "apply") {
       margin-top: 14px;
       padding-top: 12px;
       border-top: 1px solid var(--el-border-color-lighter);
-      color: var(--el-text-color-secondary);
-      font-size: 12px;
 
       code {
+        color: var(--el-text-color-secondary);
+        font-size: 12px;
         overflow-wrap: anywhere;
       }
     }
@@ -814,13 +839,7 @@ async function runUpdate(nextAction: "read" | "check" | "download" | "apply") {
 }
 
 @keyframes spin {
-  to {
-    transform: rotate(360deg);
-  }
-}
-@media (prefers-reduced-motion: reduce) {
-  .updateResult .resultHeader .resultIcon .loadingIcon {
-    animation: none;
-  }
+  from { transform: rotate(0deg); }
+  to { transform: rotate(360deg); }
 }
 </style>

@@ -55,7 +55,7 @@ export function useMcpControl() {
   const getState = () => ({
     directory: null, canvasId: null, panel: router.currentRoute.value.path.slice(1), tools: [] as NodeToolInfo[],
     ...workspaceControl.value?.getState(),
-    projectList: workspaceStore.projectList,
+    projectList: workspaceStore.projectList.map(({ directory, name, lastOpenedAt }) => ({ directory, name, lastOpenedAt })),
   });
   watch(() => workspaceStore.project?.directory, () => {
     for (const controller of calls.values()) controller.abort(new Error("工作区已切换，本次调用已停止"));

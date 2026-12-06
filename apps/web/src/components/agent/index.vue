@@ -63,7 +63,6 @@ import { ElButton, ElMessage, ElMessageBox, ElNotification } from "element-plus"
 import { IconCalendarClock } from "@tabler/icons-vue";
 import { useWorkspaceStore } from "@/stores/workspace";
 import { multiTenantEnabled, settings } from "@/stores/settings";
-import { mobileConnection } from "@/lib/mobile";
 import useWorkspaceFiles from "@/lib/workspaceFiles";
 import http from "@/lib/http";
 import { stopAgent } from "@/lib/agentControl";
@@ -104,8 +103,7 @@ const automationSource = computed(() => conversations.value.find(item => item.ke
 const readScope = computed(() => {
   const directory = workspaceStore.project?.directory;
   if (!directory || multiTenantEnabled.value) return;
-  const host = mobileConnection.value.mode === "remote" ? mobileConnection.value.url ?? "remote" : "local";
-  return "toonflow.automationReadRuns." + JSON.stringify([host, directory, null]);
+  return "toonflow.automationReadRuns." + JSON.stringify(["local", directory, null]);
 });
 const unreadRuns = ref(new Map<string, string>());
 function readMarker(key: string) {

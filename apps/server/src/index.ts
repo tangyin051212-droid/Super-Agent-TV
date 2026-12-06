@@ -19,6 +19,7 @@ const app = await createApp({
   // ACT: 暂不安装内置团队，随团队打包一同恢复。
   // agentsRoot: resolve(appDirectory, "build/agents"),
   skillsRoot: resolve(appDirectory, fromSource ? "packages/skills" : "build/skills"),
+  providersRoot: resolve(appDirectory, fromSource ? "packages/providers/builtin" : "build/providers"),
   // ACT: 构建产物按应用版本同步内置插件，补齐旧数据目录缺少的新内置工具；同版本重复构建不会再次同步，需要时改用构建哈希。
   pluginRevision: fromSource ? undefined : config.app.version,
 });

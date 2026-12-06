@@ -136,15 +136,8 @@ async function listen(app: Application, port: number) {
 }
 
 export async function startMobileLinkRuntime(app: Application) {
-  if (isEnabled()) { stopMobileLinkRuntime(app); return; }
-  const runtime = getRuntime(app);
-  runtime.supported = true;
-  const config = getMobileLinkConfig();
-  if (config.enabled && !runtime.listener) {
-    const listener = await listen(app, config.port);
-    if (runtime.supported && !isEnabled()) runtime.listener = listener;
-    else closeListener(listener);
-  }
+  // 已移除设备互联功能，始终保持停用状态，不监听局域网共享端口。
+  stopMobileLinkRuntime(app);
 }
 
 export function stopMobileLinkRuntime(app: Application) {

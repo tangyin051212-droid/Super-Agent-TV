@@ -51,7 +51,7 @@ async function fetchAsset(baseUrl: string, name: string, signal: AbortSignal) {
 
 export function readInstalledVersion(resourcesDirectory: string, channels: string[]): versionInfo {
   const info = JSON.parse(readFileSync(join(resourcesDirectory, "version.json"), "utf8"));
-  if (info?.identifier !== "local.toonflow.desktop" || !channels.includes(info.channel) || typeof info.version !== "string"
+  if (info?.identifier !== "local.superAgentTv.desktop" || !channels.includes(info.channel) || typeof info.version !== "string"
     || !versionPattern.test(info.version) || typeof info.hash !== "string" || !buildPattern.test(info.hash)
     || typeof info.baseUrl !== "string") throw new Error(t`桌面安装标识无效，请重新安装`);
   return info;
@@ -75,8 +75,8 @@ export async function readPackageManifest(info: versionInfo, platform: "linux" |
   return next;
 }
 
-export function packageAssetName(baseUrl: string, alias: string, file: string) {
-  return baseUrl.replace(/\/$/, "") === "https://api.toonflow.net/web/version/desktopUpdates" ? alias : file;
+export function packageAssetName(_baseUrl: string, _alias: string, file: string) {
+  return file;
 }
 
 export async function downloadPackage(baseUrl: string, asset: packageAsset, name: string, path: string, setProgress: (progress: downloadProgress) => void) {

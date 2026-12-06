@@ -66,19 +66,10 @@ export async function renameWorkspaceFile(source: string, target: string) {
   }
 }
 
-async function hasCanvasFile(path: string, excludedPath?: string): Promise<boolean> {
-  if (excludedPath && isWithin(excludedPath, path)) return false;
+export async function isCanvasJsonFile(path: string): Promise<boolean> {
+  if (!/\.json$/i.test(path)) return false;
   const info = await lstat(path).catch((error: NodeJS.ErrnoException) => { if (error.code === "ENOENT") return null; throw error; });
-  if (!info) return false;
-  if (info.isDirectory()) {
-    for (const entry of await readdir(path, { withFileTypes: true })) {
-      // 资产目录与 Agent 会话目录不参与画布发现：新布局用中文「资产」，旧布局用 assets。
-      if (entry.isDirectory() && isAssetDirectoryName(entry.name)) continue;
-      if ((entry.isFile() || entry.isDirectory()) && await hasCanvasFile(resolve(path, entry.name), excludedPath)) return true;
-    }
-    return false;
-  }
-  if (!info.isFile() || !/\.json$/i.test(path)) return false;
+  if (!info || !info.isFile()) return false;
   const file = await open(path, "r");
   try {
     const buffer = Buffer.alloc(4096);
@@ -92,6 +83,22 @@ async function hasCanvasFile(path: string, excludedPath?: string): Promise<boole
     if (error instanceof SyntaxError) return false;
     throw error;
   } finally { await file.close(); }
+}
+
+async function hasCanvasFile(path: string, excludedPath?: string): Promise<boolean> {
+  if (excludedPath && isWithin(excludedPath, path)) return false;
+  const info = await lstat(path).catch((error: NodeJS.ErrnoException) => { if (error.code === "ENOENT") return null; throw error; });
+  if (!info) return false;
+  if (info.isDirectory()) {
+    for (const entry of await readdir(path, { withFileTypes: true })) {
+      // 资产目录与 Agent 会话目录不参与画布发现：新布局用中文「资产」，旧布局用 assets。
+      if (entry.isDirectory() && isAssetDirectoryName(entry.name)) continue;
+      if ((entry.isFile() || entry.isDirectory()) && await hasCanvasFile(resolve(path, entry.name), excludedPath)) return true;
+    }
+    return false;
+  }
+  if (!info.isFile() || !/\.json$/i.test(path)) return false;
+  return isCanvasJsonFile(path);
 }
 
 const deletingCanvases = new Set<string>();

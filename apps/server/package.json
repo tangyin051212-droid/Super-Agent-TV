@@ -17,6 +17,8 @@
     "./mcp": "./src/utils/mcp/runtime.ts",
     "./mobileLink": "./src/utils/mobileLink/index.ts",
     "./browser": "./src/utils/browser/index.ts",
+    "./muse": "./src/utils/muse/index.ts",
+    "./doubao": "./src/utils/doubao/index.ts",
     "./agent/types": "./src/agent/runtime/types.ts",
     "./agent/automations": "./src/agent/runtime/automations.ts",
     "./singleAgent/types": "./src/utils/singleAgent/types.ts",

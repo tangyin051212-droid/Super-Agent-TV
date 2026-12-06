@@ -132,11 +132,10 @@
 
     <el-card class="appearancePreview" shadow="never">
       <div class="previewIcon">
-        <img v-if="isWarmTheme" class="previewLogo" :src="brandLogoUrl" alt="" />
-        <icon-sparkles v-else :size="20" />
+        <img class="previewLogo" :src="brandLogoUrl" alt="" />
       </div>
       <div class="previewText">
-        <strong>Toonflow 每一个灵感，都值得被看见</strong>
+        <strong>Super-Agent-TV 每一个灵感，都值得被看见</strong>
         <p>{{ isWarmTheme ? "暖纸陶土、思源宋体与 SF Mono 代码字体的实际效果。" : "这是当前颜色、字体与圆角的实际效果。" }}</p>
       </div>
       <div class="previewBadges">
@@ -161,7 +160,6 @@ import {
   IconSunMoon,
   IconLayoutGrid,
   IconPalette,
-  IconSparkles,
   IconCheck,
   IconRestore,
 } from "@tabler/icons-vue";
@@ -196,7 +194,7 @@ const colors = [
   { value: "#e89524", label: "琥珀橙" },
   { value: "#18a17c", label: "松石绿" },
 ];
-let previousPrimaryColor = defaultUiSettings.primaryColor;
+let previousPrimaryColor = "#409eff";
 function changeColor(value: string | null) {
   if (value) updateUiSettings({ primaryColor: value });
 }

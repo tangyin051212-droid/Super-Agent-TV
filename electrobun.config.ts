@@ -9,8 +9,8 @@ export const desktopTarget = process.platform === "darwin" ? (process.arch === "
 
 export default {
   app: {
-    name: "toonflow",
-    identifier: "local.toonflow.desktop",
+    name: "Super-Agent-TV",
+    identifier: "local.superAgentTv.desktop",
     version: process.env.appVersion ?? "2.0.0",
     urlSchemes: ["toonflow"],
   },
@@ -50,8 +50,10 @@ export default {
       "build/nodes": "nodes",
       "build/ext": "ext",
       "packages/skills": "skills",
+      "packages/providers/builtin": "providers",
       ...(startupTarget ? {
         "packages/startup/assets/startup.json": "startup/startup.json",
+        "packages/startup/assets/startupLogo.bgra": "startup/startupLogo.bgra",
         "packages/startup/assets/license.txt": "startup/license.txt",
         [`packages/startup/assets/${startupTarget}`]: `startup/${startupTarget}`,
       } : {}),
@@ -76,7 +78,7 @@ export default {
   },
   release: {
     // ACT: 构建基线和补丁固定取 GitHub；客户端更新源由设置单独控制，默认官方源。
-    baseUrl: `${process.env.GITHUB_SERVER_URL || "https://github.com"}/${process.env.GITHUB_REPOSITORY || "HBAI-Ltd/Toonflow-app"}/releases/latest/download`,
+    baseUrl: `${process.env.GITHUB_SERVER_URL || "https://github.com"}/${process.env.GITHUB_REPOSITORY || "tangyin051212-droid/Super-Agent-TV"}/releases/latest/download`,
     // ACT: 常规构建不访问更新服务器；release:desktop 显式开启增量构建。
     generatePatch: process.env.generateUpdatePatch === "1",
   },

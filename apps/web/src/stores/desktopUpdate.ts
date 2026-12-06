@@ -4,14 +4,14 @@ import type { updateSnapshot } from "@toonflow/server/desktop";
 import { settings } from "@/stores/settings";
 import { actualPlatform } from "@/lib/platform";
 
-export const desktopAutoUpdate = computed(() => settings.value.desktopAutoUpdate !== false);
+export const desktopAutoUpdate = computed(() => false);
 export const desktopUpdateCustomUrl = computed(() => typeof settings.value.desktopUpdateCustomUrl === "string" ? settings.value.desktopUpdateCustomUrl : "");
-export const desktopUpdateSource = computed(() => settings.value.desktopUpdateSource === "custom" && desktopUpdateCustomUrl.value ? "custom"
-  : settings.value.desktopUpdateSource === "github" ? "github" : "official");
+export const desktopUpdateSource = computed(() => settings.value.desktopUpdateSource === "custom" && desktopUpdateCustomUrl.value ? "custom" : "github");
 export const desktopUpdateKey = computed(() => desktopUpdateSource.value === "custom" ? `custom:${desktopUpdateCustomUrl.value}` : desktopUpdateSource.value);
 export const desktopUpdateSnapshot = shallowRef<updateSnapshot | null>(null);
 export const desktopUpdateAction = ref<"read" | "check" | "download" | "apply" | null>(null);
 export const desktopUpdateChecking = computed(() => desktopUpdateAction.value === "check");
+export const desktopUpdateChecked = ref(false);
 export const desktopUpdateError = ref("");
 export const hasDesktopUpdate = computed(() => desktopUpdateSnapshot.value?.channel !== "dev"
   && !!(desktopUpdateSnapshot.value?.updateAvailable || desktopUpdateSnapshot.value?.updateReady));
@@ -20,6 +20,7 @@ watch(desktopUpdateKey, () => {
   if (desktopUpdateSnapshot.value) desktopUpdateSnapshot.value = {
     ...desktopUpdateSnapshot.value, latestVersion: "", latestHash: "", error: "", updateAvailable: false, updateReady: false, updateProgress: undefined,
   };
+  desktopUpdateChecked.value = false;
   desktopUpdateError.value = "";
 }, { flush: "sync" });
 
@@ -89,37 +90,12 @@ export function stopDesktopUpdateObservation() {
 }
 
 export function registerDesktopAutoUpdate() {
-  const intervalMs = 15 * 60 * 1000;
-  const activityEvents = ["pointerdown", "keydown", "wheel"];
-  let lastActivityAt = -Infinity;
-  function markActivity(event: Event) {
-    if (event.isTrusted && !document.hidden) lastActivityAt = Date.now();
-  }
-  for (const event of activityEvents) window.addEventListener(event, markActivity, { passive: true, capture: true });
-  void startDesktopUpdate().catch(() => {});
-  const interval = window.setInterval(() => {
-    const snapshot = desktopUpdateSnapshot.value;
-    // ACT: 只在最近十五分钟有真实操作时检查；空闲不取消已经开始的下载。
-    if (!desktopAutoUpdate.value || document.hidden || Date.now() - lastActivityAt >= intervalMs || pendingUpdate
-      || snapshot?.channel === "dev" || snapshot?.updating || snapshot?.updateReady || snapshot?.installFailure) return;
-    void startDesktopUpdate().catch(() => {});
-  }, intervalMs);
-  return () => {
-    window.clearInterval(interval);
-    for (const event of activityEvents) window.removeEventListener(event, markActivity, true);
-  };
+  // 版本更新改为仅在「设置 → 关于」界面查看并检查，不在后台自动轮询或下载。
+  return () => {};
 }
 
 export async function startDesktopUpdate() {
-  const source = desktopUpdateKey.value;
-  let snapshot = await runDesktopUpdate("read");
-  if (!desktopAutoUpdate.value || desktopUpdateKey.value !== source || snapshot.channel === "dev"
-    || snapshot.updating || snapshot.updateReady || snapshot.installFailure) return snapshot;
-  snapshot = await runDesktopUpdate("check");
-  if (!desktopAutoUpdate.value || desktopUpdateKey.value !== source || snapshot.channel === "dev" || snapshot.error
-    || snapshot.updating || snapshot.installFailure || !snapshot.canUpdate || !snapshot.updateAvailable || snapshot.updateReady) return snapshot;
-  // ACT: 关闭开关仅阻止尚未开始的自动步骤，已开始的下载继续完成；安装仍由用户确认。
-  return runDesktopUpdate("download");
+  return runDesktopUpdate("read");
 }
 
 export function runDesktopUpdate(nextAction: NonNullable<typeof desktopUpdateAction.value>) {
@@ -155,6 +131,7 @@ export function runDesktopUpdate(nextAction: NonNullable<typeof desktopUpdateAct
       });
       controller.signal.throwIfAborted();
       snapshot = publishUpdate(data.data, source);
+      if (nextAction === "check") desktopUpdateChecked.value = true;
     } catch (error) {
       if (controller.signal.aborted) throw error;
       // POST 断连也可能已经交接，只读回查；请求随 App 存活，不随关于页卸载而取消。

@@ -8,47 +8,29 @@
       <template #dropdown>
         <el-dropdown-menu>
           <el-dropdown-item class="accountMenuItem" :icon="IconSettings" command="settings">设置</el-dropdown-item>
-          <el-dropdown-item v-if="!publicWeb" class="accountMenuItem" :class="{ connected: deviceHubEnabled || mobileConnection.online === true }" command="deviceLink" :icon="deviceHubEnabled || mobileConnection.mode === 'remote' ? IconDeviceDesktop : IconQrcode">
-            <span>{{ mobileConnectionLabel }}</span>
-          </el-dropdown-item>
-          <el-dropdown-item class="accountMenuItem" :icon="IconBrandGithub" command="github">Github</el-dropdown-item>
+          <el-dropdown-item class="accountMenuItem" :icon="IconBrandGithub" command="github">GitHub</el-dropdown-item>
           <el-dropdown-item v-if="publicWeb && currentUser" class="accountMenuItem" :icon="IconLogout" command="logout" :disabled="loggingOut">退出登录</el-dropdown-item>
         </el-dropdown-menu>
       </template>
     </el-dropdown>
-    <el-badge v-if="updateDownloading || hasDesktopUpdate" class="updateBadge" isDot :hidden="updateDownloading">
-      <el-button v-if="updateDownloading" class="updateButton" type="primary" plain size="small" loading title="正在下载" aria-label="正在下载" @click="emit('openUpdate')">
-        <span class="updateLabel">{{ updatePercentage === undefined ? "正在下载" : `${updatePercentage}%` }}</span>
-      </el-button>
-      <el-button v-else class="updateButton" type="primary" plain size="small" :icon="IconDownload" title="发现新版本" aria-label="发现新版本" @click="emit('openUpdate')"><span class="updateLabel">新版</span></el-button>
-    </el-badge>
   </div>
 </template>
 
 <script setup lang="ts">
-import { computed, ref } from "vue";
+import { ref } from "vue";
 import { ElMessage } from "element-plus";
-import { IconBrandGithub, IconDeviceDesktop, IconDownload, IconLogout, IconQrcode, IconSettings } from "@tabler/icons-vue";
+import { IconBrandGithub, IconLogout, IconSettings } from "@tabler/icons-vue";
 import { translate } from "@toonflow/i18n/vue";
 import http from "@/lib/http";
 import { currentUser, publicWeb } from "@/stores/multiTenant";
-import { desktopUpdateAction, desktopUpdateSnapshot, hasDesktopUpdate } from "@/stores/desktopUpdate";
-import { deviceHubEnabled, mobileConnection, mobileConnectionLabel } from "@/lib/mobile";
 
 defineProps<{ collapsed: boolean }>();
-const emit = defineEmits<{ openSettings: []; openUpdate: []; openDeviceLink: [] }>();
-const updateDownloading = computed(() => desktopUpdateAction.value === "download"
-  || (!!desktopUpdateSnapshot.value?.updating && !desktopUpdateSnapshot.value.updateReady));
-const updatePercentage = computed(() => {
-  const progress = desktopUpdateSnapshot.value?.updateProgress;
-  return progress?.total ? Math.min(100, Math.floor(progress.received / progress.total * 100)) : undefined;
-});
+const emit = defineEmits<{ openSettings: [] }>();
 const loggingOut = ref(false);
 
 async function handleCommand(command: string) {
   if (command === "settings") emit("openSettings");
-  if (command === "deviceLink") emit("openDeviceLink");
-  if (command === "github") window.open("https://github.com/HBAI-Ltd/Toonflow-app", "_blank", "noopener,noreferrer");
+  if (command === "github") window.open("https://github.com/tangyin051212-droid/Super-Agent-TV", "_blank", "noopener,noreferrer");
   if (command !== "logout" || loggingOut.value) return;
   loggingOut.value = true;
   try {

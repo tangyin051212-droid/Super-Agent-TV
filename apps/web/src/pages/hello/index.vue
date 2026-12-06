@@ -32,18 +32,16 @@
       </div>
 
       <footer class="pageFooter">
-        <el-button class="deviceLink" size="small" :icon="IconDevices" @click="mobileConnectVisible = true">{{ mobileConnectionLabel }}</el-button>
-        <p>© {{ new Date().getFullYear() }} Toonflow · 保留所有权利。</p>
+        <p>© {{ new Date().getFullYear() }} Super-Agent-TV · 保留所有权利。</p>
       </footer>
     </section>
     <div class="artPanel" aria-hidden="true">
       <bg class="artBg" />
       <div class="artBrand">
-        <span class="artLogo" v-html="logoSvg" />
-        <span class="artName">Toonflow</span>
+        <img class="artLogo" :src="brandLogoUrl" alt="Super-Agent-TV" />
+        <span class="artName">Super-Agent-TV</span>
       </div>
     </div>
-    <mobileConnect v-model="mobileConnectVisible" />
   </main>
 </template>
 
@@ -51,18 +49,15 @@
 import { defineAsyncComponent, ref } from "vue";
 import { useRouter } from "vue-router";
 import { ElMessage } from "element-plus";
-import { IconArrowLeft, IconDevices, IconKey } from "@tabler/icons-vue";
+import { IconArrowLeft, IconKey } from "@tabler/icons-vue";
 import { customProviders, multiTenantEnabled } from "@/stores/settings";
 import { useHelloStore } from "@/stores/hello";
 import anonymousData from "@/lib/anonymousData";
-import logoSvg from "@toonflow/assets/logo.svg?raw";
+import { brandLogoUrl } from "@/lib/appearance";
 import bg from "./bg.vue";
 import languageSelect from "@/components/languageSelect.vue";
-import { mobileConnectionLabel } from "@/lib/mobile";
 
 const languageModel = defineAsyncComponent(() => import("@/components/settings/panels/languageModel/index.vue"));
-const mobileConnect = defineAsyncComponent(() => import("@/components/mobileConnect.vue"));
-const mobileConnectVisible = ref(false);
 const view = ref<"welcome" | "custom">("welcome");
 const saving = ref(false);
 const router = useRouter();
@@ -194,16 +189,6 @@ async function completeSetup() {
       color: var(--el-text-color-secondary);
       font-size: 12px;
 
-      .deviceLink {
-        margin: 0;
-        padding: 6px 10px;
-        color: var(--el-text-color-secondary);
-
-        &:hover {
-          color: var(--el-color-primary);
-        }
-      }
-
       p {
         margin: 10px 0 0;
         line-height: 1.6;
@@ -254,17 +239,7 @@ async function completeSetup() {
       .artLogo {
         width: 44px;
         height: 44px;
-        line-height: 0;
-
-        :deep(svg) {
-          display: block;
-          width: 100%;
-          height: 100%;
-        }
-
-        :deep(path) {
-          fill: #fff;
-        }
+        object-fit: contain;
       }
 
       .artName {

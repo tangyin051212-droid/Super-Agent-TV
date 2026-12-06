@@ -5,7 +5,7 @@ await createToolConfig({
   displayName: "画布操作",
   description: "新增、切换、重命名和自动整理画布，批量操作节点与连线，自动布局，并调用节点注册的函数。",
   author: "Toonflow",
-  github: "https://github.com/HBAI-Ltd/Toonflow-app",
+  github: "https://github.com/tangyin051212-droid/Super-Agent-TV",
   prompt: `getCanvas 默认只读画布概览，按需用 include 查询画布列表或可用节点类型。findCanvasNodes 按名称、ID、类型或选择状态定位节点；已知 ID 时直接用 getCanvasNodes 读取必要字段，用 getCanvasEdges 查询局部连线，用 getNodeTools 查询目标节点函数。用户可能同时编辑画布，状态变化后重新查询，不把旧快照当作当前状态。
 所有读取都有条数和体积上限，检查 hasMore/nextCursor 与截断信息；空列表但 hasMore 为 true 仍需继续扫描。继续分页时保留原查询参数，只替换 cursor，游标失效时重新查询。全图任务逐批完成，只保留进度摘要和游标，不将全部节点详情累积到上下文。
 使用实际提供的画布操作工具修改画布，不直接写入画布 JSON 代替界面操作。通过 getCanvas({include:['canvases']}) 取得画布 ID，向读写工具传入 canvasId 可直接操作后台画布，不切换界面；省略时使用本轮绑定画布。新建或明确切换画布后，后续省略 canvasId 的操作针对返回的新画布。

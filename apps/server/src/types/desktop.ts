@@ -21,6 +21,7 @@ export type updateSnapshot = {
   updateReady: boolean;
   updating: boolean;
   canUpdate: boolean;
+  releaseUrl?: string;
   usesSystemInstaller?: boolean;
   updateProgress?: { phase: "downloading" | "preparing"; received: number; total?: number };
   installFailure?: {

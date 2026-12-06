@@ -13,11 +13,16 @@ const projectDir = realpathSync(resolve(import.meta.dirname, "../../.."));
 process.chdir(projectDir);
 const nsisDir = resolve("build/desktop/nsis");
 const artifactDir = resolve(desktopConfig.build.artifactFolder);
-const installerName = `toonflow-${desktopConfig.app.version}${process.arch === "arm64" ? "-win-arm64" : ""}-Setup.exe`;
+const installerName = `Super-Agent-TV-${desktopConfig.app.version}${process.arch === "arm64" ? "-win-arm64" : ""}-Setup.exe`;
 const outputFile = join(artifactDir, installerName);
 const installerDir = resolve("apps/desktop/installer");
 const appIcon = resolve("packages/assets/logo.ico");
-const makensis = process.env.NSIS_PATH ?? "C:/Program Files (x86)/NSIS/makensis.exe";
+const makensisCandidates = [
+  process.env.NSIS_PATH,
+  "C:/Program Files (x86)/NSIS/makensis.exe",
+  process.env.LOCALAPPDATA ? join(process.env.LOCALAPPDATA, "Programs/NSIS/makensis.exe") : undefined,
+].filter((candidate): candidate is string => Boolean(candidate));
+const makensis = makensisCandidates.find(existsSync) ?? makensisCandidates[0]!;
 const csc = join(process.env.WINDIR!, "Microsoft.NET/Framework64/v4.0.30319/csc.exe");
 const helperPlatform = `/platform:${process.arch === "arm64" ? "anycpu" : "x64"}`;
 const webViewDir = join(nsisDir, "webview2");
@@ -104,19 +109,21 @@ foreach ($path in @(${helpers.map(name => quotePowerShell(join(stagingDir, name)
   });
   if (!initializeInstallBuild.success) throw new AggregateError(initializeInstallBuild.logs, "安装初始化脚本构建失败。");
 
-  // 实际启动检测按目标架构原生编译，静态链接微软 SDK 的 Loader，不依赖 .NET 运行时。
+  // 实际启动检测优先按目标架构原生编译（静态链接微软 SDK Loader）；无 VS C++ 生成工具时回退为 .NET 4.x 单文件检测程序。
   const sdkInclude = join(webViewSdkDir, "build/native/include");
   const sdkLoader = join(webViewSdkDir, `build/native/${process.arch}/WebView2LoaderStatic.lib`);
+  const sdkCoreDll = join(webViewSdkDir, "lib/net462/Microsoft.Web.WebView2.Core.dll");
+  const sdkRuntimeLoaderDll = join(webViewSdkDir, `runtimes/win-${process.arch}/native/WebView2Loader.dll`);
   const sdkLicense = join(webViewSdkDir, "LICENSE.txt");
   const sdkNotice = join(webViewSdkDir, "NOTICE.txt");
-  if (![join(sdkInclude, "WebView2.h"), sdkLoader, sdkLicense, sdkNotice].every(existsSync)) {
+  if (![join(sdkInclude, "WebView2.h"), sdkLoader, sdkCoreDll, sdkRuntimeLoaderDll, sdkLicense, sdkNotice].every(existsSync)) {
     mkdirSync(webViewSdkDir, { recursive: true });
     const sdkArchive = join(webViewSdkDir, "webViewSdk.nupkg");
     try {
       await $`curl.exe --fail --location --max-time 120 --output ${sdkArchive} https://api.nuget.org/v3-flatcontainer/microsoft.web.webview2/${webViewSdkVersion}/microsoft.web.webview2.${webViewSdkVersion}.nupkg`;
       const sdkHash = new Bun.CryptoHasher("sha256").update(await file(sdkArchive).arrayBuffer()).digest("hex");
       if (sdkHash !== webViewSdkHash) throw new Error(`WebView2 SDK 包哈希不一致，已拒绝使用：${sdkHash}`);
-      await $`tar.exe -xf ${sdkArchive} -C ${webViewSdkDir} build/native/include/WebView2.h build/native/x64/WebView2LoaderStatic.lib build/native/arm64/WebView2LoaderStatic.lib LICENSE.txt NOTICE.txt`;
+      await $`tar.exe -xf ${sdkArchive} -C ${webViewSdkDir} build/native/include/WebView2.h build/native/x64/WebView2LoaderStatic.lib build/native/arm64/WebView2LoaderStatic.lib lib/net462/Microsoft.Web.WebView2.Core.dll runtimes/win-x64/native/WebView2Loader.dll runtimes/win-arm64/native/WebView2Loader.dll LICENSE.txt NOTICE.txt`;
     } catch (error) {
       rmSync(sdkLoader, { force: true });
       throw error;
@@ -132,64 +139,94 @@ foreach ($path in @(${helpers.map(name => quotePowerShell(join(stagingDir, name)
     ? (await $`${vswhere} -latest -products ${"*"} -requires ${vcComponent} -property installationPath`.quiet()).stdout.toString().trim()
     : "";
   const vcvars = join(vsPath, "VC/Auxiliary/Build/vcvarsall.bat");
-  if (!vsPath || !existsSync(vcvars)) throw new Error(`缺少 Visual Studio C++ 生成工具（${vcComponent}），无法编译 WebView2 检测程序。`);
-  // ACT: 经 .cmd 文件调用 vcvarsall 取得编译环境，避免命令行引号被 cmd 与进程参数规则二次解析。
-  const vcvarsScript = join(stagingDir, "vcvars.cmd");
-  await write(vcvarsScript, `@call "${vcvars}" ${process.arch} >nul || exit /b 1\r\n@set\r\n`);
-  const { stdout: vcvarsOutput } = await $`cmd.exe /d /c ${vcvarsScript}`.quiet();
-  const msvcEnv = Object.fromEntries(vcvarsOutput.toString().split(/\r?\n/).flatMap(line => {
-    const match = /^([^=]+)=(.*)$/.exec(line);
-    return match ? [[match[1], match[2]]] : [];
-  }));
-  const cl = Bun.which("cl.exe", { PATH: msvcEnv.Path ?? msvcEnv.PATH ?? "" });
-  if (!cl) throw new Error("vcvarsall 未提供 cl.exe，无法编译 WebView2 检测程序。");
-  await $`${cl} /nologo /std:c++17 /EHsc /O1 /MT /W4 /utf-8 /DUNICODE /D_UNICODE /I${sdkInclude} /Fe${webViewChecker} ${join(installerDir, "checkWebView2.cpp")} /link /MANIFEST:EMBED ${sdkLoader} version.lib ole32.lib user32.lib advapi32.lib shell32.lib shlwapi.lib wintrust.lib crypt32.lib`
-    .env(msvcEnv)
-    .cwd(stagingDir);
+  if (vsPath && existsSync(vcvars)) {
+    // ACT: 经 .cmd 文件调用 vcvarsall 取得编译环境，避免命令行引号被 cmd 与进程参数规则二次解析。
+    const vcvarsScript = join(stagingDir, "vcvars.cmd");
+    await write(vcvarsScript, `@call "${vcvars}" ${process.arch} >nul || exit /b 1\r\n@set\r\n`);
+    const { stdout: vcvarsOutput } = await $`cmd.exe /d /c ${vcvarsScript}`.quiet();
+    const msvcEnv = Object.fromEntries(vcvarsOutput.toString().split(/\r?\n/).flatMap(line => {
+      const match = /^([^=]+)=(.*)$/.exec(line);
+      return match ? [[match[1], match[2]]] : [];
+    }));
+    const cl = Bun.which("cl.exe", { PATH: msvcEnv.Path ?? msvcEnv.PATH ?? "" });
+    if (!cl) throw new Error("vcvarsall 未提供 cl.exe，无法编译 WebView2 检测程序。");
+    await $`${cl} /nologo /std:c++17 /EHsc /O1 /MT /W4 /utf-8 /DUNICODE /D_UNICODE /I${sdkInclude} /Fe${webViewChecker} ${join(installerDir, "checkWebView2.cpp")} /link /MANIFEST:EMBED ${sdkLoader} version.lib ole32.lib user32.lib advapi32.lib shell32.lib shlwapi.lib wintrust.lib crypt32.lib`
+      .env(msvcEnv)
+      .cwd(stagingDir);
+  } else {
+    console.warn(`未找到 Visual Studio C++ 生成工具（${vcComponent}），改用 .NET Framework 编译 WebView2 检测程序。`);
+    await $`${csc} /nologo /target:exe ${helperPlatform} /optimize+ /reference:System.Windows.Forms.dll /reference:System.Drawing.dll /reference:${sdkCoreDll} /resource:${sdkCoreDll},Microsoft.Web.WebView2.Core.dll /resource:${sdkRuntimeLoaderDll},WebView2Loader.dll /out:${webViewChecker} ${assemblyInfo} ${join(installerDir, "checkWebView2.cs")}`;
+  }
   await $`${csc} /nologo /target:exe ${helperPlatform} /optimize+ /out:${runningChecker} ${assemblyInfo} ${join(installerDir, "checkRunning.cs")}`;
   await signWindows([webViewChecker, runningChecker]);
-  // ACT: 每次打包刷新微软引导器，验签通过后才替换旧文件，避免长期沿用旧版组件。
-  // ACT: 官方短链不可达时，可显式传入它当前重定向的微软 CDN 地址；不关闭 TLS 或复用旧缓存。
-  let bootstrapperUrl = new URL(process.env.webView2BootstrapperUrl || "https://go.microsoft.com/fwlink/p/?LinkId=2124703");
-  const temporary = `${bootstrapper}.tmp.exe`;
-  try {
-    const signal = AbortSignal.timeout(120000);
-    for (let redirects = 0; ; redirects++) {
-      if (bootstrapperUrl.protocol !== "https:" || bootstrapperUrl.username || bootstrapperUrl.password ||
-        !["go.microsoft.com", "msedge.sf.dl.delivery.mp.microsoft.com"].includes(bootstrapperUrl.hostname)) {
-        throw new Error("WebView2 引导器下载地址必须是微软官方 HTTPS 短链或 CDN 地址。");
-      }
-      const response = await fetch(bootstrapperUrl, { signal, redirect: "manual" });
-      if (response.status >= 300 && response.status < 400) {
-        await response.body?.cancel();
-        const location = response.headers.get("location");
-        if (!location || redirects >= 5) throw new Error("WebView2 引导器下载重定向无效或次数过多。");
-        bootstrapperUrl = new URL(location, bootstrapperUrl);
-        continue;
-      }
-      if (!response.ok) throw new Error(`WebView2 引导器下载失败：HTTP ${response.status}`);
-      if (!response.body) throw new Error("WebView2 引导器下载内容为空。");
-      const chunks: Uint8Array[] = [];
-      let size = 0;
-      for await (const chunk of response.body) {
-        size += chunk.byteLength;
-        if (size > 16 * 1024 * 1024) throw new Error("WebView2 引导器超过 16 MiB 下载上限。");
-        chunks.push(chunk);
-      }
-      if (!size) throw new Error("WebView2 引导器下载内容为空。");
-      await write(temporary, Buffer.concat(chunks, size));
-      break;
-    }
+  const verifyMicrosoftBootstrapper = async (targetPath: string) => {
     await $`powershell.exe -NoProfile -NonInteractive -Command ${`
   $ErrorActionPreference = 'Stop'
   Import-Module "$PSHOME/Modules/Microsoft.PowerShell.Security/Microsoft.PowerShell.Security.psd1"
-  $signature = Get-AuthenticodeSignature -LiteralPath ${quotePowerShell(temporary)}
+  $signature = Get-AuthenticodeSignature -LiteralPath ${quotePowerShell(targetPath)}
   if ($signature.Status -ne 'Valid' -or $signature.SignerCertificate.Subject -notmatch 'O=Microsoft Corporation') {
     throw "Microsoft signature verification failed: WebView2 bootstrapper"
   }`}`;
-    renameSync(temporary, bootstrapper);
-  } finally {
-    rmSync(temporary, { force: true });
+  };
+  let reuseCachedBootstrapper = false;
+  if (existsSync(bootstrapper)) {
+    try {
+      await verifyMicrosoftBootstrapper(bootstrapper);
+      reuseCachedBootstrapper = true;
+    } catch {
+      // 旧缓存未通过微软数字签名校验，重新下载。
+    }
+  }
+  if (!reuseCachedBootstrapper) {
+    let bootstrapperUrl = new URL(process.env.webView2BootstrapperUrl || "https://go.microsoft.com/fwlink/p/?LinkId=2124703");
+    const temporary = `${bootstrapper}.tmp.exe`;
+    try {
+      const allowedHosts = ["go.microsoft.com", "msedge.sf.dl.delivery.mp.microsoft.com"];
+      const downloadViaFetch = async () => {
+        let currentUrl = new URL(bootstrapperUrl.href);
+        const signal = AbortSignal.timeout(120000);
+        for (let redirects = 0; ; redirects++) {
+          if (currentUrl.protocol !== "https:" || currentUrl.username || currentUrl.password ||
+            !allowedHosts.includes(currentUrl.hostname)) {
+            throw new Error("WebView2 引导器下载地址必须是微软官方 HTTPS 短链或 CDN 地址。");
+          }
+          const response = await fetch(currentUrl, { signal, redirect: "manual" });
+          if (response.status >= 300 && response.status < 400) {
+            await response.body?.cancel();
+            const location = response.headers.get("location");
+            if (!location || redirects >= 5) throw new Error("WebView2 引导器下载重定向无效或次数过多。");
+            currentUrl = new URL(location, currentUrl);
+            continue;
+          }
+          if (!response.ok) throw new Error(`WebView2 引导器下载失败：HTTP ${response.status}`);
+          if (!response.body) throw new Error("WebView2 引导器下载内容为空。");
+          const chunks: Uint8Array[] = [];
+          let size = 0;
+          for await (const chunk of response.body) {
+            size += chunk.byteLength;
+            if (size > 16 * 1024 * 1024) throw new Error("WebView2 引导器超过 16 MiB 下载上限。");
+            chunks.push(chunk);
+          }
+          if (!size) throw new Error("WebView2 引导器下载内容为空。");
+          await write(temporary, Buffer.concat(chunks, size));
+          return;
+        }
+      };
+      try {
+        await downloadViaFetch();
+      } catch (fetchError) {
+        if (bootstrapperUrl.protocol !== "https:" || bootstrapperUrl.username || bootstrapperUrl.password ||
+          !allowedHosts.includes(bootstrapperUrl.hostname)) {
+          throw fetchError;
+        }
+        // ACT: 部分网络下 Bun fetch 直连微软短链可能被重置；回退系统 curl（仍强制微软官方域名与后续 Authenticode 验签）。
+        await $`curl.exe --fail --location --max-redirs 5 --retry 2 --max-time 300 --max-filesize 16777216 --output ${temporary} ${bootstrapperUrl.href}`;
+      }
+      await verifyMicrosoftBootstrapper(temporary);
+      renameSync(temporary, bootstrapper);
+    } finally {
+      rmSync(temporary, { force: true });
+    }
   }
 
   const signingArgs = process.env.windowsSigningThumbprint?.trim()

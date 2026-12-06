@@ -1,5 +1,6 @@
 import type { Request } from "express";
 import { lstat, mkdir, realpath, stat } from "@toonflow/file";
+import { homedir } from "node:os";
 import { dirname, isAbsolute, relative, resolve, sep } from "node:path";
 import conf from "@/utils/conf";
 import { getMobileLinkConfig, isMobileLinkRequest } from "@/utils/mobileLink";
@@ -92,4 +93,111 @@ export async function resolveWorkspace(req: Request, path: string) {
     if (offset !== ".." && !offset.startsWith(`..${sep}`) && !isAbsolute(offset)) return directory;
   }
   throw Object.assign(new Error("服务器部署只能使用服务器工作区"), { status: 403 });
+}
+
+export function validateProjectFolderName(rawName: string) {
+  const name = rawName.trim();
+  if (
+    !name
+    || name.length > 120
+    || name === "."
+    || name === ".."
+    || /[\\/:*?"<>|\x00-\x1f]/.test(name)
+    || /[. ]$/.test(name)
+    || /^(con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\.|$)/i.test(name)
+  ) {
+    throw Object.assign(new Error("项目名称不能包含路径分隔符或非法文件名字符"), { status: 400 });
+  }
+  return name;
+}
+
+function normalizeComparePath(path: string) {
+  const resolved = resolve(path);
+  return process.platform === "win32" ? resolved.toLowerCase() : resolved;
+}
+
+export function isSamePath(left: string, right: string) {
+  return normalizeComparePath(left) === normalizeComparePath(right);
+}
+
+function isPathWithinOrEqual(parent: string, child: string) {
+  const offset = relative(normalizeComparePath(parent), normalizeComparePath(child));
+  return offset !== ".." && !offset.startsWith(`..${sep}`) && !isAbsolute(offset);
+}
+
+async function resolveIfExists(path: string) {
+  return realpath(path).catch(() => resolve(path));
+}
+
+export type ProjectDeletePolicy = {
+  deletable: boolean;
+  isWorkspaceRoot: boolean;
+  inWorkspaceRoot: boolean;
+  reason?: string;
+};
+
+export async function getProjectDeletePolicy(directory: string, workspaceRoot: string): Promise<ProjectDeletePolicy> {
+  const target = await resolveIfExists(directory);
+  const root = await resolveIfExists(workspaceRoot);
+  const isWorkspaceRoot = isSamePath(target, root);
+  const inWorkspaceRoot = !isWorkspaceRoot && isPathWithinOrEqual(root, target);
+
+  if (isWorkspaceRoot) {
+    return { deletable: false, isWorkspaceRoot: true, inWorkspaceRoot: false, reason: "工作区根目录不能删除，仅可从项目列表移除" };
+  }
+
+  // 文件系统根目录禁止删除。
+  if (dirname(target) === target) {
+    return { deletable: false, isWorkspaceRoot: false, inWorkspaceRoot: false, reason: "磁盘根目录不能删除，仅可从项目列表移除" };
+  }
+
+  // 受保护目录及其任意祖先目录禁止删除，避免误删应用、数据、仓库或用户主目录。
+  const dataRoot = await resolveIfExists(dirname(conf.path));
+  const cwdRoot = await resolveIfExists(process.cwd());
+  const homeRoot = await resolveIfExists(homedir());
+  const protectedRoots = [root, dataRoot, cwdRoot, homeRoot];
+  if (getRuntimePlatform().desktop) {
+    protectedRoots.push(await resolveIfExists(resolve(process.execPath, process.platform === "darwin" ? "../../.." : "../..")));
+  }
+
+  for (const protectedRoot of protectedRoots) {
+    if (isSamePath(target, protectedRoot) || isPathWithinOrEqual(target, protectedRoot)) {
+      return { deletable: false, isWorkspaceRoot: false, inWorkspaceRoot, reason: "受保护的应用、数据或系统目录不能删除，仅可从项目列表移除" };
+    }
+  }
+
+  // 应用数据目录内的非工作区子目录（如素材、配置、供应商、多租户数据库等）禁止删除。
+  if (!inWorkspaceRoot && isPathWithinOrEqual(dataRoot, target)) {
+    return { deletable: false, isWorkspaceRoot: false, inWorkspaceRoot: false, reason: "应用数据目录不能删除，仅可从项目列表移除" };
+  }
+
+  // 用户个人常见一级目录本身及其祖先目录禁止删除（其内部新建的项目子文件夹不受此限）。
+  const personalFolders = ["Desktop", "Documents", "Downloads", "Pictures", "Videos", "Music", "OneDrive"]
+    .map(folder => resolve(homeRoot, folder));
+  const usersParent = resolve(homeRoot, "..");
+  if (dirname(usersParent) !== usersParent) personalFolders.push(usersParent);
+
+  for (const folder of personalFolders) {
+    if (isSamePath(target, folder) || isPathWithinOrEqual(target, folder)) {
+      return { deletable: false, isWorkspaceRoot: false, inWorkspaceRoot, reason: "系统目录或常用个人文件夹不能直接删除，仅可从项目列表移除" };
+    }
+  }
+
+  // 系统程序目录及其任意子目录、祖先目录一律禁止删除。
+  const systemFolders = process.platform === "win32"
+    ? [
+      process.env.SystemRoot || "C:\\Windows",
+      process.env.ProgramFiles || "C:\\Program Files",
+      process.env["ProgramFiles(x86)"] || "C:\\Program Files (x86)",
+      process.env.ProgramData || "C:\\ProgramData",
+    ]
+    : ["/etc", "/usr", "/var", "/bin", "/sbin", "/lib", "/opt", "/System", "/Applications", "/Library"];
+
+  for (const folder of systemFolders) {
+    if (isSamePath(target, folder) || isPathWithinOrEqual(target, folder) || isPathWithinOrEqual(folder, target)) {
+      return { deletable: false, isWorkspaceRoot: false, inWorkspaceRoot, reason: "系统目录不能删除，仅可从项目列表移除" };
+    }
+  }
+
+  return { deletable: true, isWorkspaceRoot: false, inWorkspaceRoot };
 }

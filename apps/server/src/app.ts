@@ -23,6 +23,7 @@ export async function createApp({
   extRoot,
   skillsRoot,
   agentsRoot,
+  providersRoot,
   pluginRevision,
   resolveModelRunner,
 }: {
@@ -34,6 +35,7 @@ export async function createApp({
   extRoot?: string;
   skillsRoot?: string;
   agentsRoot?: string;
+  providersRoot?: string;
   pluginRevision?: string;
   resolveModelRunner?: ResolveModelRunner;
 }) {
@@ -64,9 +66,10 @@ export async function createApp({
     const { default: initializeExt } = await import("@/utils/plugins/initializeExt");
     await initializeExt(resolve(dataDirectory, "ext"), extRoot, pluginRevision);
   }
-  // ACT: 技能和团队只补首次安装，保留用户修改。
+  // ACT: 技能、团队和内置供应商只补首次安装或缺失项，保留用户修改。
   if (dataDirectory && skillsRoot) await initializePlugins(resolve(dataDirectory, "skills"), skillsRoot);
   if (dataDirectory && agentsRoot) await initializePlugins(resolve(dataDirectory, "agents"), agentsRoot);
+  if (dataDirectory && providersRoot) await initializePlugins(resolve(dataDirectory, "providers"), providersRoot, /^[a-z][a-zA-Z0-9]*\.ts$/);
   const app = express();
   app.locals.appVersion = appVersion;
   // ACT: 内置身份取自当前发行包的目录，不依赖作者或安装记录；更新后的同名插件仍属于内置插件。

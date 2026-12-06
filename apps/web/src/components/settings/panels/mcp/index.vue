@@ -5,7 +5,7 @@
         <h3 id="mcpEnabledTitle">开启 MCP</h3>
         <el-switch :modelValue="mcpSettings.enabled" :loading="saving" aria-label="开启 MCP" @change="(value) => setEnabled(value === true)" />
       </div>
-      <p class="description">允许外部 Coding 工具和 Agent 操作 Toonflow。开启后，将客户端配置添加到对应工具中。</p>
+      <p class="description">允许外部 Coding 工具和 Agent 操作 Super-Agent-TV。开启后，将客户端配置添加到对应工具中。</p>
     </section>
 
     <section class="settingSection" aria-labelledby="mcpConnectionTitle">
@@ -26,7 +26,7 @@
           </li>
         </ul>
       </template>
-      <p class="description">画布与节点操作需要 Toonflow 界面保持打开。</p>
+      <p class="description">画布与节点操作需要 Super-Agent-TV 界面保持打开。</p>
     </section>
 
     <section class="settingSection" aria-labelledby="mcpEndpointTitle">
@@ -49,8 +49,8 @@
     </section>
 
     <section class="settingSection" aria-labelledby="mcpSkillTitle">
-      <h3 id="mcpSkillTitle">Toonflow Skill</h3>
-      <p class="description">教外部 Agent 组合使用 Toonflow 工具。将 SKILL.md 安装到对应 Coding 工具的技能目录。</p>
+      <h3 id="mcpSkillTitle">Super-Agent-TV Skill</h3>
+      <p class="description">教外部 Agent 组合使用 Super-Agent-TV 工具。将 SKILL.md 安装到对应 Coding 工具的技能目录。</p>
       <div class="actions">
         <el-button :icon="IconFileText" :loading="skillAction === 'view'" :disabled="!!skillAction" @click="handleSkill('view')">查看 Skill</el-button>
         <el-button :icon="IconCopy" :loading="skillAction === 'copy'" :disabled="!!skillAction" @click="handleSkill('copy')">复制</el-button>
@@ -73,7 +73,7 @@
       <p v-else-if="!promptLoading" class="description">开启 MCP 并确认服务地址可用后，这里会生成安装提示词。</p>
     </section>
 
-    <el-dialog v-model="skillVisible" title="Toonflow Skill" width="min(760px, calc(100vw - 32px))" alignCenter appendToBody>
+    <el-dialog v-model="skillVisible" title="Super-Agent-TV Skill" width="min(760px, calc(100vw - 32px))" alignCenter appendToBody>
       <div class="skillContent"><messageMarkdown :content="skillContent" /></div>
     </el-dialog>
     <el-dialog v-model="promptVisible" title="一键安装提示词" width="min(760px, calc(100vw - 32px))" alignCenter appendToBody>
@@ -89,7 +89,7 @@
 
 <script setup lang="ts">
 import { translate } from "@toonflow/i18n/vue";
-import { computed, onMounted, ref, watch } from "vue";
+import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import axios from "axios";
 import { ElMessage, type InputInstance } from "element-plus";
 import { IconCopy, IconDownload, IconFileText, IconRefresh, IconTerminal2 } from "@tabler/icons-vue";
@@ -136,6 +136,7 @@ const installPrompt = ref("");
 const installError = ref("");
 const promptLoading = ref(false);
 const promptVisible = ref(false);
+let statusSyncTimer: ReturnType<typeof setTimeout> | undefined;
 
 function errorMessage(error: unknown) {
   return axios.isAxiosError<{ message?: string }>(error) ? error.response?.data?.message || error.message : error instanceof Error ? error.message : translate("操作失败");
@@ -168,6 +169,11 @@ async function setEnabled(enabled: boolean) {
     });
     await refreshStatus();
     await loadInstallPrompt();
+    if (enabled && !status.value?.connections.length) {
+      clearTimeout(statusSyncTimer);
+      // ACT: 开启 MCP 后页面 SSE 握手存在短暂延迟，补刷一次使连接状态立即呈现。
+      statusSyncTimer = setTimeout(() => { void refreshStatus(); }, 500);
+    }
   } catch (error) {
     ElMessage.error(errorMessage(error));
   } finally {
@@ -262,12 +268,15 @@ async function copyInstallPrompt() {
 async function downloadInstallPrompt() {
   if (!installPrompt.value) return;
   const blob = new Blob([installPrompt.value], { type: "text/markdown;charset=utf-8" });
-  await saveFile(() => Promise.resolve(blob), "toonflow-install-prompt.md");
+  await saveFile(() => Promise.resolve(blob), "super-agent-tv-install-prompt.md");
 }
 
 onMounted(async () => {
   await refreshStatus();
   await loadInstallPrompt();
+});
+onBeforeUnmount(() => {
+  clearTimeout(statusSyncTimer);
 });
 </script>
 

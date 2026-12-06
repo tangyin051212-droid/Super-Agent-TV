@@ -79,11 +79,11 @@ if (isWindows) {
   const assemblyInfo = resolve(protocolDir, "assemblyInfo.cs");
   writeAtomicSync(assemblyInfo, [
     "using System.Reflection;",
-    '[assembly: AssemblyTitle("Toonflow")]',
-    '[assembly: AssemblyProduct("Toonflow")]',
-    '[assembly: AssemblyCompany("HBAI-Ltd")]',
-    '[assembly: AssemblyDescription("Toonflow desktop component")]',
-    '[assembly: AssemblyCopyright("Copyright (c) HBAI-Ltd")]',
+    '[assembly: AssemblyTitle("Super-Agent-TV")]',
+    '[assembly: AssemblyProduct("Super-Agent-TV")]',
+    '[assembly: AssemblyCompany("Super-Agent-TV")]',
+    '[assembly: AssemblyDescription("Super-Agent-TV desktop component")]',
+    '[assembly: AssemblyCopyright("Copyright (c) Super-Agent-TV")]',
     `[assembly: AssemblyVersion("${version}.0")]`,
     `[assembly: AssemblyFileVersion("${version}.0")]`,
     `[assembly: AssemblyInformationalVersion("${version}")]`,

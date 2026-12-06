@@ -16,7 +16,7 @@ import { appOperations, runAppOperation, type InstallDetails } from "@/utils/mcp
 import { listTools } from "@/utils/plugins/tools";
 import { runPluginDevelopment } from "@/utils/plugins/development";
 import { installMarketPlugin, installMarketPluginSchema, resolveMarketPlugin, searchPluginMarket, searchPluginMarketSchema } from "@/lib/pluginMarket";
-import { isLocalHostRequest, isLocalWorkspaceRequest } from "@/utils/workspace";
+import { isLocalHostRequest, isLocalWorkspaceRequest, validateProjectFolderName } from "@/utils/workspace";
 import { isWithin, lockWorkspaceFiles, protectWorkspaceRoot, renameWorkspaceFile, removeWorkspaceFile, resolveWorkspacePath, writeWorkspaceFile } from "@/utils/workspace/files";
 import { getRuntimePlatform } from "@/lib/platform";
 import { thinkingLevels } from "@/lib/modelReasoning";
@@ -127,12 +127,12 @@ const uiDescriptions: Record<keyof typeof uiSchemas, string> = {
 };
 
 async function prepareProjectDirectory(directory: string, name?: string) {
-  if (name && /[\\/:*?"<>|]/.test(name)) throw new Error("项目名称不能包含路径分隔符或特殊字符");
+  const safeName = name ? validateProjectFolderName(name) : undefined;
   let target = directory;
   if (!target) {
-    if (!name) throw new Error("需要提供 directory 或 name 之一");
+    if (!safeName) throw new Error("需要提供 directory 或 name 之一");
     const root = await realpath(resolve(dirname(conf.path), "workspaces"));
-    target = resolve(root, name);
+    target = resolve(root, safeName);
   }
   if (!isAbsolute(target)) throw new Error("项目目录必须是绝对路径");
   // ACT: 与 resolveDirectory 一致，服务器部署只能在 data/workspaces 内建项目，避免越权写入任意位置。
@@ -159,7 +159,7 @@ export function redactSecrets(value: unknown): unknown {
     if (key === "headers" && item && typeof item === "object" && !Array.isArray(item)) {
       return [key, Object.fromEntries(Object.entries(item).map(([name, header]) => [name, header ? "[REDACTED]" : header]))];
     }
-    return [key, /(?:api.?key|access.?token|refresh.?token|password|secret|authorization)$|^token$/i.test(key) ? (item ? "[REDACTED]" : "") : redactSecrets(item)];
+    return [key, /(?:api.?key|access.?token|refresh.?token|password|secret|authorization|cookie|cookies)$|^token$/i.test(key) ? (item ? "[REDACTED]" : "") : redactSecrets(item)];
   }));
 }
 
@@ -213,7 +213,7 @@ export async function getMcpTools(): Promise<McpTool[]> {
         await writeWorkspaceFile(resolve(projectDirectory, canvasId), `${JSON.stringify({ toonflowCanvas: true, nodes: [], edges: [], viewport: { x: 0, y: 0, zoom: 1 } }, null, 2)}\n`, true);
         signal.throwIfAborted();
         if (!open) return { directory: projectDirectory, canvasId, opened: false };
-        const result = await callControl(connection.id, "openProject", { directory: projectDirectory }, signal, projectDirectory);
+        const result = await callControl(connection.id, "openProject", { directory: projectDirectory }, signal, directory);
         return { directory: projectDirectory, canvasId, opened: true, state: result };
       }
       const result = await callControl(connection.id, name, args, signal, directory);
@@ -294,21 +294,26 @@ export async function getMcpTools(): Promise<McpTool[]> {
     } finally { release(); }
     return { success: true };
   }));
-  tools.push(wrapTool("listAppOperations", "按需查询插件、媒体供应商、素材库和 Agent 历史管理操作及其参数。先查询 schema，再调用 appOperation。", z.toJSONSchema(z.strictObject({ name: z.string().optional() })), async args => {
-    return appOperations.filter(item => !args.name || item.name === args.name).map(({ name, description, parameters, path }) => {
+  tools.push(wrapTool("listAppOperations", "按需查询应用管理操作及其参数，覆盖模型目录、项目管理、ComfyUI、豆包/Dola、Muse、本地语音 TTS、本地 ONNX 模型、插件/扩展/技能/团队、媒体供应商、素材库、Agent 历史与自动化任务。可用 name 查单项或 query 按关键词筛选；先查询 schema，再调用 appOperation。", z.toJSONSchema(z.strictObject({ name: z.string().optional(), query: z.string().trim().max(120).optional() })), async args => {
+    const query = typeof args.query === "string" && args.query ? args.query.toLowerCase() : "";
+    return appOperations.filter(item => {
+      if (args.name) return item.name === args.name;
+      if (!query) return true;
+      return item.name.toLowerCase().includes(query) || item.description.toLowerCase().includes(query);
+    }).map(({ name, description, parameters, injectDirectory }) => {
       const schema = z.toJSONSchema(parameters);
-      if (path.startsWith("/api/agent/")) {
+      if (injectDirectory) {
         delete schema.properties?.directory;
         schema.required = schema.required?.filter(key => key !== "directory");
       }
       return { name, description, parameters: schema };
     });
   }));
-  tools.push(wrapTool("appOperation", "执行 listAppOperations 公布的应用管理操作，parameters 必须符合对应 schema。文件与节点操作使用专门工具；安装来源、覆盖和卸载须符合用户请求。", z.toJSONSchema(z.strictObject({ name: z.string(), parameters: z.record(z.string(), z.json()) })), async (args, target, signal) => {
+  tools.push(wrapTool("appOperation", "执行 listAppOperations 公布的应用管理操作，parameters 必须符合对应 schema。文件与节点操作使用专门工具；安装来源、覆盖、删除项目和卸载须符合用户请求。", z.toJSONSchema(z.strictObject({ name: z.string(), parameters: z.record(z.string(), z.json()) })), async (args, target, signal) => {
     const operation = appOperations.find(item => item.name === args.name);
     if (!operation) throw new Error("应用操作不存在，请查询 listAppOperations");
     const parameters = { ...args.parameters as Record<string, unknown> };
-    if (operation.path.startsWith("/api/agent/")) parameters.directory = (await resolveTarget(target)).directory;
+    if (operation.injectDirectory) parameters.directory = (await resolveTarget(target)).directory;
     const result = await runAppOperation(operation.name, parameters, signal, async details => (await getInstallTarget(target, signal)).confirm(details));
     let refresh = {};
     if (operation.refresh) {

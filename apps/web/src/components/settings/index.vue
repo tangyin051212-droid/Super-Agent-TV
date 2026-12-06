@@ -25,7 +25,7 @@
             <component
               :is="activePanel.component"
               v-bind="
-                ['pluginMarket', 'languageModel', 'mediaModel', 'muse', 'doubao', 'personalization', 'deviceLink'].includes(activePanel.id) ? { visible } : {}
+                ['pluginMarket', 'languageModel', 'mediaModel', 'muse', 'doubao', 'personalization'].includes(activePanel.id) ? { visible } : {}
               " />
           </keep-alive>
         </div>
@@ -39,7 +39,6 @@ import { translate } from "@toonflow/i18n/vue";
 import { computed, defineAsyncComponent, shallowRef, watch } from "vue";
 import { hasDesktopUpdate } from "@/stores/desktopUpdate";
 import { multiTenantEnabled } from "@/stores/settings";
-import { isMobile } from "@/lib/platform";
 import {
   IconSettings,
   IconPhotoVideo,
@@ -49,7 +48,6 @@ import {
   IconPlugConnected,
   IconUserCog,
   IconSubtitlesAi,
-  IconDevices,
   IconUsersGroup,
   IconSparkles,
   IconRobot,
@@ -75,9 +73,6 @@ const allSettingsPanels = [
     component: defineAsyncComponent(() => import("./panels/pluginMarket/index.vue")),
   },
   { id: "mcp", label: "MCP", icon: IconPlugConnected, groupLabel: "通讯", component: defineAsyncComponent(() => import("./panels/mcp/index.vue")) },
-  ...(!isMobile
-    ? [{ id: "deviceLink", label: "设备互联", icon: IconDevices, component: defineAsyncComponent(() => import("./panels/deviceLink/index.vue")) }]
-    : []),
   {
     id: "personalization",
     label: "个性化",

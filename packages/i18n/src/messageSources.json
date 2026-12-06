@@ -621,7 +621,7 @@
   "开始新对话": [
     "apps/web/src/components/agent/conversation/messageList.vue"
   ],
-  "你好，我是 Toonflow 助手": [
+  "你好，我是 Super-Agent-TV 助手": [
     "apps/web/src/components/agent/conversation/messageList.vue"
   ],
   "从一个想法开始": [
@@ -1410,7 +1410,7 @@
   "类 {0} 布局": [
     "apps/web/src/components/canvasLayoutOptions.vue"
   ],
-  "退出 Toonflow": [
+  "退出 Super-Agent-TV": [
     "apps/web/src/components/desktopQuit.vue",
     "apps/desktop/src/index.ts"
   ],
@@ -1514,7 +1514,7 @@
   "设备互联说明": [
     "apps/web/src/components/mobileConnect.vue"
   ],
-  "请使用 Toonflow 桌面端或 Android 客户端连接其他设备。": [
+  "请使用 Super-Agent-TV 桌面端或 Android 客户端连接其他设备。": [
     "apps/web/src/components/mobileConnect.vue"
   ],
   "本机共享可在“设置 → 设备互联”中管理。": [
@@ -1629,7 +1629,7 @@
     "apps/web/src/pages/home/pages/trumanMap/sceneProject.vue",
     "apps/web/src/pages/home/workspacePicker.vue"
   ],
-  "请扫描 Toonflow 的设备互联二维码": [
+  "请扫描 Super-Agent-TV 的设备互联二维码": [
     "apps/web/src/components/mobileConnect.vue"
   ],
   "请输入局域网地址或公网 HTTPS 地址，不能包含路径、账号或参数": [
@@ -1656,7 +1656,7 @@
   "请输入对方显示的 12 位数字配对码": [
     "apps/web/src/components/mobileConnect.vue"
   ],
-  "登录 Toonflow 后即可使用官方模型，无需手动配置 API Key。": [
+  "登录 Super-Agent-TV 后即可使用官方模型，无需手动配置 API Key。": [
     "apps/web/src/components/modelLoginGuide.vue"
   ],
   "前往登录": [
@@ -1840,7 +1840,7 @@
   "上次更新未成功": [
     "apps/web/src/components/settings/panels/about/index.vue"
   ],
-  "GitHub 仓库：HBAI-Ltd/Toonflow-app": [
+  "GitHub 仓库：HBAI-Ltd/Super-Agent-TV-app": [
     "apps/web/src/components/settings/panels/about/index.vue"
   ],
   "GitHub 仓库": [
@@ -1855,10 +1855,10 @@
   "展示二维码": [
     "apps/web/src/components/settings/panels/about/index.vue"
   ],
-  "Toonflow 交流群二维码": [
+  "Super-Agent-TV 交流群二维码": [
     "apps/web/src/components/settings/panels/about/index.vue"
   ],
-  "Toonflow 是为爱发电的开源项目。欢迎文明交流、友善反馈；回复可能需要一些时间，请避免责问或命令式沟通，感谢你的理解与尊重。": [
+  "Super-Agent-TV 是为爱发电的开源项目。欢迎文明交流、友善反馈；回复可能需要一些时间，请避免责问或命令式沟通，感谢你的理解与尊重。": [
     "apps/web/src/components/settings/panels/about/index.vue",
     "apps/web/src/pages/workspace/components/canvasToolButtons.vue"
   ],
@@ -1884,7 +1884,7 @@
   "成为赞助商": [
     "apps/web/src/components/settings/panels/about/index.vue"
   ],
-  "Toonflow 商务合作二维码": [
+  "Super-Agent-TV 商务合作二维码": [
     "apps/web/src/components/settings/panels/about/index.vue",
     "apps/web/src/components/settings/panels/multiTenant/developmentNotice.vue"
   ],
@@ -1957,7 +1957,7 @@
   "正在确认客户端的更新状态，请稍候…": [
     "apps/web/src/components/settings/panels/about/index.vue"
   ],
-  "打开安装器后，请保存工作并退出 Toonflow。安装完成后重新打开应用。": [
+  "打开安装器后，请保存工作并退出 Super-Agent-TV。安装完成后重新打开应用。": [
     "apps/web/src/components/settings/panels/about/index.vue"
   ],
   "客户端即将关闭，更新完成后会自动重新打开。": [
@@ -2112,7 +2112,7 @@
   "当前账户": [
     "apps/web/src/components/settings/panels/account/index.vue"
   ],
-  "Toonflow 账号": [
+  "Super-Agent-TV 账号": [
     "apps/web/src/components/settings/panels/account/index.vue"
   ],
   "更多账号信息": [
@@ -2172,7 +2172,7 @@
     "apps/web/src/components/settings/panels/account/index.vue",
     "packages/multiTenant/adminWeb/pages/overview.vue"
   ],
-  "登录后直接使用 Toonflow": [
+  "登录后直接使用 Super-Agent-TV": [
     "apps/web/src/components/settings/panels/account/index.vue"
   ],
   "登录或注册": [
@@ -2385,7 +2385,7 @@
     "apps/web/src/components/settings/panels/languageModel/addCustomProviderDialog.vue",
     "apps/web/src/components/settings/panels/languageModel/addProviderDialog.vue"
   ],
-  "请先在账号与余额中登录 Toonflow 账号": [
+  "请先在账号与余额中登录 Super-Agent-TV 账号": [
     "apps/web/src/components/settings/panels/account/rechargeDialog.vue",
     "apps/web/src/components/settings/panels/pluginMarket/marketUpload.ts",
     "apps/web/src/components/settings/toonflowProviderCard.vue",
@@ -3227,7 +3227,7 @@
   "允许其他设备连接": [
     "apps/web/src/components/settings/panels/deviceLink/index.vue"
   ],
-  "其他电脑、安卓设备可使用这里的项目与配置。连接时请保持 Toonflow 运行。": [
+  "其他电脑、安卓设备可使用这里的项目与配置。连接时请保持 Super-Agent-TV 运行。": [
     "apps/web/src/components/settings/panels/deviceLink/index.vue"
   ],
   "连接新设备": [
@@ -3322,7 +3322,7 @@
   "局域网地址": [
     "apps/web/src/components/settings/panels/deviceLink/index.vue"
   ],
-  "无法连接时可尝试其他地址，并检查电脑防火墙是否允许 Toonflow 联网。": [
+  "无法连接时可尝试其他地址，并检查电脑防火墙是否允许 Super-Agent-TV 联网。": [
     "apps/web/src/components/settings/panels/deviceLink/index.vue"
   ],
   "公网 HTTPS 地址": [
@@ -3384,7 +3384,7 @@
   "生成二维码失败": [
     "apps/web/src/components/settings/panels/deviceLink/index.vue"
   ],
-  "撤销后，这个设备将无法继续访问当前 Toonflow。": [
+  "撤销后，这个设备将无法继续访问当前 Super-Agent-TV。": [
     "apps/web/src/components/settings/panels/deviceLink/index.vue"
   ],
   "撤销设备授权": [
@@ -3763,7 +3763,7 @@
   "圆润": [
     "apps/web/src/components/settings/panels/general/ui.vue"
   ],
-  "Toonflow 每一个灵感，都值得被看见": [
+  "Super-Agent-TV 每一个灵感，都值得被看见": [
     "apps/web/src/components/settings/panels/general/ui.vue"
   ],
   "这是当前颜色、字体与圆角的实际效果。": [
@@ -4087,7 +4087,7 @@
   "开启 MCP": [
     "apps/web/src/components/settings/panels/mcp/index.vue"
   ],
-  "允许外部 Coding 工具和 Agent 操作 Toonflow。开启后，将客户端配置添加到对应工具中。": [
+  "允许外部 Coding 工具和 Agent 操作 Super-Agent-TV。开启后，将客户端配置添加到对应工具中。": [
     "apps/web/src/components/settings/panels/mcp/index.vue"
   ],
   "连接状态": [
@@ -4113,7 +4113,7 @@
     "apps/web/src/components/settings/panels/mcp/index.vue",
     "apps/web/src/pages/workspace/index.vue"
   ],
-  "画布与节点操作需要 Toonflow 界面保持打开。": [
+  "画布与节点操作需要 Super-Agent-TV 界面保持打开。": [
     "apps/web/src/components/settings/panels/mcp/index.vue"
   ],
   "服务地址": [
@@ -4145,7 +4145,7 @@
   "HTTP 配置包含访问凭证，请仅提供给可信的客户端。": [
     "apps/web/src/components/settings/panels/mcp/index.vue"
   ],
-  "教外部 Agent 组合使用 Toonflow 工具。将 SKILL.md 安装到对应 Coding 工具的技能目录。": [
+  "教外部 Agent 组合使用 Super-Agent-TV 工具。将 SKILL.md 安装到对应 Coding 工具的技能目录。": [
     "apps/web/src/components/settings/panels/mcp/index.vue"
   ],
   "查看 Skill": [
@@ -4738,7 +4738,7 @@
   "正在开发": [
     "apps/web/src/components/settings/panels/multiTenant/developmentNotice.vue"
   ],
-  "Toonflow 将在后续更新中推出多租户能力，敬请期待。": [
+  "Super-Agent-TV 将在后续更新中推出多租户能力，敬请期待。": [
     "apps/web/src/components/settings/panels/multiTenant/developmentNotice.vue"
   ],
   "商务合作": [
@@ -4813,22 +4813,22 @@
     "apps/web/src/components/settings/panels/multiTenant/index.vue",
     "packages/multiTenant/adminWeb/index.vue"
   ],
-  "Toonflow 说明": [
+  "Super-Agent-TV 说明": [
     "apps/web/src/components/settings/panels/personalization/index.vue"
   ],
   "为所有聊天提供额外说明和上下文。支持 Markdown，保存后下一次发送消息时生效。": [
     "apps/web/src/components/settings/panels/personalization/index.vue"
   ],
-  "Toonflow 说明内容": [
+  "Super-Agent-TV 说明内容": [
     "apps/web/src/components/settings/panels/personalization/index.vue"
   ],
   "有未保存的修改": [
     "apps/web/src/components/settings/panels/personalization/index.vue"
   ],
-  "重新加载 Toonflow 说明": [
+  "重新加载 Super-Agent-TV 说明": [
     "apps/web/src/components/settings/panels/personalization/index.vue"
   ],
-  "保存 Toonflow 说明": [
+  "保存 Super-Agent-TV 说明": [
     "apps/web/src/components/settings/panels/personalization/index.vue"
   ],
   "启用本地记忆": [
@@ -4843,7 +4843,7 @@
   "查看本地记忆": [
     "apps/web/src/components/settings/panels/personalization/index.vue"
   ],
-  "Toonflow 记忆": [
+  "Super-Agent-TV 记忆": [
     "apps/web/src/components/settings/panels/personalization/index.vue"
   ],
   "本地记忆内容": [
@@ -4893,7 +4893,7 @@
   "读取本地记忆失败，请重试": [
     "apps/web/src/components/settings/panels/personalization/index.vue"
   ],
-  "将删除所有工作区共用的本地记忆及未保存的记忆修改，此操作无法撤销。Toonflow 说明会保留。": [
+  "将删除所有工作区共用的本地记忆及未保存的记忆修改，此操作无法撤销。Super-Agent-TV 说明会保留。": [
     "apps/web/src/components/settings/panels/personalization/index.vue"
   ],
   "本地记忆已更新，未删除任何内容。请重新查看后重试。": [
@@ -5092,7 +5092,7 @@
   "下载版本：{0} · {1}": [
     "apps/web/src/components/settings/panels/pluginMarket/ffmpeg.vue"
   ],
-  "保存在当前 Toonflow 服务的数据目录，下载后自动复用。": [
+  "保存在当前 Super-Agent-TV 服务的数据目录，下载后自动复用。": [
     "apps/web/src/components/settings/panels/pluginMarket/ffmpeg.vue"
   ],
   "下载版": [
@@ -5105,13 +5105,13 @@
     "apps/web/src/components/settings/panels/pluginMarket/ffmpeg.vue",
     "apps/web/src/components/settings/panels/pluginMarket/localModels.vue"
   ],
-  "优先使用已下载的版本；未下载时，从当前 Toonflow 服务的系统 PATH 查找。": [
+  "优先使用已下载的版本；未下载时，从当前 Super-Agent-TV 服务的系统 PATH 查找。": [
     "apps/web/src/components/settings/panels/pluginMarket/ffmpeg.vue"
   ],
   "仅使用此页面下载的版本。": [
     "apps/web/src/components/settings/panels/pluginMarket/ffmpeg.vue"
   ],
-  "仅从当前 Toonflow 服务的系统 PATH 查找 FFmpeg 与 ffprobe。": [
+  "仅从当前 Super-Agent-TV 服务的系统 PATH 查找 FFmpeg 与 ffprobe。": [
     "apps/web/src/components/settings/panels/pluginMarket/ffmpeg.vue"
   ],
   "等待下载": [
@@ -5199,7 +5199,7 @@
   "正在检查插件是否已在市场中…": [
     "apps/web/src/components/settings/panels/pluginMarket/index.vue"
   ],
-  "请先在账号与余额中登录 Toonflow 账号，再浏览和收藏插件。": [
+  "请先在账号与余额中登录 Super-Agent-TV 账号，再浏览和收藏插件。": [
     "apps/web/src/components/settings/panels/pluginMarket/index.vue"
   ],
   "{0}列表": [
@@ -5536,7 +5536,7 @@
   "启动命令": [
     "apps/web/src/components/settings/panels/pluginMarket/mcpServers.vue"
   ],
-  "命令在运行 Toonflow 的电脑或服务端执行。": [
+  "命令在运行 Super-Agent-TV 的电脑或服务端执行。": [
     "apps/web/src/components/settings/panels/pluginMarket/mcpServers.vue"
   ],
   "当前平台不支持本地 MCP，请改用远程连接。": [
@@ -6337,7 +6337,7 @@
   "视频和视频生成节点上方点「片段重拍」，会新建重拍节点。在轨道上拖动选取 4–30 秒的片段，可选多段，每段可单独播放、删除和填写提示词。": [
     "apps/web/src/components/updateBox/updateNotes.ts"
   ],
-  "目前仅支持 Toonflow 官方 Seedance 2.5。": [
+  "目前仅支持 Super-Agent-TV 官方 Seedance 2.5。": [
     "apps/web/src/components/updateBox/updateNotes.ts"
   ],
   "独立模式新增 5 条 Agent 命令": [
@@ -6497,7 +6497,7 @@
   "发现新版时显示更新入口，可查看下载进度。": [
     "apps/web/src/components/updateBox/updateNotes.ts"
   ],
-  "稳定渠道下载并校验 PKG 更新包后打开系统安装器，退出 Toonflow 后安装。": [
+  "稳定渠道下载并校验 PKG 更新包后打开系统安装器，退出 Super-Agent-TV 后安装。": [
     "apps/web/src/components/updateBox/updateNotes.ts"
   ],
   "安装进度实时更新，插件市场和安装窗口同步显示。": [
@@ -6877,7 +6877,7 @@
   "正在安装插件…": [
     "apps/web/src/lib/desktopProtocol.ts"
   ],
-  "安装接口返回的响应无效，无法确认安装结果。请先检查插件列表，若未安装，请重启或更新 Toonflow 后重试。": [
+  "安装接口返回的响应无效，无法确认安装结果。请先检查插件列表，若未安装，请重启或更新 Super-Agent-TV 后重试。": [
     "apps/web/src/lib/desktopProtocol.ts"
   ],
   "安装失败，请稍后重试": [
@@ -6886,10 +6886,10 @@
   "安装请求等待超时，请先查看插件是否已安装，再重试": [
     "apps/web/src/lib/desktopProtocol.ts"
   ],
-  "无法连接 Toonflow 本机服务，请确认应用已正常运行后重试。": [
+  "无法连接 Super-Agent-TV 本机服务，请确认应用已正常运行后重试。": [
     "apps/web/src/lib/desktopProtocol.ts"
   ],
-  "安装接口返回异常（HTTP {0}），请重启或更新 Toonflow 后重试。": [
+  "安装接口返回异常（HTTP {0}），请重启或更新 Super-Agent-TV 后重试。": [
     "apps/web/src/lib/desktopProtocol.ts"
   ],
   "{0}“{1}”安装失败：{2}": [
@@ -7093,7 +7093,7 @@
     "apps/web/src/lib/mobile.ts",
     "apps/desktop/src/connection.ts"
   ],
-  "请使用 Toonflow 桌面端或移动客户端连接其他设备": [
+  "请使用 Super-Agent-TV 桌面端或移动客户端连接其他设备": [
     "apps/web/src/lib/mobile.ts"
   ],
   "设备未返回有效的切换方式，请重试": [
@@ -7181,10 +7181,10 @@
   "通知桌面就绪失败（{0}）": [
     "apps/web/src/main.ts"
   ],
-  "当前 Microsoft Edge WebView2 Runtime 版本过旧。请以管理员身份运行微软最新版安装器；若仍提示已安装，请修复 WebView2 或联系管理员检查更新服务。更新完成后，请完全退出 Toonflow 再重新打开。": [
+  "当前 Microsoft Edge WebView2 Runtime 版本过旧。请以管理员身份运行微软最新版安装器；若仍提示已安装，请修复 WebView2 或联系管理员检查更新服务。更新完成后，请完全退出 Super-Agent-TV 再重新打开。": [
     "apps/web/src/main.ts"
   ],
-  "当前移动端浏览器内核缺少 Toonflow 所需能力。请更新 Toonflow 和系统浏览器内核；部分系统需要通过系统更新升级。更新完成后，请完全退出并重新打开 Toonflow。": [
+  "当前移动端浏览器内核缺少 Super-Agent-TV 所需能力。请更新 Super-Agent-TV 和系统浏览器内核；部分系统需要通过系统更新升级。更新完成后，请完全退出并重新打开 Super-Agent-TV。": [
     "apps/web/src/main.ts"
   ],
   "切回本机失败，请重试": [
@@ -7214,7 +7214,7 @@
   "快速开始": [
     "apps/web/src/pages/hello/index.vue"
   ],
-  "登录 Toonflow 即可免配置快速开始，直接开启创作。": [
+  "登录 Super-Agent-TV 即可免配置快速开始，直接开启创作。": [
     "apps/web/src/pages/hello/index.vue"
   ],
   "或": [
@@ -7223,7 +7223,7 @@
   "稍后配置": [
     "apps/web/src/pages/hello/index.vue"
   ],
-  "© {0} Toonflow · 保留所有权利。": [
+  "© {0} Super-Agent-TV · 保留所有权利。": [
     "apps/web/src/pages/hello/index.vue"
   ],
   "保存引导状态失败，请重试": [
@@ -7781,7 +7781,7 @@
   "使用教程": [
     "apps/web/src/pages/workspace/components/canvasToolButtons.vue"
   ],
-  "Toonflow 需求/BUG反馈表": [
+  "Super-Agent-TV 需求/BUG反馈表": [
     "apps/web/src/pages/workspace/components/canvasToolButtons.vue"
   ],
   "汇报 BUG": [
@@ -9579,7 +9579,7 @@
   "引用「{0}」复制后为空或超过 100 MB": [
     "apps/server/src/agent/runtime/mentions.ts"
   ],
-  "请先登录 Toonflow": [
+  "请先登录 Super-Agent-TV": [
     "apps/server/src/agent/runtime/model.ts",
     "apps/server/src/agent/tools/index.ts",
     "apps/server/src/utils/media/tasks.ts",
@@ -9631,7 +9631,7 @@
   "模型路由与当前运行时不匹配": [
     "apps/server/src/agent/runtime/requests.ts"
   ],
-  "Toonflow 账号已变更，请重新发起请求": [
+  "Super-Agent-TV 账号已变更，请重新发起请求": [
     "apps/server/src/agent/runtime/requests.ts",
     "apps/server/src/utils/media/provider.ts"
   ],
@@ -9961,7 +9961,7 @@
   "正在切换连接，请稍候": [
     "apps/server/src/remoteConnection.ts"
   ],
-  "请扫描 Toonflow 的互联二维码": [
+  "请扫描 Super-Agent-TV 的互联二维码": [
     "apps/server/src/remoteConnection.ts"
   ],
   "请输入 12 位数字配对码": [
@@ -10468,7 +10468,7 @@
   "项目包": [
     "apps/server/src/routes/workspaces/clone.ts"
   ],
-  "项目包必须包含有效的 Toonflow 画布 JSON 文件": [
+  "项目包必须包含有效的 Super-Agent-TV 画布 JSON 文件": [
     "apps/server/src/routes/workspaces/clone.ts"
   ],
   "项目下载目录超出所选位置": [
@@ -10564,7 +10564,7 @@
   "图片附件的 Base64 数据无效": [
     "apps/server/src/utils/ai/files.ts"
   ],
-  "请先登录 Toonflow 账号并刷新供应商": [
+  "请先登录 Super-Agent-TV 账号并刷新供应商": [
     "apps/server/src/utils/ai/index.ts",
     "apps/server/src/utils/media/provider.ts"
   ],
@@ -10657,19 +10657,19 @@
     "apps/server/src/utils/multiTenant/modelAdapters.ts",
     "packages/multiTenant/gateway/index.ts"
   ],
-  "Toonflow 请求超时，请重试": [
+  "Super-Agent-TV 请求超时，请重试": [
     "apps/server/src/utils/channel/toonflow.ts"
   ],
-  "Toonflow 请求失败（HTTP {0}）": [
+  "Super-Agent-TV 请求失败（HTTP {0}）": [
     "apps/server/src/utils/channel/toonflow.ts"
   ],
-  "Toonflow 响应格式不正确": [
+  "Super-Agent-TV 响应格式不正确": [
     "apps/server/src/utils/channel/toonflow.ts"
   ],
-  "Toonflow 请求失败，请检查网络连接": [
+  "Super-Agent-TV 请求失败，请检查网络连接": [
     "apps/server/src/utils/channel/toonflow.ts"
   ],
-  "Toonflow 请求失败": [
+  "Super-Agent-TV 请求失败": [
     "apps/server/src/utils/channel/toonflow.ts"
   ],
   "图形验证码响应格式不正确": [
@@ -11366,7 +11366,7 @@
   "视频至少需要两帧才能补帧": [
     "apps/server/src/utils/localModel/video/processing.ts"
   ],
-  "只允许 Toonflow 页面访问控制连接": [
+  "只允许 Super-Agent-TV 页面访问控制连接": [
     "apps/server/src/utils/mcp/control.ts"
   ],
   "页面来源无效": [
@@ -11379,16 +11379,16 @@
     "apps/server/src/utils/mcp/control.ts",
     "packages/mcp/src/index.ts"
   ],
-  "Toonflow 页面已断开，请重新调用 getAppState": [
+  "Super-Agent-TV 页面已断开，请重新调用 getAppState": [
     "apps/server/src/utils/mcp/control.ts"
   ],
-  "存在多个 Toonflow 页面，请用 target.connectionId 指定操作目标": [
+  "存在多个 Super-Agent-TV 页面，请用 target.connectionId 指定操作目标": [
     "apps/server/src/utils/mcp/control.ts"
   ],
   "控制连接已存在": [
     "apps/server/src/utils/mcp/control.ts"
   ],
-  "Toonflow 页面已断开，操作已取消": [
+  "Super-Agent-TV 页面已断开，操作已取消": [
     "apps/server/src/utils/mcp/control.ts"
   ],
   "控制命令已取消或不存在": [
@@ -11599,7 +11599,7 @@
     "apps/server/src/utils/mcp/operations.ts",
     "apps/server/src/utils/plugins/install.ts"
   ],
-  "Toonflow 服务尚未就绪": [
+  "Super-Agent-TV 服务尚未就绪": [
     "apps/server/src/utils/mcp/operations.ts"
   ],
   "素材文件不能超过 20 MB": [
@@ -11707,14 +11707,14 @@
   "目标画布已切换，请重新获取 getAppState": [
     "apps/server/src/utils/mcp/tools.ts"
   ],
-  "请先打开 Toonflow 桌面或网页": [
+  "请先打开 Super-Agent-TV 桌面或网页": [
     "apps/server/src/utils/mcp/tools.ts",
     "apps/server/src/utils/plugins/development.ts"
   ],
   "不能通过 MCP 修改连接凭证或项目列表": [
     "apps/server/src/utils/mcp/tools.ts"
   ],
-  "在目标 Toonflow 页面打开已有工作目录，并等待工作区就绪；操作前获取 getAppState 的 connectionId。": [
+  "在目标 Super-Agent-TV 页面打开已有工作目录，并等待工作区就绪；操作前获取 getAppState 的 connectionId。": [
     "apps/server/src/utils/mcp/tools.ts"
   ],
   "切换工作区的 canvas 画布或 document 文档面板，先保存当前编辑。": [
@@ -11735,16 +11735,16 @@
   "合并保存指定顶层设置项，同时更新页面；不修改 mcp 凭证与 stores 项目列表，嵌套设置应先读取再合并。": [
     "apps/server/src/utils/mcp/tools.ts"
   ],
-  "文件正在 Toonflow 中打开，请使用画布或文档工具修改，关闭后再执行文件操作": [
+  "文件正在 Super-Agent-TV 中打开，请使用画布或文档工具修改，关闭后再执行文件操作": [
     "apps/server/src/utils/mcp/tools.ts"
   ],
-  "列出连接的 Toonflow 页面及其 connectionId、工作目录、当前画布、已加载画布 canvasIds、项目列表和节点能力。控制多个页面时用 target.connectionId 明确操作对象；画布工具通过 canvasId 指定目标，可并行操作不同画布且不切换界面。市场搜索无需连接页面，服务端工作区工具可显式指定 target.directory。": [
+  "列出连接的 Super-Agent-TV 页面及其 connectionId、工作目录、当前画布、已加载画布 canvasIds、项目列表和节点能力。控制多个页面时用 target.connectionId 明确操作对象；画布工具通过 canvasId 指定目标，可并行操作不同画布且不切换界面。市场搜索无需连接页面，服务端工作区工具可显式指定 target.directory。": [
     "apps/server/src/utils/mcp/tools.ts"
   ],
-  "搜索 Toonflow 插件市场，返回可用于申请安装的插件 ID。": [
+  "搜索 Super-Agent-TV 插件市场，返回可用于申请安装的插件 ID。": [
     "apps/server/src/utils/mcp/tools.ts"
   ],
-  "按市场插件 ID 向目标 Toonflow 页面请求安装，用户允许后下载并安装。": [
+  "按市场插件 ID 向目标 Super-Agent-TV 页面请求安装，用户允许后下载并安装。": [
     "apps/server/src/utils/mcp/tools.ts"
   ],
   "尚未绑定画布": [
@@ -11756,7 +11756,7 @@
   "target.canvasId 与 args.canvasId 必须指向同一画布": [
     "apps/server/src/utils/mcp/tools.ts"
   ],
-  "工具已禁用，或所需 Toonflow 页面未连接，请重新读取工具列表": [
+  "工具已禁用，或所需 Super-Agent-TV 页面未连接，请重新读取工具列表": [
     "apps/server/src/utils/mcp/tools.ts"
   ],
   "MCP 不提供内置 Agent 会话能力：{0}": [
@@ -11792,7 +11792,7 @@
   "应用操作不存在，请查询 listAppOperations": [
     "apps/server/src/utils/mcp/tools.ts"
   ],
-  "按用户请求调用 Toonflow 内置 Agent，等待本轮完成并返回对话文件与回复；会使用配置的模型。外部 Agent 可直接操作其他工具，仅需要委托内置 Agent 时调用。支持 MCP 取消，历史保存到工作区。": [
+  "按用户请求调用 Super-Agent-TV 内置 Agent，等待本轮完成并返回对话文件与回复；会使用配置的模型。外部 Agent 可直接操作其他工具，仅需要委托内置 Agent 时调用。支持 MCP 取消，历史保存到工作区。": [
     "apps/server/src/utils/mcp/tools.ts"
   ],
   "音频输入必须是 Uint8Array": [
@@ -12066,7 +12066,7 @@
   "供应商 TypeScript 语法错误：{0}": [
     "apps/server/src/utils/media/provider.ts"
   ],
-  "检测到旧版 Toonflow 供应商 TS，无法在 Toonflow 2.0 中使用。请在「添加自定义媒体供应商」中点击「一键复制提示词」，结合旧代码和接口资料重新生成新版代码后再导入。": [
+  "检测到旧版 Super-Agent-TV 供应商 TS，无法在 Super-Agent-TV 2.0 中使用。请在「添加自定义媒体供应商」中点击「一键复制提示词」，结合旧代码和接口资料重新生成新版代码后再导入。": [
     "apps/server/src/utils/media/provider.ts"
   ],
   "供应商须通过 export default 导出对象": [
@@ -12081,7 +12081,7 @@
   "{0} 必须使用字面量或顶层 const 常量": [
     "apps/server/src/utils/media/provider.ts"
   ],
-  "账号文本供应商 ID 必须为 Toonflow": [
+  "账号文本供应商 ID 必须为 Super-Agent-TV": [
     "apps/server/src/utils/media/provider.ts"
   ],
   "供应商 ID 必须为小驼峰文件名": [
@@ -12121,7 +12121,7 @@
   "请先在媒体模型设置中添加供应商": [
     "apps/server/src/utils/media/provider.ts"
   ],
-  "Toonflow 供应商由账号与余额管理，请在账号页刷新": [
+  "Super-Agent-TV 供应商由账号与余额管理，请在账号页刷新": [
     "apps/server/src/utils/media/provider.ts"
   ],
   "供应商文件不存在": [
@@ -12130,7 +12130,7 @@
   "供应商文件无法读取": [
     "apps/server/src/utils/media/provider.ts"
   ],
-  "Toonflow 供应商由账号与余额管理，请登录后刷新": [
+  "Super-Agent-TV 供应商由账号与余额管理，请登录后刷新": [
     "apps/server/src/utils/media/provider.ts"
   ],
   "媒体供应商“{0}”已安装，请在「设置 → 媒体模型」中编辑，或先删除后重新安装。": [
@@ -12181,13 +12181,13 @@
   "模型 {0} 的 type 与请求类型不一致": [
     "apps/server/src/utils/media/provider.ts"
   ],
-  "Toonflow 供应商由账号与余额管理": [
+  "Super-Agent-TV 供应商由账号与余额管理": [
     "apps/server/src/utils/media/provider.ts"
   ],
   "供应商文件已被修改，请刷新页面后再删除": [
     "apps/server/src/utils/media/provider.ts"
   ],
-  "只能运行已安装的 Toonflow 账号供应商": [
+  "只能运行已安装的 Super-Agent-TV 账号供应商": [
     "apps/server/src/utils/media/provider.ts"
   ],
   "供应商不能导入模块，请使用 this.tool 中的宿主工具": [
@@ -12308,7 +12308,7 @@
   "设备互联尚未初始化": [
     "apps/server/src/utils/mobileLink/index.ts"
   ],
-  "只允许本机 Toonflow 页面管理设备互联": [
+  "只允许本机 Super-Agent-TV 页面管理设备互联": [
     "apps/server/src/utils/mobileLink/index.ts"
   ],
   "当前运行环境不支持共享后端": [
@@ -12362,7 +12362,7 @@
     "apps/server/src/utils/multiTenant/index.ts",
     "apps/server/src/utils/multiTenant/runtime.ts"
   ],
-  "只允许 Toonflow 页面访问账号接口": [
+  "只允许 Super-Agent-TV 页面访问账号接口": [
     "apps/server/src/utils/multiTenant/index.ts"
   ],
   "创作入口不能访问主机管理接口": [
@@ -12387,11 +12387,11 @@
   "秒": [
     "apps/server/src/utils/multiTenant/modelAdapters.ts"
   ],
-  "平台 Toonflow 云端配置获取失败": [
+  "平台 Super-Agent-TV 云端配置获取失败": [
     "apps/server/src/utils/multiTenant/modelAdapters.ts",
     "packages/multiTenant/gateway/index.ts"
   ],
-  "平台 Toonflow 云端配置无效": [
+  "平台 Super-Agent-TV 云端配置无效": [
     "apps/server/src/utils/multiTenant/modelAdapters.ts",
     "packages/multiTenant/gateway/index.ts"
   ],
@@ -12479,7 +12479,7 @@
   "文件扩展脚本语法无效，请重新构建完整的 .ext.js 文件": [
     "apps/server/src/utils/plugins/ext.ts"
   ],
-  "文件不是兼容的 Toonflow 文件扩展，请使用扩展脚手架构建并保留原文件名": [
+  "文件不是兼容的 Super-Agent-TV 文件扩展，请使用扩展脚手架构建并保留原文件名": [
     "apps/server/src/utils/plugins/ext.ts"
   ],
   "文件扩展必须是普通文件": [
@@ -12575,7 +12575,7 @@
   "节点文件实际是 HTML 网页，不是节点脚本，请重新上传构建生成的 .umd.js 文件": [
     "apps/server/src/utils/plugins/install.ts"
   ],
-  "文件不是兼容的 Toonflow 节点，请使用节点脚手架构建生成的 .umd.js 文件": [
+  "文件不是兼容的 Super-Agent-TV 节点，请使用节点脚手架构建生成的 .umd.js 文件": [
     "apps/server/src/utils/plugins/install.ts"
   ],
   "文件名与节点导出名不一致：{0} 需要导出 toonflowNodes.{1}，请按实际节点名修改文件名": [
@@ -13269,46 +13269,46 @@
   "启动器只接受一个安装链接": [
     "apps/desktop/src/linuxLauncher.ts"
   ],
-  "无法读取 Toonflow 运行状态": [
+  "无法读取 Super-Agent-TV 运行状态": [
     "apps/desktop/src/linuxLauncher.ts"
   ],
-  "Toonflow 运行状态无效，请检查数据目录": [
+  "Super-Agent-TV 运行状态无效，请检查数据目录": [
     "apps/desktop/src/linuxLauncher.ts"
   ],
-  "无法确认 Toonflow 进程状态": [
+  "无法确认 Super-Agent-TV 进程状态": [
     "apps/desktop/src/linuxLauncher.ts"
   ],
-  "Toonflow 启动进程已被终止：{0}": [
+  "Super-Agent-TV 启动进程已被终止：{0}": [
     "apps/desktop/src/linuxLauncher.ts"
   ],
-  "Toonflow 启动失败，退出码：{0}": [
+  "Super-Agent-TV 启动失败，退出码：{0}": [
     "apps/desktop/src/linuxLauncher.ts"
   ],
-  "Toonflow 启动超时，请打开应用后重新点击安装链接": [
+  "Super-Agent-TV 启动超时，请打开应用后重新点击安装链接": [
     "apps/desktop/src/linuxLauncher.ts"
   ],
-  "提交安装请求超时，请等待 Toonflow 响应后重试": [
+  "提交安装请求超时，请等待 Super-Agent-TV 响应后重试": [
     "apps/desktop/src/linuxLauncher.ts"
   ],
-  "Toonflow 正在运行，但本机服务尚未就绪，请稍后重试": [
+  "Super-Agent-TV 正在运行，但本机服务尚未就绪，请稍后重试": [
     "apps/desktop/src/linuxLauncher.ts"
   ],
-  "无法提交安装请求，请确认 Toonflow 正常运行后重试": [
+  "无法提交安装请求，请确认 Super-Agent-TV 正常运行后重试": [
     "apps/desktop/src/linuxLauncher.ts"
   ],
-  "Toonflow 返回的安装响应过大": [
+  "Super-Agent-TV 返回的安装响应过大": [
     "apps/desktop/src/linuxLauncher.ts"
   ],
-  "Toonflow 拒绝安装请求，HTTP 状态：{0}": [
+  "Super-Agent-TV 拒绝安装请求，HTTP 状态：{0}": [
     "apps/desktop/src/linuxLauncher.ts"
   ],
-  "Toonflow 返回的安装响应不是有效 JSON": [
+  "Super-Agent-TV 返回的安装响应不是有效 JSON": [
     "apps/desktop/src/linuxLauncher.ts"
   ],
   "请检查应用状态后重试": [
     "apps/desktop/src/linuxLauncher.ts"
   ],
-  "Toonflow 未接受安装请求：{0}": [
+  "Super-Agent-TV 未接受安装请求：{0}": [
     "apps/desktop/src/linuxLauncher.ts"
   ],
   "安装链接不能超过 8192 个字符": [
@@ -13454,7 +13454,7 @@
   "无法打开 macOS 系统安装器": [
     "apps/desktop/src/update/macInstaller.ts"
   ],
-  "磁盘上的 Toonflow 已更新，请退出并重新打开应用。": [
+  "磁盘上的 Super-Agent-TV 已更新，请退出并重新打开应用。": [
     "apps/desktop/src/update/macPkgUpdater.ts"
   ],
   "更新地址无效": [
@@ -13578,7 +13578,7 @@
   "远程 MCP 必须使用 HTTPS；本机连接允许 HTTP": [
     "packages/mcp/src/stdio.ts"
   ],
-  "运行信息文件只允许指向本机 Toonflow": [
+  "运行信息文件只允许指向本机 Super-Agent-TV": [
     "packages/mcp/src/stdio.ts"
   ],
   "MCP URL 不允许包含账号或密码": [
@@ -13894,7 +13894,7 @@
   "第三方模型": [
     "packages/multiTenant/adminWeb/pages/models.vue"
   ],
-  "Toonflow 云端": [
+  "Super-Agent-TV 云端": [
     "packages/multiTenant/adminWeb/pages/models.vue",
     "packages/multiTenant/adminWeb/pages/providers.vue",
     "packages/multiTenant/adminWeb/pages/sourceMapping.vue"
@@ -13940,7 +13940,7 @@
   "前往配置": [
     "packages/multiTenant/adminWeb/pages/overview.vue"
   ],
-  "通过此地址登录或注册 Toonflow。": [
+  "通过此地址登录或注册 Super-Agent-TV。": [
     "packages/multiTenant/adminWeb/pages/overview.vue"
   ],
   "账号与数据": [
@@ -13989,7 +13989,7 @@
   "媒体供应商": [
     "packages/multiTenant/adminWeb/pages/providers.vue"
   ],
-  "Toonflow 云端凭据": [
+  "Super-Agent-TV 云端凭据": [
     "packages/multiTenant/adminWeb/pages/providers.vue"
   ],
   "已配置": [
@@ -14049,7 +14049,7 @@
   "同步云端模型失败": [
     "packages/multiTenant/adminWeb/pages/providers.vue"
   ],
-  "为业务能力选择由多租户后端处理，或经后端转发至 Toonflow 云端。": [
+  "为业务能力选择由多租户后端处理，或经后端转发至 Super-Agent-TV 云端。": [
     "packages/multiTenant/adminWeb/pages/sourceMapping.vue"
   ],
   "本页保存其他业务来源草稿；模型请求使用“模型路由”中的已启用映射。": [
@@ -14354,7 +14354,7 @@
   "请选择已发布的平台模型": [
     "packages/multiTenant/gateway/index.ts"
   ],
-  "请先配置平台 Toonflow 云端凭据": [
+  "请先配置平台 Super-Agent-TV 云端凭据": [
     "packages/multiTenant/gateway/index.ts"
   ],
   "供应商配置无效，请检查后重试": [

@@ -57,13 +57,13 @@ export const defaultUiSettings: {
   mobileScale: number;
   radius: number;
   startupAnimation: boolean;
-} = { theme: "dark", language: "system", primaryColor: "#409eff", fontScale: 100, mobileScale: 75, radius: 8, startupAnimation: true };
+} = { theme: "warm", language: "system", primaryColor: warmThemeConfig.theme.accent, fontScale: 100, mobileScale: 75, radius: 8, startupAnimation: true };
 export const uiSettings = computed(() => {
   const raw = settings.value.ui;
   const ui = raw && typeof raw === "object" && !Array.isArray(raw) ? raw as Record<string, unknown> : {};
   const theme: UiTheme = ui.theme === "light" || ui.theme === "dark" || ui.theme === "system" || ui.theme === "warm"
     ? ui.theme : defaultUiSettings.theme;
-  const fallbackPrimaryColor = theme === "warm" ? warmThemeConfig.theme.accent : defaultUiSettings.primaryColor;
+  const fallbackPrimaryColor = theme === "warm" ? warmThemeConfig.theme.accent : "#409eff";
   return {
     language: normalizeLocale(ui.language) ?? "system" as const,
     theme,

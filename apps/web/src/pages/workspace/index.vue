@@ -56,15 +56,15 @@
               @search="canvasPanelRef?.openNodeSearch()" />
           </div>
         </el-card>
-        <el-tooltip v-if="!agentVisible" content="Toonflow Agent" :placement="activePanel === 'canvas' && canvasLayout.agent === 'topRight' ? 'bottom' : 'top'" :showArrow="false" :hideAfter="0">
+        <el-tooltip v-if="!agentVisible" content="Super-Agent-TV Agent" :placement="activePanel === 'canvas' && canvasLayout.agent === 'topRight' ? 'bottom' : 'top'" :showArrow="false" :hideAfter="0">
           <el-button
             class="agentButton"
             :class="{ standalone: activePanel !== 'canvas' }"
             :aria-expanded="agentVisible"
-            aria-label="Toonflow Agent"
+            aria-label="Super-Agent-TV Agent"
             aria-controls="agentPanel"
             @click="agentVisible = !agentVisible">
-            <span v-if="isWarmTheme" class="agentLogo" :style="{ maskImage: `url(${brandLogoUrl})` }" aria-hidden="true" />
+            <img class="agentLogo" :src="brandLogoUrl" alt="" aria-hidden="true" />
           </el-button>
         </el-tooltip>
       </div>
@@ -85,7 +85,7 @@ import { ElMessage, ElMessageBox } from "element-plus";
 import settings from "@/components/settings/index.vue";
 import modelInstallDialog from "@/components/settings/panels/pluginMarket/modelInstallDialog.vue";
 import { generalSettings } from "@/stores/settings";
-import { brandLogoUrl, isWarmTheme } from "@/lib/appearance";
+import { brandLogoUrl } from "@/lib/appearance";
 import { canvasLayouts } from "@/lib/canvasLayouts";
 import { useWorkspaceStore } from "@/stores/workspace";
 import { registerWorkspaceControl, waitForControlValue } from "@/lib/mcpControl";
@@ -521,10 +521,7 @@ function saveDocumentNode(directory: string, canvasPath: string, nodeId: string,
           width: 24px;
           height: 24px;
           flex-shrink: 0;
-          background: currentColor;
-          mask-size: contain;
-          mask-position: center;
-          mask-repeat: no-repeat;
+          object-fit: contain;
         }
 
         html.warm & {

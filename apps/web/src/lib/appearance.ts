@@ -1,23 +1,22 @@
 import { computed, ref, watchEffect } from "vue";
-import logoUrl from "@toonflow/assets/logo.svg";
+import logoUrl from "@toonflow/assets/logo.png";
 import logoRaw from "@toonflow/assets/logo.svg?raw";
-import logoWarmUrl from "@toonflow/assets/logoWarm.svg";
-import logoWarmRaw from "@toonflow/assets/logoWarm.svg?raw";
 import { warmThemeConfig } from "@/lib/warmTheme";
 import { uiSettings } from "@/stores/settings";
 
 export const isWarmTheme = computed(() => uiSettings.value.theme === "warm");
-export const brandLogoUrl = computed(() => isWarmTheme.value ? logoWarmUrl : logoUrl);
-export const brandLogoRaw = computed(() => isWarmTheme.value ? logoWarmRaw : logoRaw);
+export const brandLogoUrl = computed(() => logoUrl);
+export const brandLogoRaw = computed(() => logoRaw);
 
 function syncDocumentFavicon(href: string) {
   let link = document.head.querySelector<HTMLLinkElement>('link[rel="icon"]');
   if (!link) {
     link = document.createElement("link");
     link.rel = "icon";
-    link.type = "image/svg+xml";
+    link.type = "image/png";
     document.head.appendChild(link);
   }
+  if (link.type !== "image/png") link.type = "image/png";
   if (link.getAttribute("href") !== href) link.href = href;
 }
 
@@ -51,7 +50,7 @@ export function registerAppearance() {
         `color-mix(in srgb, ${primaryColor} ${100 - level * 10}%, ${lightMixBase})`);
     }
     root.style.setProperty("--el-color-primary-dark-2", `color-mix(in srgb, ${primaryColor} 80%, ${darkMixBase})`);
-    syncDocumentFavicon(warm ? logoWarmUrl : logoUrl);
+    syncDocumentFavicon(logoUrl);
     if (window === window.top && hostWindow.__electrobunSendToHost) {
       const style = getComputedStyle(root);
       hostWindow.__electrobunSendToHost({

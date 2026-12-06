@@ -13,8 +13,8 @@ export function getRuntimePlatform() {
   const mobile = runtimeHost === "mobile";
   const desktopSystem = process.platform === "win32" || process.platform === "darwin";
   const nativeDevelopment = desktopSystem && development;
-  // local 表示本机任意工作目录能力，不代替请求授权。
-  const local = desktop || nativeDevelopment;
+  // local 表示本机任意工作目录能力，不代替请求授权；仍需通过 isLocalWorkspaceRequest 校验本机回环与同源。
+  const local = desktop || (desktopSystem && !mobile);
 
   return {
     os, development, desktop, mobile, local,
