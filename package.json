@@ -1,16 +1,15 @@
 {
   "name": "toonflow",
-  "description": "Toonflow 是一款 AI 短剧漫剧工具，能够利用 AI 技术将小说自动转化为剧本，并结合 AI 生成的图片和视频，实现高效的短剧创作。",
-  "author": "HBAI-Ltd <ltlctools@outlook.com>",
+  "description": "Super Agent TV：开源 AI 短剧、漫剧与视频创作平台，内置自由画布、接入豆包(Dola)与 Muse、支持 ComfyUI 本地工作流与 AI Agent 节点编排。",
+  "author": "tangyin051212-droid",
   "license": "MIT",
-  "homepage": "https://github.com/HBAI-Ltd/Toonflow-app#readme",
+  "homepage": "https://github.com/tangyin051212-droid/Super-Agent-TV#readme",
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/HBAI-Ltd/Toonflow-app.git"
+    "url": "git+https://github.com/tangyin051212-droid/Super-Agent-TV.git"
   },
   "bugs": {
-    "url": "https://github.com/HBAI-Ltd/Toonflow-app/issues",
-    "email": "ltlctools@outlook.com"
+    "url": "https://github.com/tangyin051212-droid/Super-Agent-TV/issues"
   },
   "type": "module",
   "packageManager": "bun@1.4.5",
