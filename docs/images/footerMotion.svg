@@ -1,0 +1,42 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1120 104" width="100%" role="img" aria-label="Super-Agent-TV Cinema Footer">
+  <defs>
+    <linearGradient id="fBg" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0%" stop-color="#090d16"/>
+      <stop offset="50%" stop-color="#14192a"/>
+      <stop offset="100%" stop-color="#090d16"/>
+    </linearGradient>
+    <linearGradient id="horizon" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0%" stop-color="#da7756" stop-opacity="0"/>
+      <stop offset="30%" stop-color="#da7756" stop-opacity="0.9"/>
+      <stop offset="70%" stop-color="#38bdf8" stop-opacity="0.9"/>
+      <stop offset="100%" stop-color="#38bdf8" stop-opacity="0"/>
+    </linearGradient>
+    <pattern id="sprockets" width="32" height="16" patternUnits="userSpaceOnUse">
+      <rect x="8" y="4" width="14" height="8" rx="2" fill="#ffffff" fill-opacity="0.14"/>
+    </pattern>
+    <style>
+      .strip { animation: scrollStrip 2.6s linear infinite; }
+      .glowBar { animation: breath 3.2s ease-in-out infinite; }
+      @keyframes scrollStrip {
+        from { transform: translateX(0); }
+        to { transform: translateX(-32px); }
+      }
+      @keyframes breath {
+        0%, 100% { opacity: 0.55; }
+        50% { opacity: 1; }
+      }
+    </style>
+  </defs>
+  <rect width="1120" height="104" rx="14" fill="url(#fBg)"/>
+  <g clip-path="inset(0 round 14px)">
+    <g class="strip">
+      <rect x="0" y="4" width="1184" height="16" fill="url(#sprockets)"/>
+      <rect x="0" y="84" width="1184" height="16" fill="url(#sprockets)"/>
+    </g>
+  </g>
+  <rect x="60" y="51" width="1000" height="2" fill="url(#horizon)" class="glowBar"/>
+  <rect x="330" y="34" width="460" height="36" rx="18" fill="#0d1220" stroke="#ffffff" stroke-opacity="0.12"/>
+  <text x="560" y="57" text-anchor="middle" font-family="Cascadia Mono, Consolas, Microsoft YaHei, sans-serif" font-size="14" font-weight="700" fill="#f8fafc" letter-spacing="2">
+    SUPER-AGENT-TV · LOCAL-FIRST AI FILM STUDIO
+  </text>
+</svg>

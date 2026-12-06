@@ -1,0 +1,169 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1120 390" width="100%" role="img" aria-label="Super-Agent-TV 全链路动态能力架构图">
+  <defs>
+    <linearGradient id="bgGrad" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#090d16"/>
+      <stop offset="50%" stop-color="#0e1424"/>
+      <stop offset="100%" stop-color="#0a0e18"/>
+    </linearGradient>
+    <radialGradient id="glowWarm" cx="18%" cy="55%" r="36%">
+      <stop offset="0%" stop-color="#da7756" stop-opacity="0.22"/>
+      <stop offset="100%" stop-color="#da7756" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="glowCyan" cx="82%" cy="48%" r="38%">
+      <stop offset="0%" stop-color="#38bdf8" stop-opacity="0.20"/>
+      <stop offset="100%" stop-color="#38bdf8" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="glowPurple" cx="50%" cy="14%" r="32%">
+      <stop offset="0%" stop-color="#a855f7" stop-opacity="0.20"/>
+      <stop offset="100%" stop-color="#a855f7" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="wireWarm" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0%" stop-color="#da7756"/>
+      <stop offset="100%" stop-color="#f59e0b"/>
+    </linearGradient>
+    <linearGradient id="wireCyan" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0%" stop-color="#38bdf8"/>
+      <stop offset="100%" stop-color="#34d399"/>
+    </linearGradient>
+    <linearGradient id="wireMcp" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#c084fc"/>
+      <stop offset="100%" stop-color="#38bdf8"/>
+    </linearGradient>
+    <pattern id="grid" width="28" height="28" patternUnits="userSpaceOnUse">
+      <path d="M 28 0 L 0 0 0 28" fill="none" stroke="#ffffff" stroke-opacity="0.035" stroke-width="1"/>
+    </pattern>
+    <filter id="neonGlow" x="-30%" y="-30%" width="160%" height="160%">
+      <feGaussianBlur stdDeviation="3" result="blur"/>
+      <feMerge>
+        <feMergeNode in="blur"/>
+        <feMergeNode in="SourceGraphic"/>
+      </feMerge>
+    </filter>
+    <style>
+      .title { font-family: "Microsoft YaHei", "PingFang SC", "Segoe UI", sans-serif; font-weight: 700; fill: #f8fafc; }
+      .sub { font-family: "Microsoft YaHei", "PingFang SC", "Segoe UI", sans-serif; font-weight: 400; fill: #94a3b8; }
+      .mono { font-family: "Cascadia Mono", Consolas, monospace; font-weight: 600; }
+      .card { fill: #121829; fill-opacity: 0.92; stroke-width: 1.2; }
+      .wireBase { fill: none; stroke: #334155; stroke-width: 2; stroke-opacity: 0.55; }
+      .wireFlow { fill: none; stroke-width: 2.4; stroke-linecap: round; stroke-dasharray: 12 24; animation: flow 1.8s linear infinite; }
+      .wireFlowSlow { fill: none; stroke-width: 2; stroke-linecap: round; stroke-dasharray: 8 18; animation: flow 2.4s linear infinite; }
+      .pulseDot { animation: pulse 2.2s ease-in-out infinite; }
+      @keyframes flow {
+        from { stroke-dashoffset: 36; }
+        to { stroke-dashoffset: 0; }
+      }
+      @keyframes pulse {
+        0%, 100% { opacity: 0.45; }
+        50% { opacity: 1; }
+      }
+    </style>
+  </defs>
+
+  <rect width="1120" height="390" rx="18" fill="url(#bgGrad)"/>
+  <rect width="1120" height="390" rx="18" fill="url(#grid)"/>
+  <rect width="1120" height="390" rx="18" fill="url(#glowWarm)"/>
+  <rect width="1120" height="390" rx="18" fill="url(#glowCyan)"/>
+  <rect width="1120" height="390" rx="18" fill="url(#glowPurple)"/>
+  <rect x="0.75" y="0.75" width="1118.5" height="388.5" rx="17.25" fill="none" stroke="#ffffff" stroke-opacity="0.1"/>
+
+  <!-- Top MCP Control Bar -->
+  <g>
+    <rect x="250" y="18" width="620" height="54" rx="12" class="card" stroke="#a855f7" stroke-opacity="0.75"/>
+    <circle cx="274" cy="45" r="5" fill="#c084fc" class="pulseDot" filter="url(#neonGlow)"/>
+    <text x="290" y="41" font-size="14" class="title">MCP 外部 AI 操控中枢 · 54 工具 · 61 运维操作 · 103 技能资源</text>
+    <text x="290" y="59" font-size="11.5" class="sub">Claude Code / Cursor / Codex / Trae / Antigravity 一键复制提示词直连画布自动编排</text>
+  </g>
+
+  <!-- MCP Downlink Beams -->
+  <path d="M 360 72 C 360 94, 240 84, 240 124" class="wireBase"/>
+  <path d="M 360 72 C 360 94, 240 84, 240 124" class="wireFlowSlow" stroke="url(#wireMcp)"/>
+  <path d="M 560 72 L 560 114" class="wireBase"/>
+  <path d="M 560 72 L 560 114" class="wireFlowSlow" stroke="url(#wireMcp)"/>
+  <path d="M 760 72 C 760 94, 995 84, 995 124" class="wireBase"/>
+  <path d="M 760 72 C 760 94, 995 84, 995 124" class="wireFlowSlow" stroke="url(#wireMcp)"/>
+
+  <!-- Main Wires: Left -> Center -->
+  <g>
+    <path d="M 294 176 C 340 176, 340 142, 384 142" class="wireBase"/>
+    <path d="M 294 176 C 340 176, 340 142, 384 142" class="wireFlow" stroke="url(#wireWarm)" filter="url(#neonGlow)"/>
+    <path d="M 294 196 C 340 196, 340 204, 384 204" class="wireBase"/>
+    <path d="M 294 196 C 340 196, 340 204, 384 204" class="wireFlow" stroke="url(#wireWarm)" filter="url(#neonGlow)"/>
+    <path d="M 294 282 C 340 282, 340 266, 384 266" class="wireBase"/>
+    <path d="M 294 282 C 340 282, 340 266, 384 266" class="wireFlow" stroke="url(#wireWarm)"/>
+    <path d="M 294 318 C 340 318, 340 328, 384 328" class="wireBase"/>
+    <path d="M 294 318 C 340 318, 340 328, 384 328" class="wireFlow" stroke="url(#wireWarm)"/>
+  </g>
+
+  <!-- Main Wires: Center -> Right -->
+  <g>
+    <path d="M 736 142 C 782 142, 782 168, 826 168" class="wireBase"/>
+    <path d="M 736 142 C 782 142, 782 168, 826 168" class="wireFlow" stroke="url(#wireCyan)" filter="url(#neonGlow)"/>
+    <path d="M 736 204 C 782 204, 782 196, 826 196" class="wireBase"/>
+    <path d="M 736 204 C 782 204, 782 196, 826 196" class="wireFlow" stroke="url(#wireCyan)" filter="url(#neonGlow)"/>
+    <path d="M 736 266 C 782 266, 782 284, 826 284" class="wireBase"/>
+    <path d="M 736 266 C 782 266, 782 284, 826 284" class="wireFlow" stroke="url(#wireCyan)"/>
+    <path d="M 736 328 C 782 328, 782 318, 826 318" class="wireBase"/>
+    <path d="M 736 328 C 782 328, 782 318, 826 318" class="wireFlow" stroke="url(#wireCyan)"/>
+  </g>
+
+  <!-- Column 1: Creation & Layout -->
+  <g>
+    <text x="36" y="112" font-size="11" class="mono" fill="#da7756" letter-spacing="1.5">01 · 构图与导演台</text>
+    <rect x="34" y="124" width="260" height="104" rx="14" class="card" stroke="#da7756" stroke-opacity="0.8"/>
+    <rect x="46" y="138" width="6" height="22" rx="3" fill="#da7756"/>
+    <text x="62" y="154" font-size="15" class="title">自由画布节点 (Free Canvas)</text>
+    <text x="48" y="177" font-size="11.5" class="sub">· 多选区坐标框控 &amp; 角色框锁定</text>
+    <text x="48" y="196" font-size="11.5" class="sub">· 多图参考拼板 · 画笔涂鸦 · 文字标注</text>
+    <text x="48" y="215" font-size="11.5" class="sub">· 直连下游生图 / 视频 / 超分节点</text>
+
+    <rect x="34" y="246" width="260" height="106" rx="14" class="card" stroke="#f59e0b" stroke-opacity="0.55"/>
+    <rect x="46" y="260" width="6" height="22" rx="3" fill="#f59e0b"/>
+    <text x="62" y="276" font-size="15" class="title">无限节点画布 &amp; 3D 白模预演</text>
+    <text x="48" y="299" font-size="11.5" class="sub">· TrumanMap 3D 搭景与机位分镜</text>
+    <text x="48" y="318" font-size="11.5" class="sub">· 剧本 / 角色 / 场景资产规范归档</text>
+    <text x="48" y="337" font-size="11.5" class="sub">· 默认「暖暖的很贴心」暖纸陶土主题</text>
+  </g>
+
+  <!-- Column 2: 4 Generation Engines -->
+  <g>
+    <text x="386" y="102" font-size="11" class="mono" fill="#38bdf8" letter-spacing="1.5">02 · 四大生成引擎并行驱动</text>
+
+    <rect x="384" y="114" width="352" height="54" rx="11" class="card" stroke="#38bdf8" stroke-opacity="0.8"/>
+    <circle cx="404" cy="141" r="5" fill="#38bdf8" class="pulseDot"/>
+    <text x="418" y="137" font-size="14" class="title">ComfyUI 本地工作流</text>
+    <text x="418" y="155" font-size="10.8" class="sub">Qwen 2.1 · MOSS 布局 · Ming RGBA · MiniMax H3 · MJ 双采</text>
+
+    <rect x="384" y="176" width="352" height="54" rx="11" class="card" stroke="#34d399" stroke-opacity="0.85"/>
+    <circle cx="404" cy="203" r="5" fill="#34d399" class="pulseDot"/>
+    <text x="418" y="199" font-size="14" class="title">豆包 / Dola 原生工作台（非反代）</text>
+    <text x="418" y="217" font-size="10.8" class="sub">自动填提示词 + 传参考图 · 多账号池 · 代理 · 冷却恢复</text>
+
+    <rect x="384" y="238" width="352" height="54" rx="11" class="card" stroke="#f472b6" stroke-opacity="0.75"/>
+    <circle cx="404" cy="265" r="5" fill="#f472b6" class="pulseDot"/>
+    <text x="418" y="261" font-size="14" class="title">Muse 原生工作台（非反代）</text>
+    <text x="418" y="279" font-size="10.8" class="sub">真实浏览器会话 · 登录态自动保活 · 多号额度监控</text>
+
+    <rect x="384" y="300" width="352" height="52" rx="11" class="card" stroke="#94a3b8" stroke-opacity="0.45"/>
+    <circle cx="404" cy="326" r="5" fill="#cbd5e1"/>
+    <text x="418" y="322" font-size="14" class="title">云端多模态模型 API</text>
+    <text x="418" y="340" font-size="10.8" class="sub">OpenAI 兼容 · Agnes · SenseNova · 自定义供应商</text>
+  </g>
+
+  <!-- Column 3: Enhance & Deliver -->
+  <g>
+    <text x="828" y="112" font-size="11" class="mono" fill="#34d399" letter-spacing="1.5">03 · 专精增强与交付</text>
+    <rect x="826" y="124" width="260" height="106" rx="14" class="card" stroke="#34d399" stroke-opacity="0.8"/>
+    <rect x="838" y="138" width="6" height="22" rx="3" fill="#34d399"/>
+    <text x="854" y="154" font-size="15" class="title">专用图像 / 视频增强节点</text>
+    <text x="840" y="177" font-size="11.5" class="sub">· 老照片修复（原图 / 1K–4K）</text>
+    <text x="840" y="196" font-size="11.5" class="sub">· SeedVR2 3B 图片高倍超分</text>
+    <text x="840" y="215" font-size="11.5" class="sub">· SeedVR2 3B 视频高清放大</text>
+
+    <rect x="826" y="246" width="260" height="106" rx="14" class="card" stroke="#38bdf8" stroke-opacity="0.65"/>
+    <rect x="838" y="260" width="6" height="22" rx="3" fill="#38bdf8"/>
+    <text x="854" y="276" font-size="15" class="title">视听合成与本地隐私交付</text>
+    <text x="840" y="299" font-size="11.5" class="sub">· TTS 语音生成 · 音频生成 · 抽帧分析</text>
+    <text x="840" y="318" font-size="11.5" class="sub">· 100% 本地资产目录与 ZIP 导出</text>
+    <text x="840" y="337" font-size="11.5" class="sub">· 零第三方统计 · GitHub 手动检查更新</text>
+  </g>
+</svg>
