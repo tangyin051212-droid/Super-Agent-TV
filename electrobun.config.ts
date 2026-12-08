@@ -11,7 +11,7 @@ export default {
   app: {
     name: "Super-Agent-TV",
     identifier: "local.superAgentTv.desktop",
-    version: process.env.appVersion ?? "2.0.0",
+    version: process.env.appVersion ?? "1.0.0.1",
     urlSchemes: ["toonflow"],
   },
   build: {

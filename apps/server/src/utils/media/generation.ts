@@ -12,6 +12,7 @@ import { safeFetch } from "@/utils/media/safeFetch";
 import { lockWorkspaceFiles, resolveWorkspacePath, writeWorkspaceFile } from "@/utils/workspace/files";
 import { beginGeneration, getProviderPrice } from "@/utils/media/billing";
 import { detectMimeType, readPriceReference } from "@/utils/media/priceReference";
+import { applyModelSelection } from "@/utils/media/modelSelection";
 import { modelGateway } from "@/utils/multiTenant/gateway";
 import { generateComfyMedia, listComfyMediaModels, mimeFromName } from "@/utils/comfy/generate";
 import { checkComfyPrompt, fetchComfyOutput } from "@/utils/comfy";
@@ -65,13 +66,13 @@ function imageOptions(value: unknown, pattern: RegExp) {
   return Array.isArray(value) ? [...new Set(value.filter((item): item is string => typeof item === "string" && item.length <= 64 && item === item.trim() && pattern.test(item)))] : undefined;
 }
 
-export async function listMediaModels(): Promise<MediaModel[]> {
+export async function listMediaModels(options?: { includeHidden?: boolean }): Promise<MediaModel[]> {
   const comfy = await listComfyMediaModels().catch(() => []);
   if (modelGateway.enabled()) return [...comfy, ...await modelGateway.catalog(["image", "video", "audio"])];
   const installedProviders = await listMediaProviders();
   installedProviders.sort((left, right) => Number(right.id === "toonflow") - Number(left.id === "toonflow"));
   // ACT: 模型能力以已安装源码为准，读取目录不请求在线预设；旧源码需更新后才能获得新增能力。
-  return [...comfy, ...installedProviders.filter(provider => provider.id !== "toonflow" || !!getAccountProvider()).flatMap(provider => provider.models.flatMap(model => {
+  const all: MediaModel[] = [...comfy, ...installedProviders.filter(provider => provider.id !== "toonflow" || !!getAccountProvider()).flatMap(provider => provider.models.flatMap(model => {
     if (model.type !== "image" && model.type !== "video" && model.type !== "audio") return [];
     return [{
       providerId: provider.id, providerLabel: provider.label, modelId: model.id, label: model.label, type: model.type,
@@ -85,6 +86,22 @@ export async function listMediaModels(): Promise<MediaModel[]> {
       } : {}),
     } as MediaModel];
   }))];
+  // 保持原有的类型交错顺序（未配置模型选择管理时列表与旧版完全一致），
+  // 只在各自类型内部应用「模型选择管理」的隐藏与排序。
+  const buckets: Record<"image" | "video" | "audio", MediaModel[]> = { image: [], video: [], audio: [] };
+  for (const item of all) buckets[item.type].push(item);
+  const ordered: Record<"image" | "video" | "audio", MediaModel[]> = {
+    image: applyModelSelection("image", buckets.image, options),
+    video: applyModelSelection("video", buckets.video, options),
+    audio: applyModelSelection("audio", buckets.audio, options),
+  };
+  const cursors: Record<"image" | "video" | "audio", number> = { image: 0, video: 0, audio: 0 };
+  const result: MediaModel[] = [];
+  for (const item of all) {
+    const next = ordered[item.type][cursors[item.type]++];
+    if (next) result.push(next);
+  }
+  return result;
 }
 
 export async function readReference(cwd: string, reference: MediaReference, mediaType: string, signal?: AbortSignal): Promise<Extract<MediaInput, { type: "base64" }>> {

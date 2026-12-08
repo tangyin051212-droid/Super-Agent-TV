@@ -12,7 +12,17 @@ import { promisify } from "node:util";
 
 const execFileAsync = promisify(execFile);
 const hashPattern = /^[a-zA-Z0-9]{1,64}$/;
-const versionPattern = /^\d+\.\d+\.\d+$/;
+const versionPattern = /^\d+\.\d+\.\d+(?:\.\d+)?$/;
+function compareVersions(left: string, right: string): number {
+  const a = left.split(".").map(Number);
+  const b = right.split(".").map(Number);
+  const len = Math.max(a.length, b.length);
+  for (let i = 0; i < len; i++) {
+    const diff = (a[i] ?? 0) - (b[i] ?? 0);
+    if (diff !== 0) return diff > 0 ? 1 : -1;
+  }
+  return 0;
+}
 type versionInfo = { identifier: string; name: string; channel: string; version: string; hash: string; baseUrl: string };
 type preparedUpdate = { version: string; hash: string; archiveSha256: string; arch: string };
 type updateLifecycle = { requestQuitApproval(): unknown; cancelQuitApproval(approval: unknown): void; quitAfterApproval(approval: unknown): void };
@@ -112,7 +122,7 @@ export default function createWindowsUpdater(resourcesDirectory: string, lifecyc
         observedResult = result.transactionId;
         const targetMatches = result.version === localInfo.version && result.hash === localInfo.hash;
         const superseded = (result.success === true || result.success === false) && typeof result.version === "string" && versionPattern.test(result.version)
-          && typeof result.hash === "string" && hashPattern.test(result.hash) && Bun.semver.order(localInfo.version, result.version) > 0;
+          && typeof result.hash === "string" && hashPattern.test(result.hash) && compareVersions(localInfo.version, result.version) > 0;
         // 完整安装会保留旧结果；已达到目标或运行更高版时，仅忽略旧故障，不删除该事务备份。
         if (superseded || (result.success === false && targetMatches)) {
           installError = "";
@@ -173,7 +183,7 @@ export default function createWindowsUpdater(resourcesDirectory: string, lifecyc
       if (!next || next.schemaVersion !== 1 || next.identifier !== info.identifier || next.channel !== info.channel || next.platform !== "win" || next.arch !== process.arch
         || typeof next.version !== "string" || !versionPattern.test(next.version) || typeof next.hash !== "string" || !hashPattern.test(next.hash) || typeof next.artifact?.file !== "string"
         || !next.artifact.file.startsWith(`${info.channel}-win-${process.arch}-`) || !/^[a-zA-Z0-9][a-zA-Z0-9._-]*\.tar\.zst$/.test(next.artifact.file)) throw new Error(t`更新清单不匹配当前应用`);
-      if (Bun.semver.order(next.version, info.version) < 0) throw new Error(t`更新源版本 ${next.version} 早于当前版本 ${info.version}，已阻止降级`);
+      if (compareVersions(next.version, info.version) < 0) throw new Error(t`更新源版本 ${next.version} 早于当前版本 ${info.version}，已阻止降级`);
       manifest = next;
       const prepared = readPrepared();
       state = { version: next.version, hash: next.hash, error: "", updateAvailable: next.hash !== info.hash,
@@ -289,7 +299,7 @@ export default function createWindowsUpdater(resourcesDirectory: string, lifecyc
     if (busy) throw new Error(t`已有更新任务正在执行`);
     ensureDirectory();
     const prepared = readPrepared();
-    if (!prepared || prepared.hash === localInfo.hash || Bun.semver.order(prepared.version, localInfo.version) < 0
+    if (!prepared || prepared.hash === localInfo.hash || compareVersions(prepared.version, localInfo.version) < 0
       || (manifest && (prepared.hash !== manifest.hash || prepared.version !== manifest.version))) throw new Error(t`请先下载当前版本的更新包`);
     busy = true;
     state.error = "";

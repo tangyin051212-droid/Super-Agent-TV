@@ -60,7 +60,12 @@
           <p class="sessionBannerMessage">{{ sessionState.message }}</p>
         </div>
         <div class="sessionBannerActions">
-          <el-button v-if="sessionState.active" type="primary" size="small" :icon="IconBrowser" @click="openDirectLoginDialog">
+          <el-button
+            v-if="sessionState.active && (sessionState.mode !== 'verify' || !desktopVisible)"
+            type="primary"
+            size="small"
+            :icon="IconBrowser"
+            @click="openDirectLoginDialog">
             继续填写登录
           </el-button>
           <el-button v-if="sessionState.active && desktopVisible" type="primary" plain size="small" @click="handleFocusChrome">
@@ -69,7 +74,9 @@
           <el-button v-if="sessionState.active" size="small" :loading="captureBusy" @click="handleCaptureNow">
             {{ sessionState.mode === "verify" ? "已完成，同步并关闭" : "立即读取登录态" }}
           </el-button>
-          <el-button v-if="sessionState.active" size="small" @click="handleCancelSession">取消登录</el-button>
+          <el-button v-if="sessionState.active" size="small" @click="handleCancelSession">
+            {{ sessionState.mode === "verify" ? "关闭会话" : "取消登录" }}
+          </el-button>
           <el-button v-else text size="small" @click="sessionNoticeVisible = false">关闭</el-button>
         </div>
       </div>
@@ -190,7 +197,7 @@
               :disabled="sessionActive"
               :loading="isAccountBusy(account.id, 'open')"
               @click="handleOpenAccountChrome(account, account.health === 'logged_out' ? 'relogin' : 'verify')">
-              {{ account.health === "logged_out" ? "重新登录" : "刷新会话" }}
+              {{ account.health === "logged_out" ? "重新登录" : "打开账号会话" }}
             </el-button>
             <el-button
               v-if="account.health !== 'healthy' && account.health !== 'unknown'"
@@ -706,7 +713,7 @@ const chromiumTagLabel = computed(() => {
 
 const sessionDialogTitle = computed(() => {
   if (sessionDialogMode.value === "verify" && sessionDialogTarget.value) {
-    return `打开验证 / 会话窗口：${sessionDialogTarget.value.label}`;
+    return `打开账号会话：${sessionDialogTarget.value.label}`;
   }
   if (sessionDialogMode.value === "relogin" && sessionDialogTarget.value) {
     return `重新登录：${sessionDialogTarget.value.label}`;
@@ -725,7 +732,7 @@ const sessionBannerTitle = computed(() => {
   if (!sessionState.value) return "";
   const platformName = sessionState.value.platform === "dola" ? "Dola" : "豆包";
   if (sessionState.value.mode === "verify") {
-    return `${platformName} 人机验证 / 会话维护${sessionState.value.label ? `：${sessionState.value.label}` : ""}`;
+    return `${platformName} 账号会话${sessionState.value.label ? `：${sessionState.value.label}` : ""}`;
   }
   if (sessionState.value.mode === "relogin") {
     return `${platformName} 重新登录${sessionState.value.label ? `：${sessionState.value.label}` : ""}`;
@@ -933,7 +940,9 @@ async function handleOpenAccountChrome(account: DoubaoPublicAccount, mode: "relo
     sessionState.value = state;
     syncPromptInputs(state);
     sessionNoticeVisible.value = true;
-    directLoginVisible.value = true;
+    if (mode !== "verify" || !desktopVisible.value) {
+      directLoginVisible.value = true;
+    }
     startSessionPolling();
   } catch (error) {
     ElMessage.error(errorMessage(error));

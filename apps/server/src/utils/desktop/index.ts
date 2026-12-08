@@ -15,6 +15,22 @@ const updateBaseUrls = {
 const updateRuntimeId = crypto.randomUUID();
 let cancelledUpdateAttempt: string | undefined;
 
+const versionPattern = /^\d+\.\d+\.\d+(?:\.\d+)?$/;
+
+function compareVersions(left: string, right: string): number {
+  if (!versionPattern.test(left) || !versionPattern.test(right)) {
+    throw new Error(`Invalid version: ${left} vs ${right}`);
+  }
+  const a = left.split(".").map(Number);
+  const b = right.split(".").map(Number);
+  const len = Math.max(a.length, b.length);
+  for (let i = 0; i < len; i++) {
+    const diff = (a[i] ?? 0) - (b[i] ?? 0);
+    if (diff !== 0) return diff > 0 ? 1 : -1;
+  }
+  return 0;
+}
+
 function getInstallFailure(local: Awaited<ReturnType<DesktopRuntime["updater"]["getLocalInfo"]>>, applyError?: string): updateSnapshot["installFailure"] {
   if (local.channel === "dev") return;
   const attempt = conf.get("desktopUpdateAttempt");
@@ -35,14 +51,14 @@ function getInstallFailure(local: Awaited<ReturnType<DesktopRuntime["updater"]["
   // ACT: 页面刷新不算重启；由进程内标识区分交接中与下一次实际启动。
   if (attempt.runtimeId === updateRuntimeId && !attempt.failure && !applyError) return;
   try {
-    Bun.semver.order(attempt.targetVersion, attempt.targetVersion);
+    compareVersions(attempt.targetVersion, attempt.targetVersion);
   } catch {
     try { conf.delete("desktopUpdateAttempt"); }
     catch (error) { console.error("清理无效更新核验记录失败：", error); }
     return;
   }
   let installedNewerVersion = false;
-  try { installedNewerVersion = Bun.semver.order(local.version, attempt.targetVersion) > 0; }
+  try { installedNewerVersion = compareVersions(local.version, attempt.targetVersion) > 0; }
   catch { /* 本地版本异常也属于核验失败，保留合法的更新目标。 */ }
   if (local.channel === attempt.channel && (local.version === attempt.targetVersion && local.hash === attempt.targetHash
     || installedNewerVersion)) {
@@ -99,7 +115,7 @@ function getUpdateBaseUrl(): string {
 }
 
 function parseReleaseSemver(rawTag: string): string | null {
-  const match = rawTag.trim().match(/^v?(\d+\.\d+\.\d+)(?:[-+].*)?$/i);
+  const match = rawTag.trim().match(/^v?(\d+\.\d+\.\d+(?:\.\d+)?)(?:[-+].*)?$/i);
   return match?.[1] ?? null;
 }
 
@@ -120,7 +136,7 @@ async function checkGithubLatestRelease(localVersion: string): Promise<GithubRel
       if (!remoteVersion) return { version: localVersion, updateAvailable: false, releaseUrl };
       return {
         version: remoteVersion,
-        updateAvailable: Bun.semver.order(remoteVersion, localVersion) > 0,
+        updateAvailable: compareVersions(remoteVersion, localVersion) > 0,
         releaseUrl,
       };
     }
@@ -149,7 +165,7 @@ async function checkGithubLatestRelease(localVersion: string): Promise<GithubRel
           const releaseUrl = location.startsWith("https://github.com/") ? location : githubReleasesUrl;
           return {
             version: remoteVersion,
-            updateAvailable: Bun.semver.order(remoteVersion, localVersion) > 0,
+            updateAvailable: compareVersions(remoteVersion, localVersion) > 0,
             releaseUrl,
           };
         }
@@ -181,7 +197,7 @@ async function assertUpdateVersion(updater: DesktopRuntime["updater"], state: De
   const version = updater.updateInfo()?.version;
   if (!version) return;
   const local = await updater.getLocalInfo();
-  if (Bun.semver.order(version, local.version) >= 0) return;
+  if (compareVersions(version, local.version) >= 0) return;
   state.checkedBaseUrl = undefined;
   throw messageError(msg`更新源版本 ${version} 早于当前版本 ${local.version}，已阻止降级`);
 }

@@ -913,15 +913,50 @@ export function applyComfyOverrides(prompt: ApiPrompt, hints: ComfyWorkflowHints
   }
 
   // 7c. 放大倍率：视频放大（SeedVR2 3B 子图）写 resize_type.multiplier；
-  //     图片放大（TESpeedVOSR2Image）的倍率输入名是 scale，仅在 VOSR2Image 节点上覆盖，避免误伤其他节点的 scale。
+  //     图片放大（TESpeedVOSR2Image）的倍率输入名是 scale（INT，工作流常通过 easy int / PrimitiveInt 连线传入）。
+  //     若槽位连向上游常量数值节点，优先在仅服务当前节点时更新上游数值节点，否则直接覆写当前槽位字面量。
   if (overrides.scaleMultiplier !== undefined && overrides.scaleMultiplier > 0) {
+    const writeScaleInput = (node: ApiNode, field: string, value: number) => {
+      const current = node.inputs[field];
+      if (isLinkValue(current)) {
+        const upstreamId = current[0];
+        const upstream = result[upstreamId];
+        const upstreamNumericField = upstream
+          ? (["value", "int", "float", "number"] as const).find(key => typeof upstream.inputs[key] === "number")
+          : undefined;
+        const upstreamHasOtherLinks = upstream
+          ? Object.values(upstream.inputs).some(isLinkValue)
+          : false;
+        // 统计全图引用该上游节点的次数，避免误改被其他参数共享的常量节点
+        let refCount = 0;
+        for (const candidate of Object.values(result)) {
+          for (const inputVal of Object.values(candidate.inputs)) {
+            if (isLinkValue(inputVal) && inputVal[0] === upstreamId) refCount++;
+          }
+        }
+        if (upstream && upstreamNumericField && !upstreamHasOtherLinks && refCount === 1) {
+          upstream.inputs[upstreamNumericField] = value;
+          return;
+        }
+        // 上游非简单常量节点或被多处共享：直接断开连线并写入目标倍率
+        node.inputs[field] = value;
+        return;
+      }
+      if (typeof current === "number" || current === undefined) {
+        node.inputs[field] = value;
+      }
+    };
+
+    const intScale = Math.max(1, Math.min(4, Math.round(overrides.scaleMultiplier)));
     for (const node of Object.values(result)) {
       if (node.class_type === "TESpeedVOSR2Image") {
-        if (typeof node.inputs.scale === "number") node.inputs.scale = overrides.scaleMultiplier;
+        writeScaleInput(node, "scale", intScale);
         continue;
       }
       for (const field of ["resize_type.multiplier", "resize_type.multiplier_1", "scale_multiplier", "multiplier"]) {
-        if (typeof node.inputs[field] === "number") node.inputs[field] = overrides.scaleMultiplier;
+        if (field in node.inputs && (typeof node.inputs[field] === "number" || isLinkValue(node.inputs[field]))) {
+          writeScaleInput(node, field, overrides.scaleMultiplier);
+        }
       }
     }
   }

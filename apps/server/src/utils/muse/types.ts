@@ -94,7 +94,7 @@ export type MuseInteractiveLoginState = {
   active: boolean;
   sessionId: string;
   status: "idle" | "waiting" | "capturing" | "success" | "cancelled" | "error";
-  mode: "add" | "relogin";
+  mode: "add" | "relogin" | "session";
   targetAccountId: string | null;
   label: string;
   message: string;

@@ -40,8 +40,9 @@ const manifest = await file(join(artifactDir, `stable-win-${process.arch}-update
 if (manifest.version !== desktopConfig.app.version || manifest.platform !== "win" || manifest.arch !== process.arch) {
   throw new Error("构建产物版本或架构不一致，请重新构建。");
 }
+const winFileVersion = manifest.version.split(".").length === 4 ? manifest.version : `${manifest.version}.0`;
 const assemblySource = await file(assemblyInfo).text();
-if (!["AssemblyVersion", "AssemblyFileVersion"].every(name => assemblySource.includes(`[assembly: ${name}("${manifest.version}.0")]`))
+if (!["AssemblyVersion", "AssemblyFileVersion"].every(name => assemblySource.includes(`[assembly: ${name}("${winFileVersion}")]`))
     || !assemblySource.includes(`[assembly: AssemblyInformationalVersion("${manifest.version}")]`)) {
   throw new Error("Windows 版本信息与更新归档不一致，请重新运行 package:desktop。");
 }
@@ -90,7 +91,7 @@ $ErrorActionPreference = 'Stop'
 Import-Module "$PSHOME/Modules/Microsoft.PowerShell.Security/Microsoft.PowerShell.Security.psd1"
 foreach ($path in @(${helpers.map(name => quotePowerShell(join(stagingDir, name))).join(", ")})) {
   $info = [System.Diagnostics.FileVersionInfo]::GetVersionInfo($path)
-  if ($info.ProductVersion -ne ${quotePowerShell(manifest.version)} -or [Version]$info.FileVersion -ne [Version]${quotePowerShell(`${manifest.version}.0`)}) {
+  if ($info.ProductVersion -ne ${quotePowerShell(manifest.version)} -or [Version]$info.FileVersion -ne [Version]${quotePowerShell(winFileVersion)}) {
     throw "Archived helper version mismatch; rebuild with package:desktop: $path"
   }
   if (${process.env.windowsSigningThumbprint === undefined ? "$false" : "$true"}) {
@@ -234,7 +235,7 @@ foreach ($path in @(${helpers.map(name => quotePowerShell(join(stagingDir, name)
     : [];
   await $`${makensis} /INPUTCHARSET UTF8 ${signingArgs} /DwebView2Dir=${webViewDir} /DrunningChecker=${runningChecker} /DupdateHelper=${updateHelper} /DruntimeDownloader=${runtimeDownloader} /DappIcon=${appIcon} /DappVersion=${
     desktopConfig.app.version
-  } /DappArch=${process.arch} /DappIdentifier=${desktopConfig.app.identifier} /DappTar=${installerTar} /DappHash=${manifest.hash} /DoutputFile=${stagedOutputFile} /DinitializeInstallScript=${initializeInstallScript} ${join(installerDir, "installer.nsi")}`;
+  } /DappFileVersion=${winFileVersion} /DappArch=${process.arch} /DappIdentifier=${desktopConfig.app.identifier} /DappTar=${installerTar} /DappHash=${manifest.hash} /DoutputFile=${stagedOutputFile} /DinitializeInstallScript=${initializeInstallScript} ${join(installerDir, "installer.nsi")}`;
   await signWindows([stagedOutputFile]);
   renameSync(stagedOutputFile, outputFile);
   console.log(`NSIS 安装包：${outputFile}`);

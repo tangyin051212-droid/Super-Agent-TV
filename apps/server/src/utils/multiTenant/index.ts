@@ -98,19 +98,12 @@ export function hostSession(req: Request, res: Response) {
 
 export async function status(req: Request) {
   assertControlRequest(req);
-  return { configured: await accessControl(() => control.isConfigured()), enabled: isEnabled(), canSetup: canSetup(req) };
+  return { configured: false, enabled: false, canSetup: false };
 }
 
-export function setup(req: Request, userName: string, password: string, enabled: boolean) {
+export function setup(req: Request, _userName: string, _password: string, _enabled: boolean) {
   assertControlRequest(req);
-  if (!canSetup(req)) throw Object.assign(new Error("请在宿主本机页面首次设置超级管理员账号和密码"), { status: 403 });
-  const saving = setupQueue.then(async () => {
-    await accessControl(() => control.setup(userName, password));
-    await changeMultiTenantEnabled(req.app, enabled, () => conf.set("settings.multiTenantEnabled", enabled), req.res);
-    return { configured: true, enabled: isEnabled() };
-  });
-  setupQueue = saving.then(() => {}, () => {});
-  return saving;
+  throw Object.assign(new Error("多租户功能已移除"), { status: 403 });
 }
 
 export async function login(req: Request, res: Response, userName: string, password: string) {
@@ -236,10 +229,9 @@ export async function state(req: Request) {
   };
 }
 
-export async function setEnabled(req: Request, enabled: boolean) {
-  await authorize(req);
-  await changeMultiTenantEnabled(req.app, enabled, () => conf.set("settings.multiTenantEnabled", enabled), req.res);
-  return { enabled: isEnabled() };
+export async function setEnabled(req: Request, _enabled: boolean) {
+  assertControlRequest(req);
+  throw Object.assign(new Error("多租户功能已移除"), { status: 403 });
 }
 
 export async function setRegistrationEnabled(req: Request, registrationEnabled: boolean) {

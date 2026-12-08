@@ -21,9 +21,9 @@
           <icon-library-photo :size="18" aria-hidden="true" />
           <span class="sidebarText">素材库</span>
         </button>
-        <button v-if="!publicWeb" class="sidebarItem" :class="{ active: activeSection === 'pluginMarket' }" type="button" :aria-current="activeSection === 'pluginMarket' ? 'page' : undefined" aria-label="插件市场" title="插件市场" @click="showSection('pluginMarket')">
+        <button v-if="!publicWeb" class="sidebarItem" :class="{ active: activeSection === 'pluginMarket' }" type="button" :aria-current="activeSection === 'pluginMarket' ? 'page' : undefined" aria-label="插件管理" title="插件管理" @click="showSection('pluginMarket')">
           <icon-building-store :size="18" aria-hidden="true" />
-          <span class="sidebarText">插件市场</span>
+          <span class="sidebarText">插件管理</span>
         </button>
         <hr v-if="currentUser?.role !== 'user'" class="sidebarDivider" />
         <button class="sidebarItem" :class="{ active: activeSection === 'trumanMap' }" type="button" :aria-current="activeSection === 'trumanMap' ? 'page' : undefined" aria-label="白模预演 TrumanMap" title="白模预演 TrumanMap" @click="showSection('trumanMap')">
@@ -76,7 +76,7 @@
             @delete="requestDeleteProjects"
           />
           <section v-if="!publicWeb && activeSection === 'pluginMarket'" class="marketPage" aria-labelledby="marketTitle">
-            <h2 id="marketTitle">插件市场</h2>
+            <h2 id="marketTitle">插件管理</h2>
             <pluginMarket />
           </section>
           <trumanMapPage v-show="activeSection === 'trumanMap'" />

@@ -137,6 +137,7 @@ export type DoubaoGenerateVideoParams = {
   prompt: string;
   ratio?: string;
   duration?: number;
+  resolution?: string;
   images?: DoubaoMediaInput[];
   extra?: string;
   signal?: AbortSignal;

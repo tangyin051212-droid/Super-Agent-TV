@@ -25,7 +25,7 @@
             <component
               :is="activePanel.component"
               v-bind="
-                ['pluginMarket', 'languageModel', 'mediaModel', 'muse', 'doubao', 'personalization'].includes(activePanel.id) ? { visible } : {}
+                ['pluginMarket', 'languageModel', 'mediaModel', 'modelSelection', 'muse', 'doubao', 'personalization'].includes(activePanel.id) ? { visible } : {}
               " />
           </keep-alive>
         </div>
@@ -38,7 +38,6 @@
 import { translate } from "@toonflow/i18n/vue";
 import { computed, defineAsyncComponent, shallowRef, watch } from "vue";
 import { hasDesktopUpdate } from "@/stores/desktopUpdate";
-import { multiTenantEnabled } from "@/stores/settings";
 import {
   IconSettings,
   IconPhotoVideo,
@@ -48,9 +47,9 @@ import {
   IconPlugConnected,
   IconUserCog,
   IconSubtitlesAi,
-  IconUsersGroup,
   IconSparkles,
   IconRobot,
+  IconAdjustmentsHorizontal,
 } from "@tabler/icons-vue";
 
 const allSettingsPanels = [
@@ -63,13 +62,14 @@ const allSettingsPanels = [
     component: defineAsyncComponent(() => import("./panels/languageModel/index.vue")),
   },
   { id: "mediaModel", label: "媒体模型", icon: IconPhotoVideo, component: defineAsyncComponent(() => import("./panels/mediaModel/index.vue")) },
+  { id: "modelSelection", label: "模型选择管理", icon: IconAdjustmentsHorizontal, component: defineAsyncComponent(() => import("./panels/modelSelection/index.vue")) },
   { id: "muse", label: "Muse 账号", icon: IconSparkles, component: defineAsyncComponent(() => import("./panels/muse/index.vue")) },
   { id: "doubao", label: "豆包 / Dola 账号", icon: IconRobot, component: defineAsyncComponent(() => import("./panels/doubao/index.vue")) },
   {
     id: "pluginMarket",
-    label: "插件市场",
+    label: "插件管理",
     icon: IconBuildingStore,
-    groupLabel: "市场",
+    groupLabel: "插件",
     component: defineAsyncComponent(() => import("./panels/pluginMarket/index.vue")),
   },
   { id: "mcp", label: "MCP", icon: IconPlugConnected, groupLabel: "通讯", component: defineAsyncComponent(() => import("./panels/mcp/index.vue")) },
@@ -81,13 +81,9 @@ const allSettingsPanels = [
     component: defineAsyncComponent(() => import("./panels/personalization/index.vue")),
   },
   { id: "developer", label: "开发者选项", icon: IconCode, component: defineAsyncComponent(() => import("./panels/developer/index.vue")) },
-  { id: "multiTenant", label: "多租户能力", icon: IconUsersGroup, component: defineAsyncComponent(() => import("./panels/multiTenant/developmentNotice.vue")) },
   { id: "about", label: "关于", icon: IconInfoCircle, component: defineAsyncComponent(() => import("./panels/about/index.vue")) },
 ];
-const settingsPanels = computed(() => allSettingsPanels.filter(item => {
-  if (!multiTenantEnabled.value) return true;
-  return !["languageModel", "mediaModel", "muse", "doubao", "developer"].includes(item.id);
-}));
+const settingsPanels = computed(() => allSettingsPanels);
 const activePanel = shallowRef(settingsPanels.value[0]!);
 const visible = defineModel<boolean>({ default: false });
 

@@ -1,7 +1,7 @@
 import { createHash, randomBytes, randomUUID } from "node:crypto";
 import net, { type AddressInfo } from "node:net";
 import { join } from "node:path";
-import { existsSync, mkdir, rm, writeFile } from "@toonflow/file";
+import { existsSync, mkdir, readdir, readFile, rm, stat, writeFile } from "@toonflow/file";
 import {
   getMuseDataDir,
   museEssentialCookie,
@@ -508,12 +508,16 @@ async function withAccountPage<T>(
     await pageCdp.send("Emulation.setDeviceMetricsOverride", {
       width: 1440,
       height: 2400,
-      deviceScaleFactor: 1,
+      deviceScaleFactor: 2,
       mobile: false,
     }).catch(() => {});
     await browserCdp.send("Browser.setDownloadBehavior", {
       behavior: "allow",
       browserContextId,
+      downloadPath: downloadDir,
+    }).catch(() => {});
+    await pageCdp.send("Page.setDownloadBehavior", {
+      behavior: "allow",
       downloadPath: downloadDir,
     }).catch(() => {});
 
@@ -695,6 +699,7 @@ type ActiveLoginRuntime = {
   pollTimer: ReturnType<typeof setInterval> | null;
   capturing: boolean;
   stopped: boolean;
+  lastSyncedAt: number;
 };
 
 let activeLogin: ActiveLoginRuntime | null = null;
@@ -781,7 +786,31 @@ async function finalizeLoginCapture(runtime: ActiveLoginRuntime, force: boolean)
     const cookies = read.cookies;
     const cookiesExp = read.cookiesExp;
     const currentSess = cookies[museEssentialCookie] ?? "";
-    if (!currentSess || (!force && runtime.baselineSess && currentSess === runtime.baselineSess)) {
+    const isSessionMode = runtime.state.mode === "session";
+
+    if (isSessionMode) {
+      if (!currentSess) {
+        await refreshMuseLoginPrompt(runtime);
+        if (force) {
+          updateLoginState({ message: "暂未检测到有效的 muse.ai 登录态（缺少 hatch_sess），请先在窗口内完成登录。" });
+        }
+        return false;
+      }
+      if (!force) {
+        // 打开账号会话模式：保持窗口打开供用户查看与维护，每 8 秒静默同步一次最新 Cookie
+        if (runtime.state.targetAccountId && Date.now() - runtime.lastSyncedAt >= 8000) {
+          await museStore.mergeCookies(runtime.state.targetAccountId, cookies, cookiesExp, {
+            replaceAll: false,
+            markOk: true,
+          }).catch(() => {});
+          runtime.lastSyncedAt = Date.now();
+          updateLoginState({
+            message: "已打开 Muse 账号会话（最新 Cookie 已同步），操作完成后点击「已完成，同步并关闭」或直接关闭窗口。",
+          });
+        }
+        return false;
+      }
+    } else if (!currentSess || (!force && runtime.baselineSess && currentSess === runtime.baselineSess)) {
       await refreshMuseLoginPrompt(runtime);
       const isThirdPartyAuth = /auth\.meta\.com|facebook\.com|instagram\.com|accounts\.google\.com/i.test(activeUrl);
       if (force) {
@@ -887,9 +916,9 @@ async function finalizeLoginCapture(runtime: ActiveLoginRuntime, force: boolean)
     }
 
     let savedId = "";
-    if (runtime.state.mode === "relogin" && runtime.state.targetAccountId) {
+    if ((runtime.state.mode === "relogin" || runtime.state.mode === "session") && runtime.state.targetAccountId) {
       const updated = await museStore.mergeCookies(runtime.state.targetAccountId, finalCookies, finalExp, {
-        replaceAll: true,
+        replaceAll: runtime.state.mode === "relogin",
         resetAnchor: true,
         markOk: verifiedOk,
       });
@@ -910,7 +939,12 @@ async function finalizeLoginCapture(runtime: ActiveLoginRuntime, force: boolean)
       status: "success",
       accountId: savedId,
       prompt: null,
-      message: runtime.state.mode === "relogin" ? "重新登录成功，账号 Cookie 已更新！" : "登录成功，Muse 账号已自动导入！",
+      message:
+        runtime.state.mode === "session"
+          ? "已同步最新 Muse 账号会话并关闭窗口！"
+          : runtime.state.mode === "relogin"
+            ? "重新登录成功，账号 Cookie 已更新！"
+            : "登录成功，Muse 账号已自动导入！",
     });
     await cleanupLoginRuntime(runtime);
     return true;
@@ -939,6 +973,7 @@ export async function focusInteractiveLoginWindow(): Promise<{ ok: boolean }> {
 export async function startInteractiveLogin(params: {
   label?: string;
   accountId?: string;
+  mode?: "add" | "relogin" | "session";
   proxy?: unknown;
 } = {}): Promise<MuseInteractiveLoginState> {
   if (activeLogin) {
@@ -954,7 +989,7 @@ export async function startInteractiveLogin(params: {
     );
   }
 
-  let mode: "add" | "relogin" = "add";
+  let mode: "add" | "relogin" | "session" = "add";
   let targetAccountId: string | null = null;
   let existingAccount: MuseAccountRecord | null = null;
   let label = params.label?.trim() ?? "";
@@ -962,8 +997,8 @@ export async function startInteractiveLogin(params: {
 
   if (params.accountId) {
     existingAccount = await museStore.getAccount(params.accountId);
-    if (!existingAccount) throw Object.assign(new Error("未找到要重新登录的 Muse 账号"), { status: 404 });
-    mode = "relogin";
+    if (!existingAccount) throw Object.assign(new Error("未找到指定的 Muse 账号"), { status: 404 });
+    mode = params.mode === "session" ? "session" : "relogin";
     targetAccountId = existingAccount.id;
     label = label || existingAccount.label;
     if (!proxyConfig && existingAccount.proxy) proxyConfig = existingAccount.proxy;
@@ -981,11 +1016,11 @@ export async function startInteractiveLogin(params: {
     localProxy = await proxyRelay.start();
   }
 
+  const targetUrl = mode === "session" ? `${museOrigin}/` : museLoginUrl;
   const shouldPreloadCookies = Boolean(
-    mode === "relogin"
-    && existingAccount
-    && existingAccount.status === "ok"
-    && Object.keys(existingAccount.cookies).length > 0,
+    existingAccount
+    && Object.keys(existingAccount.cookies).length > 0
+    && (mode === "session" || (mode === "relogin" && existingAccount.status === "ok")),
   );
   let browser: ControlledBrowserSession;
   try {
@@ -993,7 +1028,7 @@ export async function startInteractiveLogin(params: {
       executablePath: detected.path,
       profileDir,
       port,
-      startUrl: shouldPreloadCookies ? "about:blank" : museLoginUrl,
+      startUrl: shouldPreloadCookies ? "about:blank" : targetUrl,
       proxyServer: localProxy || undefined,
       windowSize: "1220,840",
       headless: !desktop.visible,
@@ -1019,13 +1054,13 @@ export async function startInteractiveLogin(params: {
             domain: ".muse.ai",
             httpOnlyNames: [museEssentialCookie, "hatch_vml"],
           });
-          await pageCdp.send("Page.navigate", { url: museLoginUrl }, 15000).catch(() => {});
+          await pageCdp.send("Page.navigate", { url: targetUrl }, 15000).catch(() => {});
         } finally {
           pageCdp.close();
         }
       }
     } catch {
-      // 预注入失败不影响用户重新登录
+      // 预注入失败不影响用户打开会话或重新登录
     }
   }
 
@@ -1041,14 +1076,17 @@ export async function startInteractiveLogin(params: {
     mode,
     targetAccountId,
     label,
-    message: desktop.visible
-      ? "正在加载 muse.ai 登录页，您可在下方直接完成登录（或切换至弹出的 Chrome 窗口），成功后将自动读取 Cookie 并保存。"
-      : "正在加载 muse.ai 登录表单，请直接在下方输入账号与验证码完成登录，成功后将自动读取 Cookie 并保存。",
+    message:
+      mode === "session"
+        ? "已加载该账号 Cookie 并打开 Muse 会话页面，完成后点击「已完成，同步并关闭」（或直接关闭窗口）。"
+        : desktop.visible
+          ? "正在加载 muse.ai 登录页，您可在下方直接完成登录（或切换至弹出的 Chrome 窗口），成功后将自动读取 Cookie 并保存。"
+          : "正在加载 muse.ai 登录表单，请直接在下方输入账号与验证码完成登录，成功后将自动读取 Cookie 并保存。",
     accountId: null,
     startedAt: now,
     updatedAt: now,
-    loginUrl: museLoginUrl,
-    currentUrl: museLoginUrl,
+    loginUrl: targetUrl,
+    currentUrl: targetUrl,
     prompt: null,
   };
   lastLoginState = initialState;
@@ -1067,17 +1105,29 @@ export async function startInteractiveLogin(params: {
     pollTimer: null,
     capturing: false,
     stopped: false,
+    lastSyncedAt: 0,
   };
   activeLogin = runtime;
 
   browser.onExit(() => {
     if (runtime.stopped) return;
     if (lastLoginState.status === "waiting" || lastLoginState.status === "capturing") {
-      updateLoginState({
-        active: false,
-        status: "cancelled",
-        message: "登录浏览器窗口已关闭，未检测到完成的 Muse 登录态。",
-      });
+      if (runtime.state.mode === "session" && runtime.lastSyncedAt > 0) {
+        updateLoginState({
+          active: false,
+          status: "success",
+          accountId: runtime.state.targetAccountId,
+          prompt: null,
+          message: "Muse 账号会话窗口已关闭，最新登录态已自动同步。",
+        });
+      } else {
+        updateLoginState({
+          active: false,
+          status: "cancelled",
+          prompt: null,
+          message: runtime.state.mode === "session" ? "Muse 账号会话窗口已关闭。" : "登录浏览器窗口已关闭，未检测到完成的 Muse 登录态。",
+        });
+      }
     }
     void cleanupLoginRuntime(runtime);
   });
@@ -1602,12 +1652,183 @@ async function fetchMediaBytesInPage(
   return null;
 }
 
+export function readMuseImageDimensions(bytes: Uint8Array): { width: number; height: number } {
+  const buf = Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  try {
+    if (buf.length > 24 && buf.toString("ascii", 1, 4) === "PNG") {
+      return { width: buf.readUInt32BE(16), height: buf.readUInt32BE(20) };
+    }
+    if (buf.length > 10 && buf.toString("ascii", 0, 3) === "GIF") {
+      return { width: buf.readUInt16LE(6), height: buf.readUInt16LE(8) };
+    }
+    if (buf.length > 30 && buf.toString("ascii", 0, 4) === "RIFF" && buf.toString("ascii", 8, 12) === "WEBP") {
+      const chunk = buf.toString("ascii", 12, 16);
+      if (chunk === "VP8X") {
+        const w = 1 + (buf[24]! | (buf[25]! << 8) | (buf[26]! << 16));
+        const h = 1 + (buf[27]! | (buf[28]! << 8) | (buf[29]! << 16));
+        return { width: w, height: h };
+      }
+      if (chunk === "VP8 " && buf.length >= 30) {
+        return { width: buf.readUInt16LE(26) & 0x3fff, height: buf.readUInt16LE(28) & 0x3fff };
+      }
+      if (chunk === "VP8L" && buf.length >= 25) {
+        const bits = buf.readUInt32LE(21);
+        return { width: (bits & 0x3fff) + 1, height: ((bits >> 14) & 0x3fff) + 1 };
+      }
+    }
+    if (buf.length > 4 && buf[0] === 0xff && buf[1] === 0xd8) {
+      let offset = 2;
+      while (offset + 9 < buf.length) {
+        if (buf[offset] !== 0xff) {
+          offset += 1;
+          continue;
+        }
+        const marker = buf[offset + 1]!;
+        const length = buf.readUInt16BE(offset + 2);
+        if (marker >= 0xc0 && marker <= 0xcf && marker !== 0xc4 && marker !== 0xc8 && marker !== 0xcc) {
+          return { height: buf.readUInt16BE(offset + 5), width: buf.readUInt16BE(offset + 7) };
+        }
+        if (length < 2) break;
+        offset += 2 + length;
+      }
+    }
+  } catch {
+    // ignore malformed headers
+  }
+  return { width: 0, height: 0 };
+}
+
+/**
+ * 展开可能被 Next.js / Cloudflare / CDN 缩略图参数包裹的图片 URL，优先返回高分辨率原图候选列表。
+ */
+export function expandOriginalImageCandidates(rawUrl: string): string[] {
+  const result: string[] = [];
+  const push = (candidate: string) => {
+    const trimmed = candidate.trim();
+    if (!trimmed || trimmed.startsWith("data:image/svg")) return;
+    if (!result.includes(trimmed)) result.push(trimmed);
+  };
+
+  const trimmed = rawUrl.trim();
+  if (!trimmed) return [];
+
+  try {
+    const parsed = new URL(trimmed, museOrigin);
+
+    // 1. 解包 Next.js 图片缩放代理：/_next/image?url=<original>&w=1080&q=75
+    if (parsed.pathname === "/_next/image" && parsed.searchParams.has("url")) {
+      const inner = parsed.searchParams.get("url") || "";
+      if (inner) {
+        const resolvedInner = new URL(inner, museOrigin).href;
+        for (const expanded of expandOriginalImageCandidates(resolvedInner)) push(expanded);
+      }
+    }
+
+    // 2. 解包 Cloudflare Image Resizing：/cdn-cgi/image/width=1024,quality=80/<origin-url-or-path>
+    const cfMatch = parsed.pathname.match(/^\/cdn-cgi\/image\/[^/]+\/(.+)$/i);
+    if (cfMatch?.[1]) {
+      const target = cfMatch[1];
+      const resolvedCf = /^https?:\/\//i.test(target) ? target : new URL(`/${target.replace(/^\/+/, "")}`, parsed.origin).href;
+      for (const expanded of expandOriginalImageCandidates(resolvedCf)) push(expanded);
+    }
+
+    // 3. 若非带签名的预签名 URL，尝试剥离常见 CDN 缩放/压缩参数获取无压缩原图
+    const hasSignature = [...parsed.searchParams.keys()].some(key =>
+      /^(signature|x-amz-signature|x-goog-signature|sig|token|expires|x-oss-signature|x-cos-signature)$/i.test(key),
+    );
+    if (!hasSignature && parsed.searchParams.size > 0) {
+      const resizeKeys = new Set([
+        "w", "width", "h", "height", "q", "quality", "fit", "dpr", "auto", "format", "fm",
+        "resize", "imwidth", "x-oss-process", "imageView2", "imageMogr2", "thumbnail", "size",
+      ]);
+      let removed = false;
+      const stripped = new URL(parsed.href);
+      for (const key of [...stripped.searchParams.keys()]) {
+        if (resizeKeys.has(key) || resizeKeys.has(key.toLowerCase())) {
+          stripped.searchParams.delete(key);
+          removed = true;
+        }
+      }
+      if (removed) push(stripped.href);
+    }
+  } catch {
+    // 非标准 URL（如 blob: / data:）原样保留
+  }
+
+  push(trimmed);
+  return result;
+}
+
+function guessImageMimeFromName(name: string, bytes: Uint8Array): string {
+  const buf = Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  if (buf.length > 4 && buf.toString("ascii", 1, 4) === "PNG") return "image/png";
+  if (buf.length > 3 && buf[0] === 0xff && buf[1] === 0xd8) return "image/jpeg";
+  if (buf.length > 12 && buf.toString("ascii", 0, 4) === "RIFF" && buf.toString("ascii", 8, 12) === "WEBP") return "image/webp";
+  if (buf.length > 6 && buf.toString("ascii", 0, 3) === "GIF") return "image/gif";
+  const lower = name.toLowerCase();
+  if (lower.endsWith(".jpg") || lower.endsWith(".jpeg")) return "image/jpeg";
+  if (lower.endsWith(".webp")) return "image/webp";
+  if (lower.endsWith(".gif")) return "image/gif";
+  return "image/png";
+}
+
+async function tryDownloadMuseOriginalViaButton(
+  page: MuseCdpClient,
+  downloadDir: string,
+  signal?: AbortSignal,
+): Promise<{ data: Uint8Array; mimeType: string; width: number; height: number } | null> {
+  if (!downloadDir) return null;
+  const beforeFiles = new Set(await readdir(downloadDir).catch(() => [] as string[]));
+  const clicked = await page
+    .js<boolean>(`(() => {
+      const vis = n => { try { const r = n.getBoundingClientRect(); return r.width > 0 && r.height > 0 && getComputedStyle(n).visibility !== 'hidden'; } catch { return false; } };
+      const dialog = [...document.querySelectorAll('[role="dialog"], [aria-modal="true"], [data-radix-portal]')].filter(vis).at(-1);
+      const root = dialog || document;
+      const controls = [...root.querySelectorAll('a[download], button, [role="button"], a[href]')].filter(el => {
+        if (!vis(el) || el.closest('form, [class*="chat-user-bubble"], [data-testid*="user"], nav, aside')) return false;
+        const label = [el.getAttribute('aria-label'), el.getAttribute('title'), el.getAttribute('data-testid'), el.textContent].filter(Boolean).join(' ').trim();
+        return el.hasAttribute('download') || /\\bdownload\\b|下载|下載|保存原图|原图/i.test(label);
+      });
+      const btn = controls.find(el => /download|下载|下載/i.test([el.getAttribute('aria-label'), el.getAttribute('title'), el.textContent].filter(Boolean).join(' ')))
+        || controls[0];
+      if (!btn) return false;
+      btn.click();
+      return true;
+    })()`)
+    .catch(() => false);
+  if (!clicked) return null;
+
+  const deadline = Date.now() + 9000;
+  while (Date.now() < deadline) {
+    signal?.throwIfAborted();
+    await sleep(450, signal);
+    const files = await readdir(downloadDir).catch(() => [] as string[]);
+    const fresh = files.filter(name => !beforeFiles.has(name) && !/\.(crdownload|tmp|part)$/i.test(name));
+    for (const name of fresh) {
+      const fullPath = join(downloadDir, name);
+      const info = await stat(fullPath).catch(() => null);
+      if (!info?.isFile() || info.size < 2048) continue;
+      // 避免读到正在写入的半截文件，等待 250ms 确认文件体积稳定
+      await sleep(250, signal);
+      const info2 = await stat(fullPath).catch(() => null);
+      if (!info2?.isFile() || info2.size !== info.size) continue;
+      const bytes = new Uint8Array(await readFile(fullPath));
+      const dims = readMuseImageDimensions(bytes);
+      if (dims.width > 0 && dims.height > 0) {
+        return { data: bytes, mimeType: guessImageMimeFromName(name, bytes), width: dims.width, height: dims.height };
+      }
+    }
+  }
+  return null;
+}
+
 async function waitForGeneratedMedia(
   page: MuseCdpClient,
   account: MuseAccountRecord,
   kind: "image" | "video",
   uploadedHashes: Set<string>,
   timeoutSec: number,
+  downloadDir: string,
   signal?: AbortSignal,
   onProgress?: (progress: ProviderProgress) => void,
 ): Promise<MuseGeneratedAsset> {
@@ -1632,7 +1853,7 @@ async function waitForGeneratedMedia(
       inProgressHint: boolean;
       attachmentCount: number;
       videos: Array<{ src: string; width: number; height: number; inAgent: boolean }>;
-      images: Array<{ src: string; width: number; height: number; inAttachment: boolean; attachmentIndex: number }>;
+      images: Array<{ src: string; attrSrc: string; srcsetBest: string; width: number; height: number; inAttachment: boolean; attachmentIndex: number }>;
     }>(`(() => {
       // 滚到底部触发懒加载
       const scrollers = [...document.querySelectorAll('div')].filter(el => el.scrollHeight > el.clientHeight + 80);
@@ -1707,6 +1928,30 @@ async function waitForGeneratedMedia(
         }
       }
 
+      const pickBestSrcset = (img) => {
+        const sets = [img.getAttribute('srcset') || ''];
+        const pic = img.closest('picture');
+        if (pic) {
+          for (const s of pic.querySelectorAll('source[srcset]')) sets.push(s.getAttribute('srcset') || '');
+        }
+        let bestUrl = '';
+        let bestScore = -1;
+        for (const raw of sets) {
+          for (const part of raw.split(',')) {
+            const tokens = part.trim().split(/\\s+/).filter(Boolean);
+            if (!tokens.length) continue;
+            const url = tokens[0];
+            const desc = tokens[1] || '1x';
+            const score = desc.endsWith('w') ? parseFloat(desc) : desc.endsWith('x') ? parseFloat(desc) * 1000 : 1000;
+            if (Number.isFinite(score) && score > bestScore) {
+              bestScore = score;
+              bestUrl = url;
+            }
+          }
+        }
+        try { return bestUrl ? new URL(bestUrl, location.href).href : ''; } catch { return bestUrl; }
+      };
+
       const attachments = [...document.querySelectorAll('[data-testid^="hatch-chat-attachment-presentation-"]')].filter(att => !isUserNode(att));
       const images = [];
       for (const img of document.querySelectorAll('img')) {
@@ -1719,8 +1964,13 @@ async function waitForGeneratedMedia(
         const att = img.closest('[data-testid^="hatch-chat-attachment-presentation-"]');
         const inAgent = Boolean(att || img.closest('div[class*="hatch-agent-bubble"]'));
         if (!inAgent) continue;
+        const rawAttr = img.getAttribute('src') || '';
+        let attrSrc = '';
+        try { attrSrc = rawAttr ? new URL(rawAttr, location.href).href : ''; } catch { attrSrc = rawAttr; }
         images.push({
           src,
+          attrSrc,
+          srcsetBest: pickBestSrcset(img),
           width: w,
           height: h,
           inAttachment: Boolean(att),
@@ -1810,44 +2060,180 @@ async function waitForGeneratedMedia(
       }
 
       if (kind === "image" && snapshot.images.length > 0 && !snapshot.generating) {
-        onProgress?.({ stage: "downloading", percent: 94, exact: true, message: "正在下载高清图片…" });
+        onProgress?.({ stage: "downloading", percent: 94, exact: true, message: "正在获取无损高清原图…" });
         for (const candidate of [...snapshot.images].reverse()) {
-          let finalUrl = candidate.src;
+          const rawCandidateUrls: string[] = [];
+          const addCandidateUrl = (u: string | undefined) => {
+            if (!u || typeof u !== "string") return;
+            for (const expanded of expandOriginalImageCandidates(u)) {
+              if (!rawCandidateUrls.includes(expanded)) rawCandidateUrls.push(expanded);
+            }
+          };
 
-          // 修复 #62：聊天列表里显示的是小缩略图时，点击打开原图预览抓取大图
-          if (Math.max(candidate.width, candidate.height) < 1000 && candidate.attachmentIndex >= 0) {
+          // 1. 不再以 <1000px 阈值跳过：无论卡片缩略图多大，始终尝试打开原图预览弹窗获取真正全分辨率原图与下载链接
+          let nativeDownload: { data: Uint8Array; mimeType: string; width: number; height: number } | null = null;
+          if (candidate.attachmentIndex >= 0) {
             const opened = await page.js<boolean>(`(() => {
               const isUserNode = (el) => Boolean(el.closest('form, [class*="chat-user-bubble"], [data-testid*="user"]'));
               const attachments = [...document.querySelectorAll('[data-testid^="hatch-chat-attachment-presentation-"]')].filter(el => !isUserNode(el));
               const att = attachments[${candidate.attachmentIndex}];
-              const trigger = att?.querySelector('button') || att?.querySelector('img');
-              if (trigger) { trigger.click(); return true; }
+              const trigger = att?.querySelector('button') || att?.querySelector('img') || att;
+              if (trigger && typeof trigger.click === 'function') { trigger.click(); return true; }
               return false;
             })()`).catch(() => false);
 
             if (opened) {
-              await sleep(1200, signal);
-              const fullSrc = await page.js<string>(`(() => {
+              // 动态等待预览弹窗大图真正加载完成（最多 5 秒），避免过早抓取模糊占位图
+              const previewDeadline = Date.now() + 5000;
+              let bestPreviewPixels = 0;
+              let stableCount = 0;
+              while (Date.now() < previewDeadline) {
+                signal?.throwIfAborted();
+                await sleep(450, signal);
+                const probe = await page.js<{ loaded: boolean; pixels: number }>(`(() => {
+                  const imgs = [...document.querySelectorAll('img')]
+                    .filter(img => !img.closest('[data-testid^="hatch-chat-attachment-presentation-"], .hatch-muse-charm-media, .hatch-muse-charm-view, [class*="status-avatar"], form, nav, aside'))
+                    .filter(img => img.complete && Math.max(img.naturalWidth || 0, img.naturalHeight || 0) >= 400);
+                  if (!imgs.length) return { loaded: false, pixels: 0 };
+                  imgs.sort((a, b) => (b.naturalWidth * b.naturalHeight) - (a.naturalWidth * a.naturalHeight));
+                  const top = imgs[0];
+                  return { loaded: true, pixels: (top.naturalWidth || 0) * (top.naturalHeight || 0) };
+                })()`).catch(() => ({ loaded: false, pixels: 0 }));
+                if (probe.loaded && probe.pixels > 0) {
+                  if (probe.pixels > bestPreviewPixels) {
+                    bestPreviewPixels = probe.pixels;
+                    stableCount = 0;
+                  } else {
+                    stableCount += 1;
+                    if (stableCount >= 2) break;
+                  }
+                }
+              }
+
+              // 2. 从打开的预览弹窗和 React fiber 中采集原图下载链接与最大分辨率图片 URL
+              const modalUrls = await page.js<string[]>(`(() => {
+                const urls = [];
+                const push = (raw) => {
+                  if (typeof raw !== 'string' || !raw.trim()) return;
+                  if (raw.startsWith('data:image/svg') || /^javascript:/i.test(raw)) return;
+                  try {
+                    const resolved = new URL(raw.trim(), location.href).href;
+                    if (!urls.includes(resolved)) urls.push(resolved);
+                  } catch {
+                    if (!urls.includes(raw.trim())) urls.push(raw.trim());
+                  }
+                };
+                const dialog = [...document.querySelectorAll('[role="dialog"], [aria-modal="true"], [data-radix-portal]')].at(-1);
+                const scope = dialog || document;
+                // 优先取 <a download> 或明确的原图链接
+                for (const a of scope.querySelectorAll('a[href]')) {
+                  const href = a.getAttribute('href') || '';
+                  const label = [a.getAttribute('aria-label'), a.getAttribute('title'), a.textContent].filter(Boolean).join(' ');
+                  if (a.hasAttribute('download') || /download|下载|原图/i.test(label) || /\\.(?:png|jpe?g|webp)(?:\\?|$)/i.test(href)) {
+                    push(href);
+                  }
+                }
+                // 扫描预览弹窗及附件节点上的 React props/fiber，抓取 originalUrl / downloadUrl / fullUrl / rawUrl
+                const seen = new WeakSet();
+                let visited = 0;
+                const walkFiber = (val, depth) => {
+                  if (++visited > 6000 || depth > 8 || !val) return;
+                  if (typeof val === 'string') {
+                    if (/^https?:\\/\\//i.test(val) && /\\.(?:png|jpe?g|webp)|\\/files\\/|\\/assets\\/|\\/media\\/|\\/artifact|storage|blob|s3|r2|cdn/i.test(val) && !/avatar|icon|favicon/i.test(val)) {
+                      push(val);
+                    }
+                    return;
+                  }
+                  if (typeof val !== 'object' || val instanceof Node || seen.has(val)) return;
+                  seen.add(val);
+                  for (const k of ['originalUrl', 'original_url', 'downloadUrl', 'download_url', 'rawUrl', 'raw_url', 'fullUrl', 'full_url', 'fileUrl', 'file_url', 'assetUrl', 'asset_url', 'imageUrl', 'image_url', 'src', 'url']) {
+                    if (typeof val[k] === 'string' && /^(?:https?:|\\/|blob:)/i.test(val[k])) push(val[k]);
+                  }
+                  for (const [k, child] of Object.entries(val)) {
+                    if (!['_owner', 'return', 'stateNode', 'children'].includes(k)) walkFiber(child, depth + 1);
+                  }
+                };
+                const fiberRoots = [dialog, ...document.querySelectorAll('[data-testid^="hatch-chat-attachment-presentation-"]')].filter(Boolean);
+                for (const el of fiberRoots) {
+                  for (const k of Object.keys(el)) {
+                    if (k.startsWith('__reactProps$')) walkFiber(el[k], 0);
+                    if (k.startsWith('__reactFiber$')) walkFiber(el[k]?.memoizedProps, 0);
+                  }
+                }
+                // 收集预览区大图（含 srcset 最大宽度图、getAttribute('src') 与 currentSrc）
                 const imgs = [...document.querySelectorAll('img')]
-                  .filter(img => !img.closest('[data-testid^="hatch-chat-attachment-presentation-"], .hatch-muse-charm-media, .hatch-muse-charm-view, [class*="status-avatar"]'))
-                  .filter(img => Math.max(img.naturalWidth || 0, img.naturalHeight || 0) >= 600);
+                  .filter(img => !img.closest('[data-testid^="hatch-chat-attachment-presentation-"], .hatch-muse-charm-media, .hatch-muse-charm-view, [class*="status-avatar"], form, nav, aside'))
+                  .filter(img => Math.max(img.naturalWidth || 0, img.naturalHeight || 0) >= 400);
                 imgs.sort((a, b) => (b.naturalWidth * b.naturalHeight) - (a.naturalWidth * a.naturalHeight));
-                return imgs[0]?.currentSrc || imgs[0]?.getAttribute('src') || '';
-              })()`).catch(() => "");
-              if (fullSrc) finalUrl = fullSrc;
+                for (const img of imgs.slice(0, 3)) {
+                  const srcset = img.getAttribute('srcset') || '';
+                  if (srcset) {
+                    const parsed = srcset.split(',').map(p => p.trim().split(/\\s+/)).filter(t => t[0]);
+                    parsed.sort((a, b) => (parseFloat(b[1] || '0') || 0) - (parseFloat(a[1] || '0') || 0));
+                    if (parsed[0]?.[0]) push(parsed[0][0]);
+                  }
+                  push(img.getAttribute('src') || '');
+                  push(img.currentSrc || '');
+                }
+                return urls;
+              })()`).catch(() => [] as string[]);
+
+              for (const u of modalUrls) addCandidateUrl(u);
+
+              // 3. 尝试点击弹窗内的 Muse 原生下载按钮，直接拿原始无损文件（与网页点击下载完全一致的分辨率）
+              nativeDownload = await tryDownloadMuseOriginalViaButton(page, downloadDir, signal).catch(() => null);
             }
           }
 
-          const downloaded = await fetchMediaBytesInPage(page, finalUrl, account);
+          // 4. 追加卡片自身高分候选（srcset 最大图 -> 原始 attrSrc -> currentSrc，全部经原图解包）
+          addCandidateUrl(candidate.srcsetBest);
+          addCandidateUrl(candidate.attrSrc);
+          addCandidateUrl(candidate.src);
+
+          // 5. 在所有候选中按真实像素面积 (width * height) 与文件大小择优，永远返回分辨率最高的一张
+          type CandidateImageAsset = { data: Uint8Array; mimeType: string; width: number; height: number; source: string };
+          const bestBox: { current: CandidateImageAsset | null } = { current: null };
+          const considerAsset = (data: Uint8Array, mimeTypeRaw: string, source: string) => {
+            if (data.byteLength < 2048) return;
+            const hash = createHash("sha256").update(data).digest("hex");
+            if (uploadedHashes.has(hash)) return;
+            const dims = readMuseImageDimensions(data);
+            const mimeType = mimeTypeRaw.startsWith("image/") ? mimeTypeRaw : guessImageMimeFromName("", data);
+            const pixels = dims.width * dims.height;
+            const bestPixels = bestBox.current ? bestBox.current.width * bestBox.current.height : -1;
+            if (
+              !bestBox.current
+              || pixels > bestPixels
+              || (pixels === bestPixels && data.byteLength > bestBox.current.data.byteLength)
+            ) {
+              bestBox.current = { data, mimeType, width: dims.width, height: dims.height, source };
+            }
+          };
+
+          if (nativeDownload) {
+            considerAsset(nativeDownload.data, nativeDownload.mimeType, "native-download");
+          }
+
+          // 若原生下载未拿到文件，或还需核对其他高分辨率 URL，依次拉取（限制最多探测前 6 个候选避免慢）
+          const shouldProbeUrls = !bestBox.current || Math.max(bestBox.current.width, bestBox.current.height) < Math.max(candidate.width, candidate.height);
+          if (shouldProbeUrls) {
+            for (const url of rawCandidateUrls.slice(0, 6)) {
+              const downloaded = await fetchMediaBytesInPage(page, url, account);
+              if (!downloaded) continue;
+              considerAsset(downloaded.data, downloaded.mimeType, url.slice(0, 80));
+            }
+          }
+
           await page.send("Input.dispatchKeyEvent", { type: "keyDown", key: "Escape", code: "Escape" }).catch(() => {});
           await page.send("Input.dispatchKeyEvent", { type: "keyUp", key: "Escape", code: "Escape" }).catch(() => {});
 
-          if (!downloaded || downloaded.data.byteLength < 2048) continue;
-          const hash = createHash("sha256").update(downloaded.data).digest("hex");
-          if (uploadedHashes.has(hash)) continue;
-          const mimeType = downloaded.mimeType.startsWith("image/") ? downloaded.mimeType : "image/png";
-          console.log(`[Muse] 图片下载完成 (${(downloaded.data.byteLength / 1024).toFixed(1)} KB, ${mimeType})`);
-          return { mediaType: "image", type: "binary", data: downloaded.data, mimeType };
+          if (bestBox.current) {
+            const chosen = bestBox.current;
+            console.log(
+              `[Muse] 图片下载完成 (${chosen.width}x${chosen.height}, ${(chosen.data.byteLength / 1024).toFixed(1)} KB, ${chosen.mimeType}, source=${chosen.source})`,
+            );
+            return { mediaType: "image", type: "binary", data: chosen.data, mimeType: chosen.mimeType };
+          }
         }
       }
 
@@ -1938,7 +2324,7 @@ export async function generateMuseImage(params: MuseGenerateImageParams): Promis
           params.onProgress?.({ stage: "submitting", percent: 22, message: "正在提交生图指令…" });
           await sendPromptOnPage(page, fullPrompt, params.signal);
           params.onProgress?.({ stage: "queued", percent: 26, message: "已提交到 Muse，正在排队…" });
-          return waitForGeneratedMedia(page, account, "image", uploadedHashes, config.imageTimeoutSec, params.signal, params.onProgress);
+          return waitForGeneratedMedia(page, account, "image", uploadedHashes, config.imageTimeoutSec, downloadDir, params.signal, params.onProgress);
         },
         params.signal,
       ),
@@ -1982,7 +2368,7 @@ export async function generateMuseVideo(params: MuseGenerateVideoParams): Promis
           params.onProgress?.({ stage: "submitting", percent: 22, message: "正在提交视频生成指令…" });
           await sendPromptOnPage(page, fullPrompt, params.signal);
           params.onProgress?.({ stage: "queued", percent: 26, message: "已提交到 Muse，正在排队…" });
-          return waitForGeneratedMedia(page, account, "video", uploadedHashes, config.videoTimeoutSec, params.signal, params.onProgress);
+          return waitForGeneratedMedia(page, account, "video", uploadedHashes, config.videoTimeoutSec, downloadDir, params.signal, params.onProgress);
         },
         params.signal,
       ),

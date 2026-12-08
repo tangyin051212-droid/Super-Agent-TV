@@ -72,9 +72,10 @@ if (isWindows) {
   // ACT: ARM64 的 AnyCPU 助手只调用系统 DLL，由系统 .NET Framework 按模拟架构运行，不要求 4.8.1。
   const helperPlatform = `/platform:${process.arch === "arm64" ? "anycpu" : "x64"}`;
   const version = desktopConfig.app.version;
-  if (!/^\d+\.\d+\.\d+$/.test(version) || version.split(".").some(part => Number(part) > 65534)) {
-    throw new Error("Windows 版本号必须为 X.Y.Z，每段不超过 65534。");
+  if (!/^\d+\.\d+\.\d+(?:\.\d+)?$/.test(version) || version.split(".").some(part => Number(part) > 65534)) {
+    throw new Error("Windows 版本号必须为 X.Y.Z 或 X.Y.Z.W，每段不超过 65534。");
   }
+  const winFileVersion = version.split(".").length === 4 ? version : `${version}.0`;
   mkdirSync(protocolDir, { recursive: true });
   const assemblyInfo = resolve(protocolDir, "assemblyInfo.cs");
   writeAtomicSync(assemblyInfo, [
@@ -84,8 +85,8 @@ if (isWindows) {
     '[assembly: AssemblyCompany("Super-Agent-TV")]',
     '[assembly: AssemblyDescription("Super-Agent-TV desktop component")]',
     '[assembly: AssemblyCopyright("Copyright (c) Super-Agent-TV")]',
-    `[assembly: AssemblyVersion("${version}.0")]`,
-    `[assembly: AssemblyFileVersion("${version}.0")]`,
+    `[assembly: AssemblyVersion("${winFileVersion}")]`,
+    `[assembly: AssemblyFileVersion("${winFileVersion}")]`,
     `[assembly: AssemblyInformationalVersion("${version}")]`,
     "",
   ].join("\n"));

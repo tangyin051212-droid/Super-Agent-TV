@@ -146,6 +146,36 @@ export async function saveMediaCostReminder(providerId: string, preference: Medi
   });
 }
 
+export type ModelSelectionCategory = "language" | "image" | "video" | "audio";
+export type ModelSelectionSettings = {
+  hidden?: Partial<Record<ModelSelectionCategory, string[]>>;
+  order?: Partial<Record<ModelSelectionCategory, string[]>>;
+};
+
+export const modelSelectionSettings = computed<ModelSelectionSettings>(() => {
+  const raw = settings.value.modelSelection;
+  if (!isSettingsRecord(raw)) return {};
+  const readBucket = (source: unknown) => {
+    if (!isSettingsRecord(source)) return undefined;
+    const result: Partial<Record<ModelSelectionCategory, string[]>> = {};
+    for (const key of ["language", "image", "video", "audio"] as const) {
+      const list = source[key];
+      if (Array.isArray(list)) {
+        result[key] = list.filter((item): item is string => typeof item === "string" && item.trim().length > 0);
+      }
+    }
+    return result;
+  };
+  return {
+    hidden: readBucket(raw.hidden),
+    order: readBucket(raw.order),
+  };
+});
+
+export async function saveModelSelection(next: ModelSelectionSettings) {
+  await saveSettings(() => ({ modelSelection: next }));
+}
+
 export const privacySettings = computed(() => {
   const raw = settings.value.privacy;
   const privacy = raw && typeof raw === "object" && !Array.isArray(raw) ? raw as Record<string, unknown> : {};
@@ -243,9 +273,10 @@ export function saveSettings(update?: (current: Record<string, unknown>) => Reco
       } finally { applyingSettings = false; }
     }
     const accountChanged = Object.hasOwn(savedPatch, "customProviders");
-    if (accountChanged || Object.hasOwn(savedPatch, "customProviders")) invalidateNodeModels("language");
-    if (accountChanged) invalidateNodeModels("media");
-    if (accountChanged || Object.hasOwn(savedPatch, "mediaProviderConfigs")) {
+    const selectionChanged = Object.hasOwn(savedPatch, "modelSelection");
+    if (accountChanged || selectionChanged) invalidateNodeModels("language");
+    if (accountChanged || selectionChanged) invalidateNodeModels("media");
+    if (accountChanged || selectionChanged || Object.hasOwn(savedPatch, "mediaProviderConfigs")) {
       window.dispatchEvent(new Event("toonflow:provider-config-changed"));
     }
     return true;

@@ -7,12 +7,15 @@ ManifestDPIAware true
 SetFont "Microsoft YaHei UI" 9
 
 !define appName "Super-Agent-TV"
-VIProductVersion "${appVersion}.0"
-VIFileVersion "${appVersion}.0"
+!ifndef appFileVersion
+  !define appFileVersion "${appVersion}.0"
+!endif
+VIProductVersion "${appFileVersion}"
+VIFileVersion "${appFileVersion}"
 VIAddVersionKey /LANG=2052 "ProductName" "${appName}"
 VIAddVersionKey /LANG=2052 "CompanyName" "Super-Agent-TV"
 VIAddVersionKey /LANG=2052 "FileDescription" "Super-Agent-TV 安装程序"
-VIAddVersionKey /LANG=2052 "FileVersion" "${appVersion}.0"
+VIAddVersionKey /LANG=2052 "FileVersion" "${appFileVersion}"
 VIAddVersionKey /LANG=2052 "ProductVersion" "${appVersion}"
 VIAddVersionKey /LANG=2052 "LegalCopyright" "Copyright (c) Super-Agent-TV"
 ; ACT: 编译时签署内嵌卸载器；不运行安装包来提取卸载器，签名失败即停止。

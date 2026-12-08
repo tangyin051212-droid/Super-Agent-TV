@@ -103,7 +103,7 @@ export type MuseInteractiveLoginState = {
   active: boolean;
   sessionId: string;
   status: "idle" | "waiting" | "capturing" | "success" | "cancelled" | "error";
-  mode: "add" | "relogin";
+  mode: "add" | "relogin" | "session";
   targetAccountId: string | null;
   label: string;
   message: string;
@@ -237,7 +237,7 @@ export function testMuseProxy(data: {
   });
 }
 
-export function startMuseLogin(data: { label?: string; accountId?: string; proxy?: MuseProxyInput } = {}) {
+export function startMuseLogin(data: { label?: string; accountId?: string; mode?: "add" | "relogin" | "session"; proxy?: MuseProxyInput } = {}) {
   return http<MuseInteractiveLoginState>({
     method: "POST",
     url: "/api/muse/login/start",

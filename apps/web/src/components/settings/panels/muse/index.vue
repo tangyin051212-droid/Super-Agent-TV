@@ -72,16 +72,23 @@
           <p class="loginBannerMessage">{{ loginState.message }}</p>
         </div>
         <div class="loginBannerActions">
-          <el-button v-if="loginState.active" type="primary" size="small" :icon="IconBrowser" @click="openDirectLoginDialog">
+          <el-button
+            v-if="loginState.active && (loginState.mode !== 'session' || !desktopVisible)"
+            type="primary"
+            size="small"
+            :icon="IconBrowser"
+            @click="openDirectLoginDialog">
             继续填写登录
           </el-button>
           <el-button v-if="loginState.active && desktopVisible" type="primary" plain size="small" @click="handleFocusChrome">
             前置 Chrome 窗口
           </el-button>
           <el-button v-if="loginState.active" size="small" :loading="captureBusy" @click="handleCaptureNow">
-            立即读取登录态
+            {{ loginState.mode === "session" ? "已完成，同步并关闭" : "立即读取登录态" }}
           </el-button>
-          <el-button v-if="loginState.active" size="small" @click="handleCancelLogin">取消登录</el-button>
+          <el-button v-if="loginState.active" size="small" @click="handleCancelLogin">
+            {{ loginState.mode === "session" ? "关闭会话" : "取消登录" }}
+          </el-button>
           <el-button v-else text size="small" @click="loginNoticeVisible = false">关闭</el-button>
         </div>
       </div>
@@ -190,6 +197,14 @@
             </el-button>
             <el-button size="small" :icon="IconActivity" :loading="isAccountBusy(account.id, 'keepalive')" @click="handleKeepaliveOne(account)">
               保活
+            </el-button>
+            <el-button
+              size="small"
+              :icon="IconBrowser"
+              :disabled="loginActive"
+              :loading="isAccountBusy(account.id, 'session')"
+              @click="handleOpenAccountSession(account)">
+              打开账号会话
             </el-button>
             <el-button
               size="small"
@@ -661,6 +676,10 @@ const desktopVisible = computed(() => status.value?.desktop?.visible === true);
 const activePrompt = computed(() => loginState.value?.prompt ?? null);
 
 const directLoginTitle = computed(() => {
+  if (loginState.value?.mode === "session") {
+    const targetName = loginState.value?.label || loginDialogTarget.value?.label || "";
+    return targetName ? `Muse 账号会话：${targetName}` : "Muse 账号会话";
+  }
   if (loginState.value?.mode === "relogin" || loginDialogTarget.value) {
     const targetName = loginState.value?.label || loginDialogTarget.value?.label || "";
     return targetName ? `重新登录 Muse：${targetName}` : "重新登录 Muse 账号";
@@ -691,6 +710,9 @@ const loginBannerClass = computed(() => {
 
 const loginBannerTitle = computed(() => {
   if (!loginState.value) return "";
+  if (loginState.value.mode === "session") {
+    return `Muse 账号会话${loginState.value.label ? `：${loginState.value.label}` : ""}`;
+  }
   return loginState.value.mode === "relogin"
     ? `浏览器重新登录${loginState.value.label ? `：${loginState.value.label}` : ""}`
     : "浏览器登录新 Muse 账号";
@@ -705,13 +727,14 @@ const loginTagType = computed(() => {
 });
 
 const loginStatusLabel = computed(() => {
+  const isSession = loginState.value?.mode === "session";
   const map: Record<string, string> = {
     idle: "空闲",
-    waiting: "等待登录中",
-    capturing: "捕获凭证中",
-    success: "登录成功",
-    cancelled: "已取消",
-    error: "登录异常",
+    waiting: isSession ? "会话已打开" : "等待登录中",
+    capturing: isSession ? "同步凭证中" : "捕获凭证中",
+    success: isSession ? "已同步" : "登录成功",
+    cancelled: isSession ? "已关闭" : "已取消",
+    error: isSession ? "窗口异常" : "登录异常",
   };
   return map[loginState.value?.status ?? "idle"] ?? "未知";
 });
@@ -879,6 +902,30 @@ async function handleQuickLogin(target?: MusePublicAccount) {
   resetStepDraft();
   directLoginVisible.value = true;
   await handleStartLogin();
+}
+
+async function handleOpenAccountSession(account: MusePublicAccount) {
+  accountBusyMap[account.id] = "session";
+  loginDialogTarget.value = account;
+  resetStepDraft();
+  try {
+    const state = await startMuseLogin({
+      accountId: account.id,
+      label: account.label,
+      mode: "session",
+    });
+    loginState.value = state;
+    syncPromptInputs(state);
+    loginNoticeVisible.value = true;
+    if (!desktopVisible.value) {
+      directLoginVisible.value = true;
+    }
+    startLoginPolling();
+  } catch (error) {
+    ElMessage.error(errorMessage(error));
+  } finally {
+    delete accountBusyMap[account.id];
+  }
 }
 
 async function handleOpenAccountChrome(account: MusePublicAccount) {

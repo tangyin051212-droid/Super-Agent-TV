@@ -148,6 +148,7 @@ interface ProviderDoubaoTools {
     prompt: string;
     ratio?: string;
     duration?: number;
+    resolution?: string;
     images?: MediaInput[];
     extra?: string;
   }): Promise<MediaAsset[]>;

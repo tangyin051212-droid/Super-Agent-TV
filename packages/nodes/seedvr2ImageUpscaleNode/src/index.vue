@@ -86,9 +86,10 @@ defineOptions({
 });
 
 const MODEL_ID = "local-seedvr2-3b-image-upscale";
-const scaleOptions = ["原画", "1.5x", "2x", "3x", "4x"] as const;
+// TE-Speed-VOSR2 图片节点仅支持原尺寸（1x）及整数倍放大（2x / 3x / 4x）
+const scaleOptions = ["原画", "2x", "3x", "4x"] as const;
 type ScaleOption = typeof scaleOptions[number];
-const scaleFactorMap: Record<ScaleOption, number> = { "原画": 1, "1.5x": 1.5, "2x": 2, "3x": 3, "4x": 4 };
+const scaleFactorMap: Record<ScaleOption, number> = { "原画": 1, "2x": 2, "3x": 3, "4x": 4 };
 
 const { id, node, nodeProps, outputs, files, ai } = useNodeScaffold({ label: "SeedVR2 3B 图片放大" });
 const getPersistence = useNodePersistence();
@@ -260,7 +261,7 @@ nodeTools.register({
 
 nodeTools.register({
   name: "getConfig",
-  description: "读取此 SeedVR2 3B 图片放大节点的放大倍数（原画/1.5x/2x/3x/4x）、ComfyUI 模型就绪状态以及原图/输出信息",
+  description: "读取此 SeedVR2 3B 图片放大节点的放大倍数（原画/2x/3x/4x）、ComfyUI 模型就绪状态以及原图/输出信息",
   parameters: z.strictObject({}),
   async execute(_args, { signal }) {
     signal?.throwIfAborted();
@@ -272,7 +273,7 @@ nodeTools.register({
 
 nodeTools.register({
   name: "setConfig",
-  description: "修改 SeedVR2 3B 图片放大倍数（原画/1.5x/2x/3x/4x）；不启动放大",
+  description: "修改 SeedVR2 3B 图片放大倍数（原画/2x/3x/4x）；不启动放大",
   parameters: z.strictObject({ scale: z.enum(scaleOptions) }),
   execute({ scale: nextScale }) {
     if (busy.value) throw new Error("图片正在处理，请稍后修改配置");

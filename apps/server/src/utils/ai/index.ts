@@ -11,6 +11,7 @@ import { resolveWorkspacePath } from "@/utils/workspace/files";
 import { getReadableFileMimeType } from "@/lib/documentFormats";
 import { readDocument } from "@/utils/documents";
 import { getConfiguredProviders, getModelLimits, getModelReasoning, getProviderBaseUrl, providerSchema } from "@/utils/ai/provider";
+import { applyModelSelection } from "@/utils/media/modelSelection";
 import { modelGateway, requireDirectModelAccess } from "@/utils/multiTenant/gateway";
 import { createBillingUsageTracker } from "@/utils/ai/billingUsage";
 
@@ -40,9 +41,9 @@ export async function getConfiguredModel(providerId: string, modelId: string) {
 
 export type ConfiguredModel = Awaited<ReturnType<typeof getConfiguredModel>>;
 
-export async function listAiModels() {
+export async function listAiModels(options?: { includeHidden?: boolean }) {
   if (modelGateway.enabled()) return modelGateway.catalog(["text"]);
-  return getConfiguredProviders().flatMap(item => {
+  const models = getConfiguredProviders().flatMap(item => {
     const parsed = providerSchema.extend({ id: z.string().min(1), label: z.string() }).safeParse(item);
     if (!parsed.success) return [];
     const provider = parsed.data;
@@ -55,6 +56,7 @@ export async function listAiModels() {
       };
     });
   });
+  return applyModelSelection("language", models, options);
 }
 
 export function publicAiMessage(configured: ConfiguredModel, message: AssistantMessage, usageKnown = true) {

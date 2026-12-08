@@ -21,6 +21,7 @@ export default Router().post(
   validateFields({
     label: z.string().max(120).optional(),
     accountId: z.string().min(1).max(120).optional(),
+    mode: z.enum(["add", "relogin", "session"]).optional(),
     proxy: proxyInputSchema,
   }),
   async (req, res) => {

@@ -10,7 +10,17 @@ import { pipeline } from "node:stream/promises";
 const maxSize = 512 * 1024 * 1024;
 export const shaPattern = /^[a-f0-9]{64}$/;
 const buildPattern = /^[a-zA-Z0-9]{1,64}$/;
-const versionPattern = /^\d+\.\d+\.\d+$/;
+const versionPattern = /^\d+\.\d+\.\d+(?:\.\d+)?$/;
+function compareVersions(left: string, right: string): number {
+  const a = left.split(".").map(Number);
+  const b = right.split(".").map(Number);
+  const len = Math.max(a.length, b.length);
+  for (let i = 0; i < len; i++) {
+    const diff = (a[i] ?? 0) - (b[i] ?? 0);
+    if (diff !== 0) return diff > 0 ? 1 : -1;
+  }
+  return 0;
+}
 export type packageAsset = { file: string; size: number; sha256: string };
 export type versionInfo = { identifier: string; version: string; channel: string; hash: string; baseUrl: string };
 type downloadProgress = NonNullable<updateSnapshot["updateProgress"]>;
@@ -71,7 +81,7 @@ export async function readPackageManifest(info: versionInfo, platform: "linux" |
   if (next?.schemaVersion !== 1 || next.identifier !== info.identifier || next.channel !== info.channel
     || next.platform !== platform || next.arch !== process.arch || typeof next.version !== "string" || !versionPattern.test(next.version)
     || typeof next.hash !== "string" || !buildPattern.test(next.hash)) throw new Error(t`更新清单不匹配当前应用`);
-  if (Bun.semver.order(next.version, info.version) < 0) throw new Error(t`更新源版本 ${next.version} 早于当前版本 ${info.version}，已阻止降级`);
+  if (compareVersions(next.version, info.version) < 0) throw new Error(t`更新源版本 ${next.version} 早于当前版本 ${info.version}，已阻止降级`);
   return next;
 }
 

@@ -49,6 +49,7 @@ type Context = {
         prompt: string;
         ratio?: string;
         duration?: number;
+        resolution?: string;
         images?: MediaInput[];
         extra?: string;
       }): Promise<MediaAsset[]>;
@@ -253,6 +254,7 @@ export default {
       prompt,
       ratio: request.ratio?.trim() || "16:9",
       duration: Math.round(request.duration ?? 5),
+      resolution: request.resolution?.trim() || undefined,
       images,
       extra: extra || undefined,
     });
