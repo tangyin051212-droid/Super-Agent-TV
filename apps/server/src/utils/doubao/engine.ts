@@ -67,6 +67,48 @@ export function isVideoCompletedText(text: string): boolean {
   const cleaned = text.replace(futureOrProgressClausePattern, " ");
   return strictVideoCompletionPattern.test(cleaned);
 }
+
+/**
+ * 从豆包回复里解析「预计等待 N 分钟 / N 小时」，返回毫秒；解析不到返回 0。
+ * 只认分钟与小时单位，避免把「30 秒」时长或「1080P」误当成等待时间。
+ */
+export function parseDoubaoEtaMs(text: string): number {
+  if (!text) return 0;
+  const normalized = text.replace(/\s+/g, " ");
+  let best = 0;
+  const unitMs = (unit: string) => (/小时|hour|hr/i.test(unit) ? 3_600_000 : 60_000);
+  const consider = (low: string, high: string | undefined, unit: string) => {
+    const a = Number(low);
+    const b = high ? Number(high) : a;
+    if (!Number.isFinite(a) || a <= 0) return;
+    const value = Math.max(a, Number.isFinite(b) ? b : a) * unitMs(unit);
+    if (value > best) best = value;
+  };
+  // 「预计等待 20 分钟」「预计等待 5-10 分钟」「预计需要 1 小时」
+  for (const match of normalized.matchAll(/(?:预计|大概|大约|约|需要|还需|等待)[^。！？\n]{0,16}?(\d{1,3})\s*(?:[-~～至到]\s*(\d{1,3})\s*)?(个?小时|分钟|分|hours?|hr|minutes?|mins?)/gi)) {
+    consider(match[1]!, match[2], match[3] ?? "");
+  }
+  // 英文 "about 20 minutes" / "estimated 5-10 minutes"
+  for (const match of normalized.matchAll(/(?:about|around|approximately|eta|estimated)\s*(\d{1,3})\s*(?:[-~]\s*(\d{1,3})\s*)?(hours?|hr|minutes?|mins?)/gi)) {
+    consider(match[1]!, match[2], match[3] ?? "");
+  }
+  return best;
+}
+
+/**
+ * 豆包并未返回失败提示、只是还在排队/渲染/暂未取回结果的状态。
+ * 这类结果不是「生成失败」：不能标记账号异常、不能换号重提（会重复接单扣费），
+ * 也不能套用「已提交但未取回结果」的失败措辞。
+ */
+export type DoubaoPendingCode = "DOUBAO_STILL_GENERATING" | "DOUBAO_COMPLETED_UNDOWNLOADABLE" | "DOUBAO_NO_RESPONSE";
+
+export function doubaoPendingError(code: DoubaoPendingCode, message: string): Error {
+  return Object.assign(new Error(message), { code, doubaoPending: true });
+}
+
+export function isDoubaoPendingFailure(error: unknown): boolean {
+  return Boolean(error) && typeof error === "object" && (error as { doubaoPending?: unknown }).doubaoPending === true;
+}
 const quotaTextPattern =
   /免费次数已?用完|免费体验套餐不可用于创作|不可用于创作使用|开通订阅.*(?:额度|畅享)|升级.*(?:套餐|会员|VIP).*创作|额度不足|额度用完|创作额度|额度已用|每日上限|配额已用完|out of credits|usage limit/i;
 const rateLimitTextPattern = /访问频繁|稍后重试|请求过于频繁|rate\s*limit|too many requests|try again later/i;
@@ -4032,10 +4074,12 @@ async function installDoubaoVideoNetworkCapture(page: MuseCdpClient): Promise<vo
   await page
     .js(
       `(() => {
-        window.__DB_VID_CAP__ = window.__DB_VID_CAP__ || { hasTask: false, completionPostCount: 0, shared: [], urls: [] };
+        window.__DB_VID_CAP__ = window.__DB_VID_CAP__ || { hasTask: false, completionPostCount: 0, shared: [], urls: [], urlTimes: {}, taskAt: 0 };
         if (window.__DB_VID_CAP_PATCHED__) return true;
         window.__DB_VID_CAP_PATCHED__ = true;
         const cap = window.__DB_VID_CAP__;
+        cap.urlTimes = cap.urlTimes || {};
+        cap.taskAt = Number(cap.taskAt || 0);
         const isCompletionPost = (u) => typeof u === 'string' && /\\/(?:samantha\\/)?chat\\/(?:completion|async\\/stream|async\\/chunk_stream)/i.test(u);
 
         const cleanUrl = (u) => String(u || '').replace(/\\\\\\//g, '/').replace(/\\\\u0026/g, '&').replace(/&amp;/g, '&').trim();
@@ -4044,7 +4088,7 @@ async function installDoubaoVideoNetworkCapture(page: MuseCdpClient): Promise<vo
           if (!/^https?:\\/\\//i.test(u)) return;
           if (/\\.(?:png|jpe?g|webp|gif|svg|ico|css|js)(?:\\?|$)/i.test(u)) return;
           if (/(?:\\.(?:mp4|webm|mov)(?:\\?|$)|douyinvod|bytevcloud|vlabvod|bytedancevod|toutiaovod|volcvideo|365yg|mime_type=video|\\/video\\/tos\\/)/i.test(u)) {
-            if (!cap.urls.includes(u)) cap.urls.push(u);
+            if (!cap.urls.includes(u)) { cap.urls.push(u); cap.urlTimes[u] = Date.now(); }
           }
         };
         const pushShared = (entry) => {
@@ -4052,13 +4096,14 @@ async function installDoubaoVideoNetworkCapture(page: MuseCdpClient): Promise<vo
           const key = entry.vid || entry.model.fallback_api || '';
           if (!key) return;
           const idx = cap.shared.findIndex(item => (item.vid || item.model?.fallback_api) === key);
-          if (idx >= 0) cap.shared[idx] = entry;
-          else cap.shared.push(entry);
+          if (idx >= 0) { entry.__ts = cap.shared[idx].__ts || Date.now(); cap.shared[idx] = entry; }
+          else { entry.__ts = Date.now(); cap.shared.push(entry); }
         };
         const scanText = (text) => {
           if (!text || typeof text !== 'string') return;
           if (/async_task|asyncTaskId|creation_block|video_model|fallback_api|seedance_v|video_generation/i.test(text)) {
             cap.hasTask = true;
+            if (!cap.taskAt) cap.taskAt = Date.now();
           }
           for (const m of text.matchAll(/https?:\\\\?\\/\\\\?\\/[^\\s"'\\\\<>]+/g)) {
             pushUrl(m[0]);
@@ -4070,6 +4115,7 @@ async function installDoubaoVideoNetworkCapture(page: MuseCdpClient): Promise<vo
             const vm = /"(?:video_id|vid)"\\s*:\\s*"([\\w-]{1,100})"/.exec(slice);
             if (api.startsWith('https://')) {
               cap.hasTask = true;
+              if (!cap.taskAt) cap.taskAt = Date.now();
               pushShared({ vid: vm ? vm[1] : '', model: { video_id: vm ? vm[1] : undefined, fallback_api: api } });
             }
           }
@@ -4146,15 +4192,19 @@ async function installDoubaoVideoNetworkCapture(page: MuseCdpClient): Promise<vo
     .catch(() => {});
 }
 
-async function readCapturedDoubaoNetwork(page: MuseCdpClient): Promise<{
+async function readCapturedDoubaoNetwork(page: MuseCdpClient, since = 0): Promise<{
   hasTask: boolean;
+  hasTaskFresh: boolean;
+  completionPostCount: number;
   shared: SharedDoubaoVideo[];
   urls: string[];
 }> {
   return page
-    .js<{ hasTask: boolean; shared: SharedDoubaoVideo[]; urls: string[] }>(
+    .js<{ hasTask: boolean; hasTaskFresh: boolean; completionPostCount: number; shared: SharedDoubaoVideo[]; urls: string[] }>(
       `(() => {
-        const cap = window.__DB_VID_CAP__ || { hasTask: false, shared: [], urls: [] };
+        const since = ${Number(since) || 0};
+        const cap = window.__DB_VID_CAP__ || { hasTask: false, completionPostCount: 0, shared: [], urls: [], urlTimes: {}, taskAt: 0 };
+        const times = cap.urlTimes || {};
         const perfUrls = [];
         try {
           for (const entry of performance.getEntriesByType('resource') || []) {
@@ -4162,18 +4212,37 @@ async function readCapturedDoubaoNetwork(page: MuseCdpClient): Promise<{
             if (!/^https?:\\/\\//i.test(u)) continue;
             if (/\\.(?:png|jpe?g|webp|gif|svg|ico|css|js)(?:\\?|$)/i.test(u)) continue;
             if (/(?:\\.(?:mp4|webm|mov)(?:\\?|$)|douyinvod|bytevcloud|vlabvod|bytedancevod|toutiaovod|volcvideo|365yg|mime_type=video|\\/video\\/tos\\/)/i.test(u)) {
+              if (since > 0) {
+                const startedAt = (Number(performance.timeOrigin) || 0) + (Number(entry.startTime) || 0);
+                if (!startedAt || startedAt < since) continue;
+              }
               if (!perfUrls.includes(u)) perfUrls.push(u);
             }
           }
         } catch {}
+        const capUrls = Array.isArray(cap.urls) ? cap.urls : [];
+        const urls = [...new Set([...capUrls, ...perfUrls])].filter(u => {
+          if (!(since > 0)) return true;
+          const seenAt = Number(times[u] || 0);
+          // 只认本次提交之后捕获到的地址；时间未知的一律排除，杜绝历史会话视频误判
+          return seenAt > 0 && seenAt >= since;
+        });
+        const shared = (Array.isArray(cap.shared) ? cap.shared : []).filter(item => {
+          if (!(since > 0)) return true;
+          const seenAt = Number(item && item.__ts || 0);
+          return seenAt > 0 && seenAt >= since;
+        });
+        const taskAt = Number(cap.taskAt || 0);
         return {
           hasTask: Boolean(cap.hasTask),
-          shared: Array.isArray(cap.shared) ? cap.shared.slice(-10) : [],
-          urls: [...new Set([...(Array.isArray(cap.urls) ? cap.urls : []), ...perfUrls])],
+          hasTaskFresh: since > 0 ? (taskAt > 0 && taskAt >= since) : Boolean(cap.hasTask),
+          completionPostCount: Number(cap.completionPostCount || 0),
+          shared: shared.slice(-10),
+          urls,
         };
       })()`,
     )
-    .catch(() => ({ hasTask: false, shared: [], urls: [] }));
+    .catch(() => ({ hasTask: false, hasTaskFresh: false, completionPostCount: 0, shared: [], urls: [] }));
 }
 
 async function tryDownloadViaPageButton(
@@ -4584,9 +4653,12 @@ async function runDoubaoVideoApiFallback(
   }
 
   params.onProgress?.({ stage: "generating", message: "豆包视频生成中" });
-  const deadline = Date.now() + timeoutMs;
+  // 与页面通道一致：配置超时只作为下限，至少等 45 分钟（上限 90 分钟）；
+  // 豆包没有明确返回失败提示之前不判定为失败
+  const apiSubmittedAt = Date.now();
+  const apiDeadline = apiSubmittedAt + Math.min(Math.max(timeoutMs, 45 * 60 * 1000), Math.max(timeoutMs, 90 * 60 * 1000));
   if (info.taskId) {
-    while (Date.now() < deadline) {
+    while (Date.now() < apiDeadline) {
       params.signal?.throwIfAborted();
       await sleep(5000, params.signal);
       const pollBody: Record<string, unknown> = { task_id: info.taskId, event_id: 0 };
@@ -4612,7 +4684,7 @@ async function runDoubaoVideoApiFallback(
     await navigateWithRetry(page, `https://www.doubao.com/chat/${info.conversationId}`, params.signal);
     await installDoubaoVideoNetworkCapture(page);
     const emptyBaseline = new Set<string>();
-    while (Date.now() < deadline) {
+    while (Date.now() < apiDeadline) {
       params.signal?.throwIfAborted();
       await sleep(4000, params.signal);
 
@@ -4646,7 +4718,12 @@ async function runDoubaoVideoApiFallback(
     }
   }
 
-  throw new Error(`豆包视频生成超时${info.fullText ? `（回复：${info.fullText.slice(0, 80)}）` : ""}`);
+  // 走到截止时间仍未取回视频，但豆包从未返回失败提示：这不是「生成失败」
+  const apiWaitedMinutes = Math.max(1, Math.round((Date.now() - apiSubmittedAt) / 60000));
+  throw doubaoPendingError(
+    "DOUBAO_STILL_GENERATING",
+    `豆包仍在生成中，未返回失败提示（已等待 ${apiWaitedMinutes} 分钟）。任务未失败，请稍后到豆包账号查看结果，请勿重复提交。`,
+  );
 }
 
 async function runDoubaoVideoOnPage(
@@ -4768,11 +4845,19 @@ async function runDoubaoVideoOnPage(
   console.log(`[Doubao:${account.label}] 视频提示词已发送 (refs=${refs.length}, len=${fullPrompt.length})`);
   params.onProgress?.({ stage: "queued", percent: 30, message: "已提交到豆包，正在排队…" });
 
-  const deadline = Date.now() + timeoutMs;
   const sentAt = Date.now();
+  // 只要豆包没有明确返回失败提示就继续等待：视频生成本来就可能很慢（豆包自报 20 分钟以上），
+  // 因此配置里的超时只作为下限——至少等 45 分钟，并可被豆包自己给出的「预计等待 N 分钟」继续延长
+  const hardCapMs = Math.max(timeoutMs, 90 * 60 * 1000);
+  const hardDeadline = sentAt + hardCapMs;
+  let deadline = sentAt + Math.min(Math.max(timeoutMs, 45 * 60 * 1000), hardCapMs);
+  let exceededConfiguredTimeout = false;
+  let etaMs = 0;
   let autoConfirmCount = 0;
   let lastAutoConfirmText = "";
-  let hdExtractAttempts = 0;
+  let lastExtractAt = 0;
+  let completedDetectedAt = 0;
+  let sawAnySignal = false;
   let latestAssistantText = "";
   let lastLogAt = 0;
   const explicitRefusalPattern = /视频生成失败|生成失败|无法生成视频|不能生成视频|暂不支持生成|涉及违规|不符合.*(?:规范|要求)|违反.*(?:规定|政策)/;
@@ -4798,13 +4883,41 @@ async function runDoubaoVideoOnPage(
       latestAssistantText = collected.latestText;
     }
     const allReplyText = collected.allAssistantText || latestAssistantText;
+    if (allReplyText || latestAssistantText) sawAnySignal = true;
+    if (!exceededConfiguredTimeout && Date.now() - sentAt > timeoutMs) {
+      exceededConfiguredTimeout = true;
+      console.log(`[Doubao:${account.label}] 已超过配置的视频超时（${Math.round(timeoutMs / 60000)} 分钟），豆包未返回失败提示，继续等待`);
+    }
+
+    // 豆包自己给出的「预计等待 N 分钟」具有权威性：延长等待时间，绝不在它承诺的时间之前判定失败
+    const etaNow = parseDoubaoEtaMs(allReplyText);
+    if (etaNow > etaMs) {
+      etaMs = etaNow;
+      const extended = sentAt + etaMs + 10 * 60 * 1000;
+      if (extended > deadline) {
+        deadline = Math.min(extended, hardDeadline);
+        console.log(`[Doubao:${account.label}] 豆包预计等待 ${Math.round(etaMs / 60000)} 分钟，已延长等待截止时间`);
+      }
+    }
 
     const mediaState = await page
       .js<{ hasNewVideo: boolean; domPercent: number | null; queuedHint: boolean; hasStopBtn: boolean; hasProgressWidget: boolean }>(
         `(() => {
+          // 只认「本次用户消息之后」的助手消息区域，杜绝历史会话的视频/进度条被当成本次结果
+          const msgNodes = [...document.querySelectorAll('[data-testid="send_message"],[data-testid="receive_message"],[data-message-id],[data-message-role]')];
+          let lastUserIndex = -1;
+          msgNodes.forEach((node, index) => {
+            const testid = node.getAttribute('data-testid') || '';
+            const role = node.getAttribute('data-message-role') || '';
+            if (testid === 'send_message' || role === 'user' || /user/i.test(String(node.className || ''))) lastUserIndex = index;
+          });
+          const scopedRoots = lastUserIndex >= 0 ? msgNodes.slice(lastUserIndex + 1) : [];
+          const inScope = (node) => (lastUserIndex < 0 ? true : scopedRoots.some(root => root === node || root.contains(node)));
+
           let domPercent = null;
           // 排除用户消息与附件区里的上传圆环（如 .semi-progress-circle aria-valuenow="0"），避免误判为视频进度条
           const bars = [...document.querySelectorAll('[role="progressbar"][aria-valuenow]')].filter(b => {
+            if (!inScope(b)) return false;
             if (b.closest('[data-testid=send_message],[data-message-role=user],[data-testid=attachment_area],[data-testid=attachment-image-card]')) return false;
             const val = Number(b.getAttribute('aria-valuenow'));
             if (!Number.isFinite(val) || val < 0 || val > 100) return false;
@@ -4823,15 +4936,20 @@ async function runDoubaoVideoOnPage(
           }
           const queuedHint = /排队中|正在排队|队列中|等待排队|预计等待|等待生成|in queue|queued/i.test(bodyHint);
           const baseline = ${JSON.stringify([...baselineVideos])};
-          const hasNewVideo = [...document.querySelectorAll('video')].some(v => {
+          const isFreshVideo = (v) => {
+            if (v.closest('[data-testid=attachment_area],[data-testid=attachment-image-card],[data-testid=chat_input],form')) return false;
             const src = v.currentSrc || v.getAttribute('src') || v.querySelector('source')?.getAttribute('src') || '';
             return Boolean(src && /^https?:\\/\\//i.test(src) && !baseline.includes(src));
-          });
+          };
+          const hasNewVideo = lastUserIndex >= 0
+            ? scopedRoots.flatMap(root => [...root.querySelectorAll('video')]).some(isFreshVideo)
+            : false;
           const vis = n => { try { const r = n.getBoundingClientRect(); return r.width > 0 && r.height > 0; } catch { return false; } };
           const hasStopBtn = Boolean([...document.querySelectorAll('[data-testid*="stop"],button,[role=button]')].find(n => vis(n) && /停止生成|stop generating/i.test((n.innerText || n.getAttribute('aria-label') || '').trim())));
+          const progressSelector = '[class*="video-generating"],[class*="video_generating"],[data-testid*="video_card"],[data-testid*="video-card"],[class*="creation-card"],[class*="creation_card"],[data-testid*="creation"]';
           const hasProgressWidget = Boolean(
             (bar && domPercent !== null && domPercent > 0)
-            || document.querySelector('[class*="video-generating"],[class*="video_generating"],[data-testid*="video_card"],[data-testid*="video-card"],[class*="creation-card"],[class*="creation_card"],[data-testid*="creation"]'),
+            || (lastUserIndex >= 0 ? scopedRoots.some(root => root.querySelector(progressSelector)) : false),
           );
           return { hasNewVideo, domPercent, queuedHint, hasStopBtn, hasProgressWidget };
         })()`,
@@ -4839,15 +4957,18 @@ async function runDoubaoVideoOnPage(
       .catch(() => ({ hasNewVideo: false, domPercent: null, queuedHint: false, hasStopBtn: false, hasProgressWidget: false }));
 
     // 主动探测网络捕获与 React fiber 中的视频对象（新版豆包完成卡片默认不挂载 <video>，但 fiber/SSE 已有 vid + fallback_api / video_list）
-    const netCap = await readCapturedDoubaoNetwork(page);
+    // 只采信「本次提交之后」捕获到的地址与任务信号，避免历史会话视频被误判为本次结果
+    const netCap = await readCapturedDoubaoNetwork(page, sentAt);
+    if (netCap.hasTaskFresh) sawAnySignal = true;
     const latestShared = await page.js<SharedDoubaoVideo | null>(captureLatestDoubaoVideoScript).catch(() => null);
     const hasNetVideo = netCap.shared.some(item => (!baselineVid || item.vid !== baselineVid) && Boolean(item.model?.fallback_api || item.model?.video_list))
       || netCap.urls.some(u => !baselineVideos.has(u));
+    // fiber 扫描是整页级的，只能作为辅助证据：必须同时存在本次提交之后的任务信号
     const hasFiberVideo = Boolean(
       latestShared
       && (!baselineVid || !latestShared.vid || latestShared.vid !== baselineVid)
       && (latestShared.model?.fallback_api || latestShared.model?.video_list || latestShared.directUrls?.length),
-    );
+    ) && netCap.hasTaskFresh;
     const hasNewSharedVid = hasNetVideo || hasFiberVideo;
     const completedByText = Boolean(allReplyText && isVideoCompletedText(allReplyText));
 
@@ -4907,48 +5028,56 @@ async function runDoubaoVideoOnPage(
     }
 
     if (mediaState.hasNewVideo || hasNewSharedVid || completedByText) {
-      params.onProgress?.({ stage: "downloading", percent: 95, exact: true, message: "正在解析无水印原画视频…" });
-      const asset = await extractVideoFromCurrentPage(page, account, baselineVideos, baselineVid, params.signal, downloadDir);
-      if (asset) {
-        console.log(`[Doubao:${account.label}] 视频下载完成 (${(asset.data.byteLength / 1024 / 1024).toFixed(2)} MB, ${asset.mimeType})`);
-        return asset;
+      const now = Date.now();
+      if (completedByText && !completedDetectedAt) completedDetectedAt = now;
+      // 关键：提取失败不再判定为「生成失败」。豆包没有返回失败提示时必须继续等待。
+      if (now - lastExtractAt >= 12000) {
+        lastExtractAt = now;
+        params.onProgress?.({ stage: "downloading", percent: 95, exact: true, message: "正在解析无水印原画视频…" });
+        const asset = await extractVideoFromCurrentPage(page, account, baselineVideos, baselineVid, params.signal, downloadDir);
+        if (asset) {
+          console.log(`[Doubao:${account.label}] 视频下载完成 (${(asset.data.byteLength / 1024 / 1024).toFixed(2)} MB, ${asset.mimeType})`);
+          return asset;
+        }
       }
-      // 仅在确实没有进行中渲染信号（进度条 < 100% / 停止按钮）时累计提取失败次数，避免渲染中途提前报错
+      // 豆包已明确说完成、且长时间确实取不到流：属于「已完成但未能下载」，仍不是生成失败
       const stillRendering = mediaState.hasStopBtn || (mediaState.domPercent !== null && mediaState.domPercent > 0 && mediaState.domPercent < 100);
-      if (!stillRendering) {
-        hdExtractAttempts += 1;
-      }
-      if (hdExtractAttempts >= 20) {
-        throw new Error("豆包已提示视频生成完成，但未能解析到可下载的视频流，请稍后重试");
+      if (completedByText && !stillRendering && completedDetectedAt && now - completedDetectedAt > 8 * 60 * 1000) {
+        throw doubaoPendingError(
+          "DOUBAO_COMPLETED_UNDOWNLOADABLE",
+          "豆包已提示视频生成完成，但暂时未能解析到可下载的视频流（豆包未返回失败提示）。请稍后到豆包账号查看并下载，或稍后重试。",
+        );
       }
       continue;
     }
 
-    // 防假死保护：提交超过 90 秒仍完全无任何助手回复、无卡片、无网络任务信号（说明本地会话或附件上传彻底卡住）
-    if (
-      !latestAssistantText
-      && !mediaState.hasNewVideo
-      && !hasNewSharedVid
-      && !mediaState.hasProgressWidget
-      && !netCap.hasTask
-      && Date.now() - sentAt > 90000
-    ) {
-      console.warn(`[Doubao:${account.label}] 提交后 90s 无任何助手回复或任务信号（附件上传或本地会话卡住）`);
-      throw new Error("豆包提交后长时间无响应（本地会话或附件上传卡住），请稍后重试");
-    }
+    // 不再设置「提交后 N 秒无响应就报失败」的假死保护：
+    // 发送已被真实网络请求确认，豆包没返回失败提示之前一律继续等待。
 
     // 关键修复：豆包在视频生成前常先回复一段确认/受理文字，再在后台异步渲染数分钟；
     // 绝不再因为先回复了文字就提前判定失败，而是持续等待直到视频产出或超时。
+    const etaHint = etaMs ? `（豆包预计约 ${Math.round(etaMs / 60000)} 分钟）` : "";
     if (mediaState.queuedHint) {
-      params.onProgress?.({ stage: "queued", message: "豆包视频正在排队/渲染中…" });
+      params.onProgress?.({ stage: "queued", message: `豆包视频正在排队/渲染中${etaHint}…` });
     } else if (mediaState.domPercent !== null && mediaState.domPercent > 0) {
       params.onProgress?.({ stage: "generating", percent: Math.min(95, mediaState.domPercent), exact: true, message: "豆包视频生成中" });
     } else if (latestAssistantText || autoConfirmCount > 0 || netCap.hasTask) {
-      params.onProgress?.({ stage: "generating", message: "豆包视频生成中" });
+      params.onProgress?.({ stage: "generating", message: `豆包视频生成中${etaHint}` });
     }
   }
 
-  throw new Error(`等待豆包视频生成完成超时${latestAssistantText ? `（最新回复：${latestAssistantText.slice(0, 80)}）` : ""}，请稍后重试或适当调大视频超时时间`);
+  // 走到截止时间仍未取回视频，但豆包从未返回失败提示：这不是「生成失败」，不能标记账号异常或换号重提
+  const waitedMinutes = Math.max(1, Math.round((Date.now() - sentAt) / 60000));
+  if (!sawAnySignal) {
+    throw doubaoPendingError(
+      "DOUBAO_NO_RESPONSE",
+      `豆包已接收任务，但页面长时间没有任何回应（已等待 ${waitedMinutes} 分钟），且未返回失败提示。请到豆包账号核对任务状态后决定是否重试。`,
+    );
+  }
+  throw doubaoPendingError(
+    "DOUBAO_STILL_GENERATING",
+    `豆包仍在生成中，未返回失败提示（已等待 ${waitedMinutes} 分钟${etaMs ? `，豆包预计约 ${Math.round(etaMs / 60000)} 分钟` : ""}）。任务未失败，请稍后到豆包账号查看结果，请勿重复提交。`,
+  );
 }
 
 // ========================= Dola (dola.com) Automation =========================
@@ -5595,6 +5724,11 @@ export async function generateDoubaoVideo(params: DoubaoGenerateVideoParams): Pr
       if (params.signal?.aborted) throw error;
       const err = error instanceof Error ? error : new Error(String(error));
       lastError = err;
+      // 豆包从未返回失败提示（仍在排队/渲染/已完成但暂未取回）：不算失败，不标记账号异常、不换号重提
+      if (isDoubaoPendingFailure(err)) {
+        params.onProgress?.({ stage: "generating", percent: 35, message: "豆包仍在生成中，任务未失败，请勿重复提交" });
+        throw err;
+      }
       const kind = classifyDoubaoFailure(err.message);
       await doubaoStore.markFailure(account.id, kind, err.message);
       // 主提示词已发送：结果未知（可能已接单扣费），绝不允许换号重提，直接把错误抛给调用方。
