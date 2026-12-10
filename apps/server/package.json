@@ -19,6 +19,7 @@
     "./browser": "./src/utils/browser/index.ts",
     "./muse": "./src/utils/muse/index.ts",
     "./doubao": "./src/utils/doubao/index.ts",
+    "./crashGuard": "./src/utils/crashGuard.ts",
     "./agent/types": "./src/agent/runtime/types.ts",
     "./agent/automations": "./src/agent/runtime/automations.ts",
     "./singleAgent/types": "./src/utils/singleAgent/types.ts",

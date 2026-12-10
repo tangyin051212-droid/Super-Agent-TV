@@ -76,6 +76,9 @@ export async function listMediaModels(options?: { includeHidden?: boolean }): Pr
     if (model.type !== "image" && model.type !== "video" && model.type !== "audio") return [];
     return [{
       providerId: provider.id, providerLabel: provider.label, modelId: model.id, label: model.label, type: model.type,
+      ...(Array.isArray(model.legacyModelIds) && model.legacyModelIds.length
+        ? { legacyModelIds: model.legacyModelIds.filter((item): item is string => typeof item === "string" && item.trim().length > 0) }
+        : {}),
       supportsPrice: "supportsPrice" in provider && provider.supportsPrice === true,
       rules: model.rules,
       mode: model.mode, durationResolutionMap: model.durationResolutionMap, audio: model.audio,

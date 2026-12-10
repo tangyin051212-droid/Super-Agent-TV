@@ -7,18 +7,23 @@ import {
   captureDoubaoSessionNow,
   closeDoubaoHeadlessBrowser,
   detectDoubaoChromium,
+  fetchDoubaoAccountEntitlement,
   focusDoubaoInteractiveWindow,
   generateDoubaoImage,
   generateDoubaoVideo,
   getDoubaoInteractiveStatus,
   isDoubaoHeadlessRunning,
   probeDoubaoAccount,
+  refreshDoubaoAccountEntitlement,
+  scheduleStartupEntitlementRefresh,
+  setDoubaoAttemptRunnersForTest,
   startDoubaoInteractiveSession,
   submitDoubaoLoginStep,
 } from "./engine";
 import type { DoubaoPlatform } from "./types";
 
 export async function getDoubaoStatus() {
+  scheduleStartupEntitlementRefresh();
   const [accounts, stats, config, chromium, desktop] = await Promise.all([
     doubaoStore.listPublicAccounts(),
     doubaoStore.getStats(),
@@ -129,6 +134,12 @@ export {
   captureDoubaoSessionNow,
   cancelDoubaoInteractiveSession,
   probeDoubaoAccount,
+  fetchDoubaoAccountEntitlement,
+  refreshDoubaoAccountEntitlement,
+  scheduleStartupEntitlementRefresh,
+  setDoubaoAttemptRunnersForTest,
   generateDoubaoImage,
   generateDoubaoVideo,
 };
+
+export { cleanupStaleDoubaoWorkers, ensureProfileFree } from "./staleCleanup";

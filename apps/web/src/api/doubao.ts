@@ -17,6 +17,23 @@ export type DoubaoAccountHealth =
   | "captcha"
   | "logged_out";
 
+export type DoubaoSubscriptionTier = "free" | "exp_work" | "std" | "plus" | "pro" | "dola_free";
+
+export type DoubaoQuotaTier = "A" | "B" | "C";
+
+export type DoubaoPoolKind = "image" | "video";
+
+export type DoubaoPublicQuotaPoolState = {
+  tier: DoubaoQuotaTier;
+  usedPoints: number;
+  usedCount: number;
+  exhaustedAt: number;
+  exhaustedReason: string;
+  exhaustedModel: string;
+  bPointThreshold: number;
+  bCountThreshold: number;
+};
+
 export type DoubaoPublicAccount = {
   id: string;
   label: string;
@@ -28,6 +45,7 @@ export type DoubaoPublicAccount = {
   weight: number;
   cooldownRemainingMs: number;
   dailyUsed: number;
+  dailyResetAt: number;
   totalCalls: number;
   consecutiveFailures: number;
   lastOkAt: number;
@@ -39,7 +57,15 @@ export type DoubaoPublicAccount = {
   hasEssential: boolean;
   cookiesPreview: string;
   proxy: MusePublicProxy | null;
-  /** 订阅等级：free = 免费账号；vip = 已开通订阅（可使用 Seedance 2.5 / 2.5 Flash / 2.0）。 */
+  imagePool: DoubaoPublicQuotaPoolState;
+  videoPool: DoubaoPublicQuotaPoolState;
+  subscriptionTier: DoubaoSubscriptionTier;
+  subscriptionSku: string;
+  subscriptionLabel: string;
+  officialQuotaRemaining: number | null;
+  officialQuotaTotal: number | null;
+  unlockedModels: string[];
+  /** 兼容旧字段：仅 std / plus / pro 派生为 "vip"，其余（含 exp_work / dola_free）一律为 "free"。 */
   subscription: "free" | "vip";
   subscriptionDetectedAt: number;
 };
@@ -63,6 +89,13 @@ export type DoubaoPoolStats = {
   captcha: number;
   loggedOut: number;
   busy: number;
+  vipCount: number;
+  imageTierA: number;
+  imageTierB: number;
+  imageTierC: number;
+  videoTierA: number;
+  videoTierB: number;
+  videoTierC: number;
 };
 
 export type DoubaoInteractiveSessionState = {
@@ -153,11 +186,11 @@ export function testDoubaoAccount(id: string) {
   });
 }
 
-export function clearDoubaoAccountCooldown(id: string) {
+export function clearDoubaoAccountCooldown(id: string, pool: "image" | "video" | "all" = "all") {
   return http<DoubaoPublicAccount>({
     method: "POST",
     url: "/api/doubao/accounts/clearCooldown",
-    data: { id },
+    data: { id, pool },
   });
 }
 

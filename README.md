@@ -8,7 +8,7 @@
 
 <p align="center">
   <a href="https://github.com/tangyin051212-droid/Super-Agent-TV/releases/latest">
-    <img src="https://img.shields.io/badge/Windows_%E4%B8%80%E9%94%AE%E5%AE%89%E8%A3%85%E5%8C%85-v1.0.0.2_%E7%AB%8B%E5%8D%B3%E4%B8%8B%E8%BD%BD-da7756?style=for-the-badge&logo=windows&logoColor=white" alt="下载 Windows 安装包" />
+    <img src="https://img.shields.io/badge/Windows_%E4%B8%80%E9%94%AE%E5%AE%89%E8%A3%85%E5%8C%85-v1.0.0.3_%E7%AB%8B%E5%8D%B3%E4%B8%8B%E8%BD%BD-da7756?style=for-the-badge&logo=windows&logoColor=white" alt="下载 Windows 安装包" />
   </a>
   &nbsp;
   <a href="https://github.com/tangyin051212-droid/Super-Agent-TV/releases">
@@ -177,7 +177,7 @@
 
 内置独立 Bun 运行时、全部内置节点/技能、四大内置媒体渠道与 MCP 服务端，双击即可安装运行：
 
-👉 **[下载最新版 `Super-Agent-TV-1.0.0.2-Setup.exe`（GitHub Releases）](https://github.com/tangyin051212-droid/Super-Agent-TV/releases/latest)**
+👉 **[下载最新版 `Super-Agent-TV-1.0.0.3-Setup.exe`（GitHub Releases）](https://github.com/tangyin051212-droid/Super-Agent-TV/releases/latest)**
 
 ### 2. 本地源码运行（Windows / macOS / Linux）
 

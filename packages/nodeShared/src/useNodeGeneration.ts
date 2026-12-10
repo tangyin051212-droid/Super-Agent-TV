@@ -1,4 +1,5 @@
 import { computed, inject, onScopeDispose, ref, watch, type Ref } from "vue";
+import { ElNotification } from "element-plus";
 import { useNode, useVueFlow } from "@vue-flow/core";
 import { nodeTools, z } from "@toonflow/nodes-scaffold/nodeTools";
 import { useNodePersistence, type NodePersistenceContext } from "@toonflow/nodes-scaffold/nodeDocument";
@@ -56,6 +57,7 @@ export function useNodeGeneration(outputs: Readonly<Ref<NodeOutputs>>, cancel: (
   const error = ref("");
   const cancelling = ref(false);
   const taskProgressMap = ref<Record<string, NodeMediaTaskProgress>>({});
+  const shownNoticeIds = new Set<string>();
   // 每个任务已展示过的最高百分比：阶段回跳（如提交估算→排队→采样）时不再倒退。
   const shownPercentMap: Record<string, number> = {};
   const startedAt = ref(0);
@@ -149,6 +151,15 @@ export function useNodeGeneration(outputs: Readonly<Ref<NodeOutputs>>, cancel: (
       case "submitting":
         return { stage: "submitting" as const, text: msg || "正在提交…", percent: raw.percent, indeterminate: true, detail: undefined as string | undefined };
       case "queued":
+        if (msg?.includes("切换")) {
+          return {
+            stage: "queued" as const,
+            text: "正在切换账号继续生成…",
+            percent: raw.percent,
+            indeterminate: true,
+            detail: msg,
+          };
+        }
         if (raw.exact && typeof raw.percent === "number") {
           return {
             stage: "queued" as const,
@@ -334,6 +345,18 @@ export function useNodeGeneration(outputs: Readonly<Ref<NodeOutputs>>, cancel: (
           const nextMap = { ...taskProgressMap.value };
           delete nextMap[task.taskId];
           taskProgressMap.value = nextMap;
+        }
+        if (Array.isArray(value.notices) && value.notices.length) {
+          for (const notice of value.notices) {
+            if (!notice?.id || !notice.message || shownNoticeIds.has(notice.id)) continue;
+            shownNoticeIds.add(notice.id);
+            ElNotification({
+              title: notice.title || "账号切换提醒",
+              message: notice.message,
+              type: notice.type === "info" ? "info" : "warning",
+              duration: 7000,
+            });
+          }
         }
         if (before !== JSON.stringify([task.state, task.resumable, task.providerData])) {
           const current = getPersistence?.();

@@ -11,6 +11,7 @@ export type ProviderKeyPool = NonNullable<ProviderTools["keyPool"]>;
 export type ProviderTaskData = Parameters<NonNullable<ProviderContext["saveTaskData"]>>[0];
 export type ProviderProgress = Parameters<NonNullable<ProviderContext["reportProgress"]>>[0];
 export type ProviderProgressStage = ProviderProgress["stage"];
+export type ProviderNotice = NonNullable<ProviderProgress["notice"]>;
 export type AudioConvertOptions = Parameters<ProviderTools["audio"]["convert"]>[1];
 export type { FfmpegFactory, FfmpegCommand } from "@toonflow/ffmpeg/types";
 

@@ -100,6 +100,11 @@
           <generationSettings v-model:language="data.language" v-model:sampleRate="data.sampleRate" v-model:format="data.format" v-model:other="data.other" :model="selectedModel" :disabled="busy || !selectedModel" />
           </template>
           <span class="voiceStatus" role="status">{{ statusText }}</span>
+          <!-- ACT: 模型未安装时给出明确引导，而不是让用户以为功能坏了。 -->
+          <div v-if="isVoiceMode && !ttsModelInstalled" class="ttsMissingHint" role="alert">
+            <span>{{ ttsInstallProgress || '本地语音模型尚未安装' }}</span>
+            <el-button size="small" type="primary" text :loading="ttsInstalling" @click="installTtsModel">下载模型</el-button>
+          </div>
           <div class="generationActions">
             <mediaPrice v-if="!isVoiceMode && generationInput" :quote="mediaQuote" />
             <el-button
@@ -251,18 +256,125 @@ const voiceInstructions = [
   "温柔的少女声，气息轻，语速偏慢",
   "沧桑的老者声，沙哑，缓慢",
 ];
-onMounted(() => { void loadVoices(); });
+// ACT: 节点挂载时只读取状态，绝不拉起本地语音服务；只有用户点击生成才真正启动模型。
+onMounted(() => { void refreshTtsStatus(); });
+
+const ttsModelInstalled = ref(true);
+const ttsMissingFiles = ref<string[]>([]);
+
+/** 只查询模型是否就绪，不触发服务启动（/api/tts/status 不调用 ensureTtsServer）。 */
+async function refreshTtsStatus() {
+  try {
+    const result = await fetch("/api/tts/status", { headers: { "x-toonflow-workspace": "1" } }).then(response => response.json());
+    if (disposed) return;
+    if (result?.code === 200 && result.data) {
+      ttsModelInstalled.value = result.data.modelInstalled !== false;
+      ttsMissingFiles.value = Array.isArray(result.data.missingFiles) ? result.data.missingFiles : [];
+      // 若后台已有正在进行的模型下载，恢复轮询与进度展示
+      const phase = result.data.runtime?.progress?.phase;
+      if (!ttsModelInstalled.value && (phase === "downloading" || phase === "extracting" || phase === "verifying")) {
+        ttsInstalling.value = true;
+        startTtsProgressPoll();
+      }
+    }
+  } catch {
+    // 状态查询失败不阻断节点创建。
+  }
+}
 
 async function loadVoices() {
   if (voicesLoading.value) return;
   voicesLoading.value = true;
   try {
     const result = await fetch("/api/tts/voices/list", { headers: { "x-toonflow-workspace": "1" } }).then(response => response.json());
-    if (!disposed && result?.code === 200) voices.value = Array.isArray(result.data) ? result.data : [];
+    if (!disposed && result?.code === 200) {
+      voices.value = Array.isArray(result.data) ? result.data : [];
+      // ACT: 后端在模型未安装时返回空列表 + modelInstalled:false，这里同步状态以提示下载。
+      if (result.modelInstalled === false) {
+        ttsModelInstalled.value = false;
+        ttsMissingFiles.value = Array.isArray(result.missingFiles) ? result.missingFiles : [];
+      }
+    }
   } catch (error) {
     if (!disposed) showNodeError(error, "读取音色失败");
   } finally {
     voicesLoading.value = false;
+  }
+}
+
+/** 生成前确保模型已安装；未安装时抛出可引导下载的错误，而不是直接失败。 */
+async function ensureTtsReady() {
+  await refreshTtsStatus();
+  if (!ttsModelInstalled.value) {
+    throw Object.assign(
+      new Error("本地语音模型尚未安装，请先点击下方「下载模型」按钮完成安装后再生成。"),
+      { code: "TTS_MODEL_MISSING", missing: ttsMissingFiles.value },
+    );
+  }
+}
+
+const ttsInstalling = ref(false);
+const ttsInstallProgress = ref("");
+let ttsPollTimer: ReturnType<typeof setInterval> | null = null;
+
+/** 轮询下载进度：安装是后台异步的，必须轮询 status 才能拿到真实结果。 */
+function startTtsProgressPoll() {
+  stopTtsProgressPoll();
+  ttsPollTimer = setInterval(async () => {
+    try {
+      const result = await fetch("/api/tts/status", { headers: { "x-toonflow-workspace": "1" } }).then(r => r.json());
+      if (disposed) return;
+      const runtime = result?.data?.runtime;
+      if (!runtime?.progress) return;
+      const p = runtime.progress;
+      if (p.phase === "done") {
+        ttsInstallProgress.value = "";
+        stopTtsProgressPoll();
+        ttsInstalling.value = false;
+        await refreshTtsStatus();
+        await loadVoices();
+        return;
+      }
+      if (p.phase === "error") {
+        ttsInstallProgress.value = "";
+        stopTtsProgressPoll();
+        ttsInstalling.value = false;
+        showNodeError(new Error(p.message || "模型下载失败"), "模型下载失败");
+        return;
+      }
+      if (p.phase === "downloading" || p.phase === "verifying" || p.phase === "extracting") {
+        const pct = p.total ? Math.round(p.received / p.total * 100) : 0;
+        const label = p.phase === "extracting" ? "正在解压运行文件" : p.phase === "verifying" ? "正在校验文件" : "正在下载模型";
+        ttsInstallProgress.value = `${label} ${pct}%`;
+      }
+    } catch { /* 轮询失败不打断用户 */ }
+  }, 1000);
+}
+
+function stopTtsProgressPoll() {
+  if (ttsPollTimer) { clearInterval(ttsPollTimer); ttsPollTimer = null; }
+}
+
+/** 一键下载 Breeze-TTS-2 运行文件到项目数据目录（<data>/model/breeze-tts-2）。
+ *  ACT: 安装是后台异步的，这里只发起请求，进度与结果通过轮询 status 获取。 */
+async function installTtsModel() {
+  if (ttsInstalling.value) return;
+  ttsInstalling.value = true;
+  ttsInstallProgress.value = "正在准备下载…";
+  try {
+    const response = await fetch("/api/tts/install", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "x-toonflow-workspace": "1" },
+      body: JSON.stringify({}),
+    });
+    const result = await response.json();
+    if (!response.ok || result?.code !== 200) throw new Error(result?.message || "模型下载失败");
+    // ACT: 不立即认为成功。后台安装可能持续数小时（3.4 GB 模型），必须轮询真实进度。
+    startTtsProgressPoll();
+  } catch (error) {
+    ttsInstalling.value = false;
+    ttsInstallProgress.value = "";
+    showNodeError(error, "模型下载失败");
   }
 }
 
@@ -351,6 +463,8 @@ async function generateVoice(throwOnError = false) {
   const request = new AbortController();
   generationController = request;
   try {
+    // ACT: 只在点击生成时才校验并拉起本地语音模型；未安装时提示下载，不静默失败。
+    await ensureTtsReady();
     const { directory } = await files.getWorkspaceFiles().list();
     const output = `${files.nodeMediaOutputDirectory(id, "audio")}/voice-${Date.now()}.wav`;
     voiceProgress.value = voiceMode.value === "convert" ? "正在转换音色并保留原始节奏…" : voiceMode.value === "clone" ? "正在使用参考音频克隆音色…" : "正在按音色描述合成语音…";
@@ -471,6 +585,8 @@ onMounted(() => {
 });
 onScopeDispose(() => {
   disposed = true;
+  // ACT: 节点销毁时必须停止下载轮询，否则定时器会继续访问已销毁的响应式状态。
+  stopTtsProgressPoll();
   window.removeEventListener("toonflow:plugin-installed", refreshProviderModels);
   window.removeEventListener("toonflow:provider-config-changed", refreshProviderModels);
   generationController?.abort();
@@ -809,6 +925,17 @@ nodeTools.register({
 
   .voiceStatus {
     color: var(--el-text-color-secondary);
+    font-size: 12px;
+  }
+
+  .ttsMissingHint {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    padding: 2px 8px;
+    border-radius: 6px;
+    background: var(--el-color-warning-light-9);
+    color: var(--el-color-warning-dark-2);
     font-size: 12px;
   }
 

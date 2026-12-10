@@ -154,11 +154,19 @@ export type NodeGenerationProgress = {
   elapsedSec: number;
 };
 type MediaTaskResult = { code: number; data: NodeMediaResult[] | null; message: string };
+export type NodeMediaTaskNotice = {
+  id: string;
+  type?: "warning" | "info";
+  title?: string;
+  message: string;
+  createdAt?: number;
+};
 export type NodeMediaTaskStatus = {
   taskId: string;
   state?: "running" | "interrupted" | "succeeded" | "failed" | "cancelled";
   resumable?: boolean;
   progress?: NodeMediaTaskProgress;
+  notices?: NodeMediaTaskNotice[];
   providerData?: unknown;
   nodeId?: string;
   canvasPath?: string;

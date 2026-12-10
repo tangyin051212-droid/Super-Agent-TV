@@ -70,6 +70,13 @@ export type MediaTaskProgress = ProviderProgress & {
   updatedAt: number;
   stageStartedAt: number;
 };
+export type MediaTaskNotice = {
+  id: string;
+  type: "warning" | "info";
+  title?: string;
+  message: string;
+  createdAt: number;
+};
 type MediaTask = {
   key: string;
   record: TaskRecord;
@@ -77,6 +84,7 @@ type MediaTask = {
   prepared?: { source: ProviderTaskData; data: ProviderTaskData; blobs: BlobReference[] };
   active: boolean;
   progress?: MediaTaskProgress;
+  notices?: MediaTaskNotice[];
   controller?: AbortController;
   settledAt?: number;
   persistenceError?: unknown;
@@ -277,6 +285,19 @@ const stageRank: Record<ProviderProgress["stage"], number> = {
 function updateTaskProgress(task: MediaTask, next: ProviderProgress) {
   if (task.record.state !== "running") return;
   const now = Date.now();
+  if (next.notice?.id && next.notice.message?.trim()) {
+    task.notices ??= [];
+    if (!task.notices.some(item => item.id === next.notice!.id)) {
+      task.notices.push({
+        id: next.notice.id,
+        type: next.notice.type === "info" ? "info" : "warning",
+        ...(next.notice.title ? { title: next.notice.title.slice(0, 80) } : {}),
+        message: next.notice.message.trim().slice(0, 300),
+        createdAt: now,
+      });
+      if (task.notices.length > 20) task.notices.splice(0, task.notices.length - 20);
+    }
+  }
   const prev = task.progress;
   const percent = typeof next.percent === "number" && Number.isFinite(next.percent)
     ? Math.max(0, Math.min(99, Math.round(next.percent)))
@@ -310,6 +331,7 @@ async function snapshot(task: MediaTask, owner?: AuthIdentity | null) {
   const { taskId, state, nodeId, canvasPath, result } = task.record;
   return { taskId, state, resumable: await resumable(task), nodeId, canvasPath,
     ...(state === "running" && task.progress ? { progress: task.progress } : {}),
+    ...(task.notices?.length ? { notices: task.notices } : {}),
     ...(owner?.role === "user" ? {} : { providerData: publicData(task) }), ...(result ? { result } : {}) };
 }
 
@@ -495,6 +517,7 @@ async function launch(task: MediaTask, resume: boolean, exclusive = false) {
     await restoreBlobs(task);
     task.record.state = "running";
     task.record.result = undefined;
+    task.notices = [];
     task.progress = {
       stage: resume ? "generating" : "submitting",
       percent: resume ? 20 : 4,

@@ -9,6 +9,8 @@ if (!Number.isInteger(realPort) || realPort < 1 || realPort > 65535) throw new E
 const fromSource = import.meta.path.endsWith(".ts");
 const appDirectory = resolve(import.meta.dirname, fromSource ? "../../.." : "../..");
 const dataDirectory = process.env.TOONFLOW_DATA_DIR ?? resolve(appDirectory, "data");
+const { installFatalGuards } = await import("./utils/crashGuard");
+installFatalGuards(dataDirectory, config.app.version);
 const app = await createApp({
   webRoot: resolve(appDirectory, "build/web"),
   appVersion: config.app.version,
@@ -28,7 +30,7 @@ const { startAutomations, stopAutomations } = await import("./agent/runtime/auto
 const { startMobileLinkRuntime } = await import("./utils/mobileLink");
 const { startMultiTenantRuntime } = await import("./utils/multiTenant");
 const { startMuseKeepalive, shutdownMuseRuntime } = await import("./utils/muse");
-const { shutdownDoubaoRuntime } = await import("./utils/doubao");
+const { scheduleStartupEntitlementRefresh, shutdownDoubaoRuntime } = await import("./utils/doubao");
 await startMultiTenantRuntime(app);
 const server = app.listen(realPort, async (error?: Error) => {
   if (error) throw error;
@@ -36,6 +38,7 @@ const server = app.listen(realPort, async (error?: Error) => {
   await startMobileLinkRuntime(app).catch(error => console.error("设备互联启动失败：", error));
   startAutomations();
   startMuseKeepalive();
+  scheduleStartupEntitlementRefresh();
   console.log(`[服务启动成功]: http://localhost:${realPort}`);
   console.log(`[启动耗时]: ${(Date.now() - startTime).toFixed(2)}ms`);
 });

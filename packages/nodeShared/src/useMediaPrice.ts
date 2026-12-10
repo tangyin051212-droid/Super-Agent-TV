@@ -34,9 +34,9 @@ export function useMediaPrice(
   const state = shallowRef<MediaPriceState>({ supported: false, loading: false, price: null, error: "" });
   const getInputs = () => [getInput() ?? []].flat();
   // ACT: 只对「会产生实际费用」的供应商在估价期间阻塞提交。
-  // 本地 ComfyUI（comfyui）不产生费用，且满载生成时估价要读参考媒体信息、很容易超时，
-  // 若也阻塞会让多个节点同时生成时按钮全部置灰、无法排队提交。
-  const billable = (providerId: string) => providerId !== "comfyui";
+  // 本地 ComfyUI（comfyui）与豆包/Dola（doubao，消耗账号额度点而非钱包余额）不产生钱包扣费，
+  // 估价不阻塞提交按钮，避免多节点排队时按钮置灰。
+  const billable = (providerId: string) => providerId !== "comfyui" && providerId !== "doubao";
   const blocked = computed(() => state.value.loading && billable(getInputs()[0]?.providerId ?? "") && remindersEnabled(getInputs()[0]?.providerId ?? ""));
   let current: { keys: string[]; start: () => void } | undefined;
 

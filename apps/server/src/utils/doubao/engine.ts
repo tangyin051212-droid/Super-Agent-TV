@@ -26,15 +26,26 @@ import {
   hasEssentialDoubaoCookie,
   platformMeta,
 } from "./accountStore";
-import { isDoubaoVipModel } from "./types";
+import {
+  calcImageQuotaPoints,
+  calcVideoQuotaPoints,
+  getSubscriptionTierLabel,
+  isCreativeVipTier,
+  isDoubaoVipModel,
+  mapSkuToSubscriptionTier,
+  resolveModelPlatformRequirement,
+} from "./types";
 import type {
+  DoubaoAccountEntitlement,
   DoubaoAccountRecord,
+  DoubaoFailureKind,
   DoubaoGeneratedAsset,
   DoubaoGenerateImageParams,
   DoubaoGenerateVideoParams,
   DoubaoInteractiveSessionState,
   DoubaoMediaInput,
   DoubaoPlatform,
+  DoubaoPoolKind,
 } from "./types";
 import {
   captureLatestDoubaoVideoScript,
@@ -110,7 +121,7 @@ export function isDoubaoPendingFailure(error: unknown): boolean {
   return Boolean(error) && typeof error === "object" && (error as { doubaoPending?: unknown }).doubaoPending === true;
 }
 const quotaTextPattern =
-  /免费次数已?用完|免费体验套餐不可用于创作|不可用于创作使用|开通订阅.*(?:额度|畅享)|升级.*(?:套餐|会员|VIP).*创作|额度不足|额度用完|创作额度|额度已用|每日上限|配额已用完|out of credits|usage limit/i;
+  /6110601(?:1[6-9]|2\d|3[0-3])|免费次数已?用完|今日.{0,12}次数已?用完|免费体验套餐不可用于创作|不可用于创作使用|额度不足|额度用完|额度已用完?|创作额度|每日上限|配额已?用完|out of credits|usage limit|daily limit/i;
 const rateLimitTextPattern = /访问频繁|稍后重试|请求过于频繁|rate\s*limit|too many requests|try again later/i;
 const captchaTextPattern = /710022002|710022004|人机验证|安全验证|滑块验证|请完成验证|captcha|security verification/i;
 
@@ -179,7 +190,19 @@ async function waitForBrowserWsUrl(
   const deadline = Date.now() + timeoutMs;
   while (Date.now() < deadline) {
     if ("exitCode" in proc && proc.exitCode !== null) {
-      throw new Error(`Chromium 启动后意外退出 (exitCode=${proc.exitCode})`);
+      // ACT: Windows 上 Edge/Chrome 启动器有时会派生子进程后自身以 exitCode=0 退出；
+      // 先探测一次 CDP 端口，若子进程已接管端口则直接复用，避免误判失败。
+      if (proc.exitCode === 0) {
+        const handedOff = await fetchCdpJson<{ webSocketDebuggerUrl?: string }>(port, "/json/version", 1500).catch(() => null);
+        if (handedOff?.webSocketDebuggerUrl) return handedOff.webSocketDebuggerUrl;
+      }
+      const detail = proc.exitCode === 0
+        ? "浏览器检测到同目录实例或受 Edge 启动增强影响而主动退出。"
+        : `退出码 ${proc.exitCode}。`;
+      throw Object.assign(
+        new Error(`Chromium 启动后意外退出 (exitCode=${proc.exitCode})：${detail}请重试或重启软件；如仍出现请在任务管理器结束残留的 msedge.exe / chrome.exe 后重试。`),
+        { code: "DOUBAO_BROWSER_OCCUPIED", exitCode: proc.exitCode },
+      );
     }
     if ("pid" in proc && typeof proc.pid === "number" && proc.pid > 0) {
       try {
@@ -413,6 +436,8 @@ async function withDoubaoAccountPage<T>(
       "--disable-blink-features=AutomationControlled",
       "--no-first-run",
       "--no-default-browser-check",
+      "--no-service-autorun",
+      "--disable-features=msEdgeStartupBoost",
       "--autoplay-policy=no-user-gesture-required",
       "--disable-background-timer-throttling",
       "--disable-renderer-backgrounding",
@@ -905,12 +930,21 @@ async function finalizeInteractiveSession(runtime: ActiveSessionRuntime, force: 
       savedId = created.id;
     }
 
+    let detectedTierSuffix = "";
+    if (savedId) {
+      const entitlement = await refreshDoubaoAccountEntitlement(savedId).catch(() => null);
+      if (entitlement) {
+        const bal = entitlement.officialQuotaRemaining !== null ? `，剩余 ${entitlement.officialQuotaRemaining} 点` : "";
+        detectedTierSuffix = `（已自动识别：${entitlement.subscriptionLabel}${bal}）`;
+      }
+    }
+
     const doneText =
-      runtime.state.mode === "verify"
+      (runtime.state.mode === "verify"
         ? `${meta.label} 人机验证已同步，账号已恢复健康状态`
         : runtime.state.mode === "relogin"
           ? `${meta.label} 登录态已刷新并保存`
-          : `${meta.label} 账号登录成功，已自动保存并关闭登录窗口`;
+          : `${meta.label} 账号登录成功，已自动保存并关闭登录窗口`) + detectedTierSuffix;
 
     updateSessionState({
       active: false,
@@ -2469,11 +2503,11 @@ async function trySelectDoubaoVideoModel(page: MuseCdpClient, model: string, acc
   const after = await readDoubaoComposerState(page);
   const actual = after.model || picked?.picked || current.model || model;
   const normalize = (name: string) => name.replace(/\s+/g, "").toLowerCase();
-  if (isDoubaoVipModel(model) && normalize(actual) !== normalize(model)) {
-    throw new Error(`当前 VIP 账号的页面未能选择 ${model}（当前为 ${actual}）。为避免改派免费模型，本次未生成；请点击账号「检测」刷新订阅与模型可用状态。`);
+  if (isDoubaoVipModel(model, account.platform) && normalize(actual) !== normalize(model)) {
+    throw new Error(`当前账号未解锁 ${model}（需要开通订阅/升级套餐，页面当前为 ${actual}），将自动切换其他订阅账号。`);
   }
   // 仅在「请求会员模型但出现升级标记」时确认免费；其余情况交给专门的订阅探测读取完整菜单，避免误判 VIP。
-  if (picked?.fallback && isDoubaoVipModel(model)) {
+  if (picked?.fallback && isDoubaoVipModel(model, account.platform)) {
     await doubaoStore.markSubscription(account.id, "free", "auto").catch(() => {});
   }
   if (picked?.fallback) {
@@ -5339,22 +5373,31 @@ async function runDolaImageViaUi(
     if (status?.hasCaptcha) throw new Error("Dola 触发人机验证，请在设置中点击过验证后重试");
     if (status?.hasLoginDialog) throw new Error("Dola 登录态已失效，请重新登录");
 
-    if (!autoConfirmed) {
-      const latestText = await page
-        .js<string>(
-          `(() => {
-            const msgs = [...document.querySelectorAll('[data-testid*="receive_message"],[class*="message-content"]')];
-            return msgs.length ? (msgs[msgs.length - 1].innerText || '').trim() : '';
-          })()`,
-        )
-        .catch(() => "");
-      if (latestText && confirmAskPattern.test(latestText)) {
+    const latestText = await page
+      .js<string>(
+        `(() => {
+          const msgs = [...document.querySelectorAll('[data-testid*="receive_message"],[class*="message-content"]')];
+          return msgs.length ? (msgs[msgs.length - 1].innerText || '').trim() : '';
+        })()`,
+      )
+      .catch(() => "");
+    if (latestText) {
+      lastDiag = latestText.slice(0, 160);
+      if (captchaTextPattern.test(latestText)) {
+        throw new Error("Dola 触发人机验证，请稍后或在设置中过验证后重试");
+      }
+      if (quotaTextPattern.test(latestText)) {
+        throw new Error(`Dola 账号图片额度不足：${latestText.slice(0, 80)}`);
+      }
+      if (rateLimitTextPattern.test(latestText)) {
+        throw new Error("Dola 提示访问频繁，请稍后再试");
+      }
+      if (!autoConfirmed && confirmAskPattern.test(latestText)) {
         autoConfirmed = true;
         params.onProgress?.({ stage: "queued", percent: 30, message: "已自动确认参数，开始生成…" });
         await typeAndSendInComposer(page, "确认", params.signal).catch(() => {});
         continue;
       }
-      if (latestText) lastDiag = latestText.slice(0, 160);
     }
 
     // 优先使用网络层捕获到的成品图（Dola 结果不渲染 <img>）
@@ -5443,10 +5486,10 @@ async function runDolaVideoOnPage(
   // 同样安装网络层捕获器：Dola 视频成品地址只出现在 SSE 响应里
   await installDolaImageCapture(page);
 
-  const duration = Math.min(30, Math.max(4, Math.round(params.duration ?? 5)));
+  const duration = Math.min(10, Math.max(4, Math.round(params.duration ?? 5)));
   const ratio = params.ratio || "16:9";
   const resolution = params.resolution?.trim().toLowerCase() || undefined;
-  const model = params.model || "Seedance 2.0";
+  const model = params.model || "Dreamina Seedance 2.0 Fast";
   // Dola 中文站点：中文指令 + 明确「直接生成、不要询问」
   const prompt = [
     `请使用 ${model} 生成 ${duration} 秒、${ratio} 比例${resolution ? `、${resolution.toUpperCase()} 分辨率` : ""}的视频，直接开始生成，不要询问确认。`,
@@ -5457,7 +5500,7 @@ async function runDolaVideoOnPage(
     .join("\n");
 
   params.onProgress?.({ stage: "submitting", percent: 26, message: "正在提交 Dola 视频请求…" });
-  await typeAndSendInComposer(page, prompt, params.signal);
+  await typeAndSendInComposer(page, prompt, params.signal, params.attemptState);
   params.onProgress?.({ stage: "generating", message: "Dola 视频生成中" });
 
   const deadline = Date.now() + timeoutMs;
@@ -5500,8 +5543,14 @@ async function runDolaVideoOnPage(
       )
       .catch(() => ({ latestText: "", domPercent: null, queuedHint: false, hasVideo: false }));
 
+    if (snapshot.latestText && captchaTextPattern.test(snapshot.latestText)) {
+      throw new Error("Dola 触发人机验证，请稍后或在设置中过验证后重试");
+    }
     if (snapshot.latestText && quotaTextPattern.test(snapshot.latestText)) {
       throw new Error(`Dola 账号额度不足：${snapshot.latestText.slice(0, 80)}`);
+    }
+    if (snapshot.latestText && rateLimitTextPattern.test(snapshot.latestText) && !snapshot.hasVideo) {
+      throw new Error("Dola 提示访问频繁，请稍后再试");
     }
     if (!autoConfirmed && snapshot.latestText && confirmAskPattern.test(snapshot.latestText) && !snapshot.hasVideo) {
       autoConfirmed = true;
@@ -5541,6 +5590,143 @@ async function runDolaVideoOnPage(
   throw new Error("等待 Dola 视频生成完成超时，请稍后重试");
 }
 
+// ========================= Entitlement Auto-Detection =========================
+
+const doubaoQuotaSummaryUrl =
+  "https://www.doubao.com/alice/commerce/sale/subscription/quota/summary/?version_code=20800&language=zh&device_platform=web&doubao_device_platform=web&aid=497858&os=windows&real_aid=497858";
+
+/**
+ * 直连官方接口快速识别账号订阅档位与实时剩余额度（无需启动浏览器）：
+ * - Dola：固定返回 dola_free（无付费档）
+ * - 豆包：POST /alice/commerce/sale/subscription/quota/summary/ 精确识别 sku_key 与 quota_remaining_amount
+ * 接口失败时返回 null，不覆盖现有档位。
+ */
+export async function fetchDoubaoAccountEntitlement(
+  account: Pick<DoubaoAccountRecord, "platform" | "cookies" | "proxy">,
+): Promise<DoubaoAccountEntitlement | null> {
+  if (account.platform === "dola") {
+    return {
+      subscriptionTier: "dola_free",
+      subscriptionSku: "dola_free",
+      subscriptionLabel: getSubscriptionTierLabel("dola_free"),
+      officialQuotaRemaining: null,
+      officialQuotaTotal: null,
+      detectedAt: Date.now() / 1000,
+    };
+  }
+
+  if (!hasEssentialDoubaoCookie("doubao", account.cookies)) return null;
+  const cookieHeader = buildCookieHeader(account.cookies);
+  if (!cookieHeader) return null;
+
+  try {
+    const resp = await fetchWithProxy(
+      doubaoQuotaSummaryUrl,
+      {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Accept: "application/json, text/plain, */*",
+          Referer: "https://www.doubao.com/chat/",
+          Origin: "https://www.doubao.com",
+          "User-Agent": defaultUserAgent,
+          Cookie: cookieHeader,
+        },
+        body: "{}",
+        signal: AbortSignal.timeout(12000),
+      },
+      account.proxy,
+    );
+    if (!resp.ok) return null;
+    const json = (await resp.json().catch(() => null)) as {
+      code?: number;
+      data?: {
+        current_subscription?: { sku_key?: string; name?: string };
+        sku_key?: string;
+        quota_remaining_amount?: number | string | null;
+        quota_total_amount?: number | string | null;
+        remaining_amount?: number | string | null;
+        total_amount?: number | string | null;
+        quota_blance_usage?: Array<{ total_amount?: number | string | null }>;
+      };
+    } | null;
+    if (!json || typeof json !== "object") return null;
+    if (typeof json.code === "number" && json.code !== 0) return null;
+    if (!json.data || typeof json.data !== "object") return null;
+    const data = json.data;
+    const skuKey = String(data.current_subscription?.sku_key ?? data.sku_key ?? "").trim();
+    const mapped = mapSkuToSubscriptionTier(skuKey, "doubao");
+
+    const parseQuotaNum = (val: unknown): number | null => {
+      if (val === undefined || val === null || val === "") return null;
+      const cleaned = String(val).replace(/,/g, "").trim();
+      if (!cleaned) return null;
+      const n = Number(cleaned);
+      return Number.isFinite(n) ? n : null;
+    };
+
+    const parsedRem = parseQuotaNum(data.quota_remaining_amount ?? data.remaining_amount);
+    const officialQuotaRemaining = mapped.tier === "free" && parsedRem === 0 ? null : parsedRem;
+
+    let officialQuotaTotal = parseQuotaNum(data.quota_total_amount ?? data.total_amount);
+    if (officialQuotaTotal === null && Array.isArray(data.quota_blance_usage) && data.quota_blance_usage.length > 0) {
+      let sum = 0;
+      let anyValid = false;
+      for (const entry of data.quota_blance_usage) {
+        const amt = parseQuotaNum(entry?.total_amount);
+        if (amt !== null) {
+          sum += amt;
+          anyValid = true;
+        }
+      }
+      if (anyValid) officialQuotaTotal = sum;
+    }
+
+    return {
+      subscriptionTier: mapped.tier,
+      subscriptionSku: skuKey || "doubao_free",
+      subscriptionLabel: mapped.label,
+      officialQuotaRemaining,
+      officialQuotaTotal,
+      detectedAt: Date.now() / 1000,
+    };
+  } catch {
+    return null;
+  }
+}
+
+/** 刷新单个账号的订阅档位与官方剩余额度并写回 store；永不抛错。 */
+export async function refreshDoubaoAccountEntitlement(id: string): Promise<DoubaoAccountEntitlement | null> {
+  try {
+    const account = await doubaoStore.getAccount(id);
+    if (!account || !hasEssentialDoubaoCookie(account.platform, account.cookies)) return null;
+    const info = await fetchDoubaoAccountEntitlement(account);
+    if (!info) return null;
+    await doubaoStore.updateEntitlement(id, info);
+    return info;
+  } catch {
+    return null;
+  }
+}
+
+let startupEntitlementRefreshStarted = false;
+
+/** 服务启动时对尚未识别过档位（subscriptionDetectedAt === 0）的账号进行后台非阻塞识别。 */
+export function scheduleStartupEntitlementRefresh(): void {
+  if (startupEntitlementRefreshStarted) return;
+  startupEntitlementRefreshStarted = true;
+  void (async () => {
+    try {
+      const ids = await doubaoStore.listAccountIdsNeedingEntitlementRefresh();
+      for (const id of ids) {
+        await refreshDoubaoAccountEntitlement(id).catch(() => null);
+      }
+    } catch {
+      // 忽略启动阶段后台刷新异常
+    }
+  })();
+}
+
 // ========================= Public Probe & Generation APIs =========================
 
 export async function probeDoubaoAccount(id: string) {
@@ -5559,32 +5745,68 @@ export async function probeDoubaoAccount(id: string) {
 
   const meta = platformMeta(account.platform);
   try {
+    // 1. 先直连官方接口快速获取精确订阅档位与实时剩余额度
+    let entitlement = await fetchDoubaoAccountEntitlement(account);
+    let unlockedModels: string[] | undefined;
+    let modelSummary = "";
+
     const result = await withDoubaoAccountPage(account, async ({ page }) => {
       await waitForPlatformReady(page, account.platform, account.platform === "doubao", 35000);
       const harvested = await harvestPageSession(page, account.platform);
       if (!hasEssentialDoubaoCookie(account.platform, harvested.cookies)) {
         throw new Error(`${meta.label} 登录态已失效，请重新登录`);
       }
-      let subscriptionText = "";
+
+      // 若页面刷新了 Cookie，重新补一次官方档位查询（若前面未取到）
+      if (!entitlement && account.platform === "doubao") {
+        entitlement = await fetchDoubaoAccountEntitlement({
+          platform: account.platform,
+          cookies: harvested.cookies,
+          proxy: account.proxy,
+        });
+      }
+
       if (account.platform === "doubao") {
         await waitForDoubaoSessionWarm(page, undefined, 20000).catch(() => {});
         const entered = await enterDoubaoVideoMode(page).catch(() => false);
         const inspected = entered ? await inspectDoubaoVideoModels(page).catch(() => null) : null;
         if (inspected?.known) {
-          const subscription = inspected.subscribed ? "vip" : "free";
-          await doubaoStore.markSubscription(id, subscription, "auto");
-          subscriptionText = `，${subscription === "vip" ? "已识别为 VIP 订阅账号" : "当前为免费账号"}（${inspected.models.map(item => `${item.name}${item.locked ? "·需升级" : "·可用"}`).join("、")}）`;
+          unlockedModels = inspected.models.filter(item => !item.locked).map(item => item.name);
+          modelSummary = `（${inspected.models.map(item => `${item.name}${item.locked ? "·需升级" : "·可用"}`).join("、")}）`;
+          if (!entitlement) {
+            const fallbackTier = inspected.subscribed ? "std" : "free";
+            entitlement = {
+              subscriptionTier: fallbackTier,
+              subscriptionSku: "",
+              subscriptionLabel: getSubscriptionTierLabel(fallbackTier),
+              officialQuotaRemaining: null,
+              officialQuotaTotal: null,
+              unlockedModels,
+              detectedAt: Date.now() / 1000,
+            };
+          } else {
+            entitlement = { ...entitlement, unlockedModels };
+          }
         }
       }
-      return { cookieCount: Object.keys(harvested.cookies).length, subscriptionText };
+      return { cookieCount: Object.keys(harvested.cookies).length };
     });
 
-    await doubaoStore.markOk(id);
+    if (entitlement) {
+      await doubaoStore.updateEntitlement(id, entitlement);
+    }
+
+    // 关键约束：「重新校验」只更新会话健康状态与订阅档位，绝不洗白已处于 B/C 级的图片/视频池！
+    await doubaoStore.markSessionHealthy(id);
     const updated = await doubaoStore.getAccount(id);
+    const pub = updated ? doubaoStore.toPublic(updated) : null;
+    const tierPart = pub ? `，档位：${pub.subscriptionLabel}` : "";
+    const balPart = pub && pub.officialQuotaRemaining !== null ? `（官方剩余 ${pub.officialQuotaRemaining} 点）` : "";
+    const poolPart = pub ? `，图片池 ${pub.imagePool.tier}级 / 视频池 ${pub.videoPool.tier}级` : "";
     return {
       ok: true,
-      message: `${meta.label} 账号健康，页面签名与会话正常（${result.cookieCount} 项 Cookie）${result.subscriptionText ?? ""}`,
-      account: updated ? doubaoStore.toPublic(updated) : null,
+      message: `${meta.label} 校验通过（${result.cookieCount} 项 Cookie）${tierPart}${balPart}${poolPart}${modelSummary}`,
+      account: pub,
     };
   } catch (error) {
     const msg = error instanceof Error ? error.message : String(error);
@@ -5599,24 +5821,111 @@ export async function probeDoubaoAccount(id: string) {
   }
 }
 
-async function acquireGenerationLease(
-  excludeIds: Set<string>,
-  preferPlatform: "auto" | "doubao" | "dola",
-  signal?: AbortSignal,
-  requireVip = false,
-): Promise<{ account: DoubaoAccountRecord; release: () => void }> {
-  // 默认优先豆包（支持签名生图与无水印原画视频）；若用户显式偏好 Dola 或豆包无可用账号时自动回退
-  const order: DoubaoPlatform[] = preferPlatform === "dola" ? ["dola", "doubao"] : ["doubao", "dola"];
-  let firstError: unknown = null;
-  for (const platform of order) {
-    try {
-      return await doubaoStore.acquireForTask(excludeIds, signal, platform, requireVip);
-    } catch (error) {
-      if (signal?.aborted) throw error;
-      if (!firstError) firstError = error;
-    }
+type ImageAttemptRunner = (
+  account: DoubaoAccountRecord,
+  params: DoubaoGenerateImageParams,
+  timeoutMs: number,
+  attemptState: { sent: boolean },
+) => Promise<DoubaoGeneratedAsset[]>;
+
+type VideoAttemptRunner = (
+  account: DoubaoAccountRecord,
+  params: DoubaoGenerateVideoParams,
+  timeoutMs: number,
+  attemptState: { sent: boolean },
+) => Promise<DoubaoGeneratedAsset>;
+
+const defaultImageAttemptRunner: ImageAttemptRunner = async (account, params, timeoutMs) =>
+  withDoubaoAccountPage(
+    account,
+    async ({ page, downloadDir }) => {
+      const refs = await materializeReferenceImages(params.images, downloadDir, account.proxy, params.signal);
+      return account.platform === "dola"
+        ? runDolaImageOnPage(page, account, params, refs, timeoutMs)
+        : runDoubaoImageOnPage(page, account, params, refs, timeoutMs);
+    },
+    params.signal,
+  );
+
+const defaultVideoAttemptRunner: VideoAttemptRunner = async (account, params, timeoutMs, attemptState) =>
+  withDoubaoAccountPage(
+    account,
+    async ({ page, downloadDir }) => {
+      const refs = await materializeReferenceImages(params.images, downloadDir, account.proxy, params.signal);
+      return account.platform === "dola"
+        ? runDolaVideoOnPage(page, account, { ...params, attemptState }, refs, timeoutMs, downloadDir)
+        : runDoubaoVideoOnPage(page, account, { ...params, attemptState }, refs, timeoutMs, downloadDir);
+    },
+    params.signal,
+  );
+
+let activeImageAttemptRunner: ImageAttemptRunner = defaultImageAttemptRunner;
+let activeVideoAttemptRunner: VideoAttemptRunner = defaultVideoAttemptRunner;
+
+/** 仅用于自动化测试：注入模拟单账号生成执行器，无需启动真实浏览器即可验证完整故障转移与分级链路。 */
+export function setDoubaoAttemptRunnersForTest(
+  runners: { image?: ImageAttemptRunner; video?: VideoAttemptRunner } | null,
+): void {
+  activeImageAttemptRunner = runners?.image ?? defaultImageAttemptRunner;
+  activeVideoAttemptRunner = runners?.video ?? defaultVideoAttemptRunner;
+}
+
+function summarizeFailureReason(rawMessage: string, kind: DoubaoFailureKind): string {
+  const cleaned = rawMessage.replace(/\s+/g, " ").trim();
+  if (kind === "quota") return cleaned.slice(0, 60) || "今日额度已耗尽";
+  if (kind === "captcha") return "触发人机验证";
+  if (kind === "logged_out") return "登录态已失效";
+  if (kind === "rate_limit") return "请求过于频繁";
+  if (kind === "subscription_required") return "该账号未解锁此会员模型";
+  if (/Chromium|意外退出|Browser|WebSocket/i.test(cleaned)) return cleaned.slice(0, 60);
+  if (/超时|timeout/i.test(cleaned)) return "生成等待超时";
+  return cleaned.slice(0, 60) || "平台返回异常";
+}
+
+function emitFailoverNotice(
+  params: { onProgress?: (progress: ProviderProgress) => void },
+  account: DoubaoAccountRecord,
+  pool: DoubaoPoolKind,
+  kind: DoubaoFailureKind,
+  shortReason: string,
+): void {
+  const poolLabel = pool === "image" ? "图片" : "视频";
+  if (kind === "quota") {
+    const message = `账号「${account.label}」今日${poolLabel}额度已耗尽（已降为 C 级），正在自动切换其他可用账号继续生成…`;
+    params.onProgress?.({
+      stage: "queued",
+      percent: 10,
+      message,
+      notice: {
+        id: `quota-${account.id}-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+        type: "warning",
+        title: "账号额度耗尽，已自动切换账号",
+        message,
+      },
+    });
+    return;
   }
-  throw firstError ?? new Error("当前没有可用的豆包 / Dola 账号，请在「设置 → 豆包 / Dola 账号」中登录");
+
+  const message = `账号「${account.label}」生成失败（原因：${shortReason}），已自动切换其他可用账号继续任务…`;
+  params.onProgress?.({
+    stage: "queued",
+    percent: 10,
+    message,
+    notice: {
+      id: `fail-${account.id}-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+      type: "warning",
+      title: "账号生成失败，已自动切换账号",
+      message,
+    },
+  });
+}
+
+function buildExhaustedError(pool: DoubaoPoolKind, attemptErrors: string[], acquireErr?: unknown): Error {
+  const poolLabel = pool === "image" ? "图片" : "视频";
+  const detail = attemptErrors.length ? `已尝试账号均失败：${attemptErrors.join("；")}。` : "";
+  const extra = acquireErr instanceof Error ? acquireErr.message : "";
+  const msg = `${detail}${extra || `当前所有可用账号的${poolLabel}池均已达到 C 级或暂不可用，将于次日北京时间 00:00 自动重置回 A 级。`}`;
+  return new Error(msg);
 }
 
 export async function generateDoubaoImage(params: DoubaoGenerateImageParams): Promise<DoubaoGeneratedAsset[]> {
@@ -5625,23 +5934,41 @@ export async function generateDoubaoImage(params: DoubaoGenerateImageParams): Pr
 
   const config = await doubaoStore.getConfig();
   const timeoutMs = config.imageTimeoutSec * 1000;
-  const excludeIds = new Set<string>();
-  let lastError: Error | null = null;
+  const modelKey = params.modelId || params.model;
+  const req = resolveModelPlatformRequirement(modelKey);
+  const targetPlatform: DoubaoPlatform | undefined = params.platform ?? req.platform;
+  const requireVip = targetPlatform === "dola" ? false : req.requireVip;
+  const enabledCount = await doubaoStore.getEnabledCount(targetPlatform);
+  const maxAttempts = Math.max(8, enabledCount + 2);
 
-  for (let attempt = 0; attempt < 6; attempt++) {
+  const excludeIds = new Set<string>();
+  const attemptErrors: string[] = [];
+
+  for (let attempt = 0; attempt < maxAttempts; attempt++) {
     params.signal?.throwIfAborted();
-    // 主提示词一旦点击发送，之后任何等待/解析/下载失败都不能换号重提，避免重复接单扣费。
     const sendAttempt = { sent: false };
     params.onProgress?.({
       stage: "queued",
       percent: 8,
-      message: attempt > 0 ? "正在切换可用豆包 / Dola 账号重试…" : "正在排队分配豆包账号…",
+      message:
+        attempt > 0
+          ? "正在切换其他可用豆包 / Dola 账号继续生图…"
+          : requireVip
+            ? "正在分配豆包付费订阅账号…"
+            : "正在排队分配可用生图账号…",
     });
+
     let lease: { account: DoubaoAccountRecord; release: () => void };
     try {
-      lease = await acquireGenerationLease(excludeIds, config.preferPlatform, params.signal);
+      lease = await doubaoStore.acquireForTask(excludeIds, params.signal, {
+        pool: "image",
+        platform: targetPlatform,
+        requireVip,
+        model: modelKey,
+      });
     } catch (error) {
-      if (lastError) throw lastError;
+      if (params.signal?.aborted) throw error;
+      if (attemptErrors.length > 0) throw buildExhaustedError("image", attemptErrors, error);
       throw error;
     }
 
@@ -5649,31 +5976,32 @@ export async function generateDoubaoImage(params: DoubaoGenerateImageParams): Pr
     excludeIds.add(account.id);
 
     try {
-      const assets = await withDoubaoAccountPage(
-        account,
-        async ({ page, downloadDir }) => {
-          const refs = await materializeReferenceImages(params.images, downloadDir, account.proxy, params.signal);
-          return account.platform === "dola"
-            ? runDolaImageOnPage(page, account, params, refs, timeoutMs)
-            : runDoubaoImageOnPage(page, account, params, refs, timeoutMs);
-        },
-        params.signal,
-      );
-      await doubaoStore.markOk(account.id, { incrementCalls: true });
+      const assets = await activeImageAttemptRunner(account, params, timeoutMs, sendAttempt);
+      const points = calcImageQuotaPoints(account.platform, modelKey);
+      await doubaoStore.recordPoolUsage(account.id, "image", points);
+      if (isCreativeVipTier(account.subscriptionTier)) {
+        void refreshDoubaoAccountEntitlement(account.id).catch(() => null);
+      }
       return assets;
     } catch (error) {
       if (params.signal?.aborted) throw error;
       const err = error instanceof Error ? error : new Error(String(error));
-      lastError = err;
       const kind = classifyDoubaoFailure(err.message);
-      await doubaoStore.markFailure(account.id, kind, err.message);
-      // 自动故障转移到池中下一个健康账号
+      const shortReason = summarizeFailureReason(err.message, kind);
+      attemptErrors.push(`${account.label}（${shortReason}）`);
+
+      if (kind === "quota") {
+        await doubaoStore.markPoolExhausted(account.id, "image", err.message, modelKey);
+      } else {
+        await doubaoStore.markFailure(account.id, kind, err.message, { pool: "image", model: modelKey });
+      }
+      emitFailoverNotice(params, account, "image", kind, shortReason);
     } finally {
       release();
     }
   }
 
-  throw lastError ?? new Error("豆包 / Dola 生成图片失败");
+  throw buildExhaustedError("image", attemptErrors);
 }
 
 export async function generateDoubaoVideo(params: DoubaoGenerateVideoParams): Promise<DoubaoGeneratedAsset> {
@@ -5682,25 +6010,41 @@ export async function generateDoubaoVideo(params: DoubaoGenerateVideoParams): Pr
 
   const config = await doubaoStore.getConfig();
   const timeoutMs = config.videoTimeoutSec * 1000;
-  const excludeIds = new Set<string>();
-  let lastError: Error | null = null;
-  // 订阅分层：会员模型（Seedance 2.5 / 2.5 Flash / 2.0）只派给已标记 VIP 的账号，免费账号不参与。
-  const requireVip = isDoubaoVipModel(params.model);
+  const modelKey = params.modelId || params.model;
+  const req = resolveModelPlatformRequirement(modelKey, params.duration);
+  const targetPlatform: DoubaoPlatform | undefined = params.platform ?? req.platform;
+  const requireVip = targetPlatform === "dola" ? false : req.requireVip;
+  const enabledCount = await doubaoStore.getEnabledCount(targetPlatform);
+  const maxAttempts = Math.max(8, enabledCount + 2);
 
-  for (let attempt = 0; attempt < 6; attempt++) {
+  const excludeIds = new Set<string>();
+  const attemptErrors: string[] = [];
+
+  for (let attempt = 0; attempt < maxAttempts; attempt++) {
     params.signal?.throwIfAborted();
-    // 主提示词一旦点击发送，之后任何等待/解析/下载失败都不能换号重提，避免重复接单扣费。
     const sendAttempt = { sent: false };
     params.onProgress?.({
       stage: "queued",
       percent: 8,
-      message: attempt > 0 ? "正在切换可用豆包 / Dola 账号重试…" : requireVip ? "正在分配订阅（VIP）账号…" : "正在排队分配豆包账号…",
+      message:
+        attempt > 0
+          ? "正在切换其他可用豆包 / Dola 账号继续生成视频…"
+          : requireVip
+            ? "正在分配豆包付费订阅账号…"
+            : "正在排队分配可用生视频账号…",
     });
+
     let lease: { account: DoubaoAccountRecord; release: () => void };
     try {
-      lease = await acquireGenerationLease(excludeIds, config.preferPlatform, params.signal, requireVip);
+      lease = await doubaoStore.acquireForTask(excludeIds, params.signal, {
+        pool: "video",
+        platform: targetPlatform,
+        requireVip,
+        model: modelKey,
+      });
     } catch (error) {
-      if (lastError) throw lastError;
+      if (params.signal?.aborted) throw error;
+      if (attemptErrors.length > 0) throw buildExhaustedError("video", attemptErrors, error);
       throw error;
     }
 
@@ -5708,38 +6052,51 @@ export async function generateDoubaoVideo(params: DoubaoGenerateVideoParams): Pr
     excludeIds.add(account.id);
 
     try {
-      const asset = await withDoubaoAccountPage(
-        account,
-        async ({ page, downloadDir }) => {
-          const refs = await materializeReferenceImages(params.images, downloadDir, account.proxy, params.signal);
-          return account.platform === "dola"
-            ? runDolaVideoOnPage(page, account, { ...params, attemptState: sendAttempt }, refs, timeoutMs, downloadDir)
-            : runDoubaoVideoOnPage(page, account, { ...params, attemptState: sendAttempt }, refs, timeoutMs, downloadDir);
-        },
-        params.signal,
-      );
-      await doubaoStore.markOk(account.id, { incrementCalls: true });
+      const asset = await activeVideoAttemptRunner(account, params, timeoutMs, sendAttempt);
+      const points = calcVideoQuotaPoints(account.platform, modelKey, params.duration ?? 5, params.resolution ?? "720p");
+      await doubaoStore.recordPoolUsage(account.id, "video", points);
+      if (isCreativeVipTier(account.subscriptionTier)) {
+        void refreshDoubaoAccountEntitlement(account.id).catch(() => null);
+      }
       return asset;
     } catch (error) {
       if (params.signal?.aborted) throw error;
       const err = error instanceof Error ? error : new Error(String(error));
-      lastError = err;
-      // 豆包从未返回失败提示（仍在排队/渲染/已完成但暂未取回）：不算失败，不标记账号异常、不换号重提
+
       if (isDoubaoPendingFailure(err)) {
-        params.onProgress?.({ stage: "generating", percent: 35, message: "豆包仍在生成中，任务未失败，请勿重复提交" });
-        throw err;
+        const points = calcVideoQuotaPoints(account.platform, modelKey, params.duration ?? 5, params.resolution ?? "720p");
+        await doubaoStore.recordPoolUsage(account.id, "video", points);
+        const switchMsg = `账号「${account.label}」的视频仍在平台生成中但未能及时取回（可在该账号历史记录中查看），已自动切换其他可用账号重新生成…`;
+        attemptErrors.push(`${account.label}（等待结果超时，平台仍在生成中）`);
+        params.onProgress?.({
+          stage: "queued",
+          percent: 10,
+          message: switchMsg,
+          notice: {
+            id: `pending-${account.id}-${Date.now()}`,
+            type: "warning",
+            title: "账号等待结果超时，已自动切换账号",
+            message: switchMsg,
+          },
+        });
+        continue;
       }
+
       const kind = classifyDoubaoFailure(err.message);
-      await doubaoStore.markFailure(account.id, kind, err.message);
-      // 主提示词已发送：结果未知（可能已接单扣费），绝不允许换号重提，直接把错误抛给调用方。
-      if (sendAttempt.sent) {
-        params.onProgress?.({ stage: "generating", percent: 35, message: "提示词已提交，等待结果时出现问题，请勿重复提交，先核对账号任务" });
-        throw Object.assign(new Error(`已提交豆包生成但未取回结果（${err.message.slice(0, 120)}）。请先到豆包账号核对任务后再决定是否重新生成`), { cause: err });
+      const shortReason = summarizeFailureReason(err.message, kind);
+      attemptErrors.push(`${account.label}（${shortReason}）`);
+
+      if (kind === "quota") {
+        await doubaoStore.markPoolExhausted(account.id, "video", err.message, modelKey);
+      } else {
+        await doubaoStore.markFailure(account.id, kind, err.message, { pool: "video", model: modelKey });
       }
+      // 无论主提示词是否已发送（含额度耗尽/人机验证/登录失效/浏览器意外退出等），均通知用户并自动切换其他账号继续任务
+      emitFailoverNotice(params, account, "video", kind, shortReason);
     } finally {
       release();
     }
   }
 
-  throw lastError ?? new Error("豆包 / Dola 生成视频失败");
+  throw buildExhaustedError("video", attemptErrors);
 }

@@ -35,7 +35,12 @@ export default Router().put(
     u.mcpControl.assertAppRequest(req);
     if (u.multiTenant.isEnabled()) throw Object.assign(new Error("多租户模式下不支持本地豆包 / Dola 账号管理"), { status: 403 });
     const { id, ...patch } = req.body;
-    const updated = await u.doubao.doubaoStore.updateAccount(id, patch);
+    let updated = await u.doubao.doubaoStore.updateAccount(id, patch);
+    if (typeof patch.rawCookies === "string" && patch.rawCookies.trim()) {
+      await u.doubao.refreshDoubaoAccountEntitlement(id).catch(() => null);
+      const refreshed = await u.doubao.doubaoStore.getAccount(id);
+      if (refreshed) updated = u.doubao.doubaoStore.toPublic(refreshed);
+    }
     res.json(success(updated, "豆包 / Dola 账号已更新"));
   },
 );

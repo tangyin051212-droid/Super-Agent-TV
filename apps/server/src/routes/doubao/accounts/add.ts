@@ -39,6 +39,18 @@ export default Router().post(
       batch: req.body.batch,
       localStorage: req.body.localStorage,
     });
+    // 导入后自动快速探测订阅档位与实时余额（单号等待，批量后台刷新避免阻塞）
+    if (result.added.length === 1 && result.added[0]) {
+      const id = result.added[0].id;
+      await u.doubao.refreshDoubaoAccountEntitlement(id).catch(() => null);
+      const refreshed = await u.doubao.doubaoStore.getAccount(id);
+      if (refreshed) result.added[0] = u.doubao.doubaoStore.toPublic(refreshed);
+    } else if (result.added.length > 1) {
+      const ids = result.added.map(item => item.id);
+      void (async () => {
+        for (const id of ids) await u.doubao.refreshDoubaoAccountEntitlement(id).catch(() => null);
+      })();
+    }
     res.json(success(result, `已导入 ${result.added.length} 个账号`));
   },
 );

@@ -24,22 +24,41 @@
       </div>
 
       <p class="description">
-        画布已内置 <strong>豆包（<code>doubao.com</code>）</strong> 与国际版 <strong>Dola（<code>dola.com</code>）</strong> 双平台生图、生视频引擎，不依赖外部桌面端程序。登录账号后可在画布节点中直接使用
-        <code>Seedream 4.5/4.0/3.0·豆包/dola</code> 与 <code>Seedance 2.5/2.0/2.0 Fast/2.0 Mini·豆包/dola</code> 模型，支持多账号加权轮换、冷却熔断、单账号代理与无水印原画视频自动解析。
+        画布已内置 <strong>豆包（<code>doubao.com</code>）</strong> 与国际版 <strong>Dola（<code>dola.com</code>）</strong> 双平台生图、生视频引擎，登录或重新校验时自动识别订阅档位与实时余额。图片池与视频池独立实行
+        <strong>A / B / C 三级分级调度</strong>（免费可用模型严格按 <code>免费号 A → 免费号 B → 付费号 A → 付费号 B</code> 派单，C 级当日彻底排除并于次日北京时间 00:00 自动重置回 A 级），生成遇限额或失败时自动向你提醒并切号继续任务。
       </p>
 
       <div v-if="stats" class="statsBar">
         <div class="statCard">
           <span class="statLabel">总账号（豆包 / Dola）</span>
-          <strong class="statValue">{{ stats.total }} <small class="statSub">{{ stats.doubaoCount }} / {{ stats.dolaCount }}</small></strong>
+          <strong class="statValue">
+            {{ stats.total }}
+            <small class="statSub">{{ stats.doubaoCount }} / {{ stats.dolaCount }} · VIP {{ stats.vipCount }}</small>
+          </strong>
         </div>
         <div class="statCard ok">
           <span class="statLabel">健康可用</span>
           <strong class="statValue">{{ stats.healthy }}</strong>
         </div>
-        <div class="statCard warn">
-          <span class="statLabel">冷却 / 额度满</span>
-          <strong class="statValue">{{ stats.cooling + stats.quotaExhausted }}</strong>
+        <div class="statCard">
+          <span class="statLabel">图片池 A / B / C</span>
+          <strong class="statValue tierStats">
+            <span class="tierA">{{ stats.imageTierA }}</span>
+            <span class="tierSep">/</span>
+            <span class="tierB">{{ stats.imageTierB }}</span>
+            <span class="tierSep">/</span>
+            <span class="tierC">{{ stats.imageTierC }}</span>
+          </strong>
+        </div>
+        <div class="statCard">
+          <span class="statLabel">视频池 A / B / C</span>
+          <strong class="statValue tierStats">
+            <span class="tierA">{{ stats.videoTierA }}</span>
+            <span class="tierSep">/</span>
+            <span class="tierB">{{ stats.videoTierB }}</span>
+            <span class="tierSep">/</span>
+            <span class="tierC">{{ stats.videoTierC }}</span>
+          </strong>
         </div>
         <div class="statCard error">
           <span class="statLabel">需验证 / 失效</span>
@@ -117,9 +136,12 @@
               <el-tag size="small" :type="healthTagType(account)" effect="plain">
                 {{ healthTagText(account) }}
               </el-tag>
-              <el-tag v-if="account.platform === 'doubao'" size="small" :type="account.subscription === 'vip' ? 'success' : 'info'" effect="plain" class="subscriptionTag">
-                {{ account.subscription === "vip" ? "VIP 订阅" : "免费账号" }}
-              </el-tag>
+              <span class="subscriptionBadge" :class="subscriptionTierClass(account)">
+                {{ subscriptionTierLabel(account) }}
+              </span>
+              <span v-if="account.officialQuotaRemaining !== null" class="quotaBalanceTag">
+                剩余 {{ formatNumber(account.officialQuotaRemaining) }} 点
+              </span>
               <el-tag v-if="account.busy" size="small" type="warning" effect="plain">生成中</el-tag>
               <span class="cookiePreview">{{ account.cookiesPreview }}（{{ account.cookieCount }} 项）</span>
             </div>
@@ -130,19 +152,54 @@
               @change="(value) => handleToggleEnabled(account, value === true)" />
           </div>
 
+          <div class="poolStatusBar">
+            <div class="poolChip">
+              <span class="poolName">图片池</span>
+              <el-tooltip
+                :disabled="account.imagePool.tier !== 'C' || !account.imagePool.exhaustedReason"
+                :content="account.imagePool.exhaustedReason || '今日图片额度已耗尽，次日北京时间 00:00 自动重置回 A 级'"
+                placement="top">
+                <el-tag size="small" :type="poolTierTagType(account.imagePool.tier)" effect="light">
+                  {{ poolTierLabel(account.imagePool.tier) }}
+                </el-tag>
+              </el-tooltip>
+              <span class="poolDetail">
+                今日 {{ formatPoints(account.imagePool.usedPoints) }}/{{ account.imagePool.bPointThreshold }} 点 ·
+                {{ account.imagePool.usedCount }}/{{ account.imagePool.bCountThreshold }} 次
+              </span>
+            </div>
+
+            <div class="poolChip">
+              <span class="poolName">视频池</span>
+              <el-tooltip
+                :disabled="account.videoPool.tier !== 'C' || !account.videoPool.exhaustedReason"
+                :content="account.videoPool.exhaustedReason || '今日视频额度已耗尽，次日北京时间 00:00 自动重置回 A 级'"
+                placement="top">
+                <el-tag size="small" :type="poolTierTagType(account.videoPool.tier)" effect="light">
+                  {{ poolTierLabel(account.videoPool.tier) }}
+                </el-tag>
+              </el-tooltip>
+              <span class="poolDetail">
+                今日 {{ formatPoints(account.videoPool.usedPoints) }}/{{ account.videoPool.bPointThreshold }} 点 ·
+                {{ account.videoPool.usedCount }}/{{ account.videoPool.bCountThreshold }} 次
+              </span>
+            </div>
+          </div>
+
           <div class="accountMetaGrid">
-            <div v-if="account.platform === 'doubao'" class="metaItem subscriptionItem">
-              <span class="metaLabel">订阅分层</span>
+            <div class="metaItem subscriptionItem">
+              <span class="metaLabel">订阅档位（自动识别）</span>
               <span class="metaValue">
-                <el-switch
-                  :modelValue="account.subscription === 'vip'"
-                  :loading="isAccountBusy(account.id, 'subscription')"
-                  :disabled="account.platform !== 'doubao'"
-                  activeText="VIP"
-                  inactiveText="免费"
-                  aria-label="标记该豆包账号为 VIP 订阅账号"
-                  @change="(value) => handleToggleSubscription(account, value === true)" />
-                <small class="metaTag">{{ account.subscriptionDetectedAt ? `识别于 ${formatTime(account.subscriptionDetectedAt)}` : "订阅模型只派发给 VIP 账号" }}</small>
+                <el-button
+                  size="small"
+                  :icon="IconRefresh"
+                  :loading="isAccountBusy(account.id, 'test')"
+                  @click="handleTestAccount(account)">
+                  重新校验
+                </el-button>
+                <small class="metaTag">
+                  {{ account.subscriptionDetectedAt ? `校验于 ${formatTime(account.subscriptionDetectedAt)}` : "登录后自动识别" }}
+                </small>
               </span>
             </div>
 
@@ -164,7 +221,7 @@
             </div>
 
             <div class="metaItem">
-              <span class="metaLabel">状态检测</span>
+              <span class="metaLabel">最近检测</span>
               <span class="metaValue">
                 <template v-if="account.lastCheckedAt">{{ formatTime(account.lastCheckedAt) }}</template>
                 <span v-else class="muted">未检测</span>
@@ -177,9 +234,6 @@
           <el-alert v-if="account.lastError" :title="account.lastError" type="error" :closable="false" showIcon class="accountError" />
 
           <div class="accountActions">
-            <el-button size="small" :icon="IconPlayerPlay" :loading="isAccountBusy(account.id, 'test')" @click="handleTestAccount(account)">
-              检测
-            </el-button>
             <el-button
               v-if="account.health === 'captcha'"
               size="small"
@@ -200,12 +254,12 @@
               {{ account.health === "logged_out" ? "重新登录" : "打开账号会话" }}
             </el-button>
             <el-button
-              v-if="account.health !== 'healthy' && account.health !== 'unknown'"
+              v-if="needsPoolOrHealthReset(account)"
               size="small"
               :icon="IconRotateClockwise"
               :loading="isAccountBusy(account.id, 'reset')"
               @click="handleClearCooldown(account)">
-              重置状态
+              恢复 A 级
             </el-button>
             <el-button size="small" :icon="IconCookie" @click="openEditDialog(account, true)">更新 Cookie</el-button>
             <el-button size="small" :icon="IconNetwork" @click="openProxyDialog(account)">代理</el-button>
@@ -584,7 +638,6 @@ import {
   IconCookie,
   IconEdit,
   IconNetwork,
-  IconPlayerPlay,
   IconRefresh,
   IconRotateClockwise,
   IconShieldCheck,
@@ -610,6 +663,7 @@ import {
   type DoubaoInteractiveSessionState,
   type DoubaoPlatform,
   type DoubaoPublicAccount,
+  type DoubaoQuotaTier,
   type DoubaoStatusResponse,
 } from "@/api/doubao";
 
@@ -801,6 +855,70 @@ function healthTagText(account: DoubaoPublicAccount) {
     default:
       return "未检测";
   }
+}
+
+function subscriptionTierLabel(account: DoubaoPublicAccount) {
+  if (account.subscriptionLabel) return account.subscriptionLabel;
+  switch (account.subscriptionTier) {
+    case "pro":
+      return "高级套餐";
+    case "plus":
+      return "加强套餐";
+    case "std":
+      return "标准套餐";
+    case "exp_work":
+      return "工作体验·免费创作";
+    case "dola_free":
+      return "Dola 免费档";
+    default:
+      return account.platform === "dola" ? "Dola 免费档" : "免费账号";
+  }
+}
+
+function subscriptionTierClass(account: DoubaoPublicAccount) {
+  switch (account.subscriptionTier) {
+    case "pro":
+      return "tierPro";
+    case "plus":
+      return "tierPlus";
+    case "std":
+      return "tierStd";
+    case "exp_work":
+      return "tierExpWork";
+    case "dola_free":
+      return "tierDolaFree";
+    default:
+      return account.platform === "dola" ? "tierDolaFree" : "tierFree";
+  }
+}
+
+function poolTierTagType(tier: DoubaoQuotaTier) {
+  if (tier === "A") return "success";
+  if (tier === "B") return "warning";
+  return "danger";
+}
+
+function poolTierLabel(tier: DoubaoQuotaTier) {
+  if (tier === "A") return "A级";
+  if (tier === "B") return "B级";
+  return "C级·耗尽";
+}
+
+function formatPoints(value: number) {
+  if (!Number.isFinite(value)) return "0";
+  return Number.isInteger(value) ? String(value) : String(Math.round(value * 10) / 10);
+}
+
+function formatNumber(value: number) {
+  return Number.isFinite(value) ? value.toLocaleString("zh-CN") : "0";
+}
+
+function needsPoolOrHealthReset(account: DoubaoPublicAccount) {
+  return (
+    account.imagePool.tier !== "A"
+    || account.videoPool.tier !== "A"
+    || (account.health !== "healthy" && account.health !== "unknown")
+  );
 }
 
 function formatTime(epochSec: number) {
@@ -1250,25 +1368,12 @@ async function handleToggleEnabled(account: DoubaoPublicAccount, enabled: boolea
   }
 }
 
-async function handleToggleSubscription(account: DoubaoPublicAccount, vip: boolean) {
-  accountBusyMap[account.id] = "subscription";
-  try {
-    await updateDoubaoAccount({ id: account.id, subscription: vip ? "vip" : "free" });
-    ElMessage.success(vip ? `${account.label} 已标记为 VIP 订阅账号，订阅模型将优先派发` : `${account.label} 已标记为免费账号`);
-    await refreshStatus();
-  } catch (error) {
-    ElMessage.error(errorMessage(error));
-  } finally {
-    delete accountBusyMap[account.id];
-  }
-}
-
 async function handleTestAccount(account: DoubaoPublicAccount) {
   accountBusyMap[account.id] = "test";
   try {
     const result = await testDoubaoAccount(account.id);
     if (result.ok) ElMessage.success(`${account.label}：${result.message}`);
-    else ElMessage.warning(`${account.label}：${result.message}`);
+    else ElMessage.error(`${account.label}：${result.message}`);
     await refreshStatus();
   } catch (error) {
     ElMessage.error(errorMessage(error));
@@ -1280,8 +1385,8 @@ async function handleTestAccount(account: DoubaoPublicAccount) {
 async function handleClearCooldown(account: DoubaoPublicAccount) {
   accountBusyMap[account.id] = "reset";
   try {
-    await clearDoubaoAccountCooldown(account.id);
-    ElMessage.success(`${account.label} 已恢复可用状态`);
+    await clearDoubaoAccountCooldown(account.id, "all");
+    ElMessage.success(`${account.label} 已恢复 A 级与可用状态`);
     await refreshStatus();
   } catch (error) {
     ElMessage.error(errorMessage(error));
@@ -1457,6 +1562,31 @@ onBeforeUnmount(() => {
     &.warn .statValue {
       color: var(--el-color-warning);
     }
+
+    .tierStats {
+      display: inline-flex;
+      align-items: baseline;
+      gap: 3px;
+      font-variant-numeric: tabular-nums;
+
+      .tierA {
+        color: var(--el-color-success);
+      }
+
+      .tierB {
+        color: var(--el-color-warning);
+      }
+
+      .tierC {
+        color: var(--el-color-danger);
+      }
+
+      .tierSep {
+        font-size: 13px;
+        font-weight: 400;
+        color: var(--el-text-color-placeholder);
+      }
+    }
   }
 
   .sessionBanner {
@@ -1607,7 +1737,91 @@ onBeforeUnmount(() => {
       font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
     }
 
-    .subscriptionTag { flex-shrink: 0; }
+    .subscriptionBadge {
+      display: inline-flex;
+      align-items: center;
+      height: 22px;
+      padding: 0 8px;
+      border-radius: 4px;
+      font-size: 11px;
+      font-weight: 600;
+      line-height: 1;
+      flex-shrink: 0;
+      border: 1px solid transparent;
+
+      &.tierPro {
+        color: #9a6700;
+        background: #fff8db;
+        border-color: #f3d27a;
+      }
+
+      &.tierPlus {
+        color: #6b21a8;
+        background: #f3e8ff;
+        border-color: #d8b4fe;
+      }
+
+      &.tierStd {
+        color: #1d4ed8;
+        background: #dbeafe;
+        border-color: #93c5fd;
+      }
+
+      &.tierExpWork {
+        color: #9a3412;
+        background: #f5f0eb;
+        border-color: #e7c9b0;
+      }
+
+      &.tierFree,
+      &.tierDolaFree {
+        color: var(--el-text-color-secondary);
+        background: var(--el-fill-color-light);
+        border-color: var(--el-border-color);
+      }
+    }
+
+    .quotaBalanceTag {
+      display: inline-flex;
+      align-items: center;
+      height: 22px;
+      padding: 0 7px;
+      border-radius: 4px;
+      font-size: 11px;
+      font-variant-numeric: tabular-nums;
+      color: var(--el-color-primary);
+      background: var(--el-color-primary-light-9);
+      border: 1px solid var(--el-color-primary-light-7);
+    }
+
+    .poolStatusBar {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px 16px;
+      padding: 7px 10px;
+      border-radius: var(--el-border-radius-small);
+      border: 1px solid var(--el-border-color-extra-light);
+      background: var(--el-fill-color-blank);
+    }
+
+    .poolChip {
+      display: inline-flex;
+      align-items: center;
+      flex-wrap: wrap;
+      gap: 6px;
+      font-size: 12px;
+
+      .poolName {
+        font-weight: 600;
+        color: var(--el-text-color-regular);
+      }
+
+      .poolDetail {
+        color: var(--el-text-color-secondary);
+        font-size: 11px;
+        font-variant-numeric: tabular-nums;
+      }
+    }
 
     .accountMetaGrid {
       display: grid;

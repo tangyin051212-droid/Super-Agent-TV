@@ -1,6 +1,8 @@
 import { spawn } from "node:child_process";
 import { tmpdir } from "node:os";
-import { join } from "node:path";import { mkdir, mkdtemp, open, readFile, rm } from "@toonflow/file";
+import { dirname, join } from "node:path";
+import { existsSync } from "node:fs";
+import { mkdir, mkdtemp, open, readFile, rm } from "@toonflow/file";
 import conf from "@/utils/conf";
 import { safeFetch } from "@/utils/media/safeFetch";
 import { prepareWorkspaceFfmpeg } from "@/utils/ffmpeg";
@@ -22,9 +24,12 @@ export type TtsSettings = {
   autoStart: boolean;
 };
 
-/** 项目内的 Breeze-TTS-2 运行目录（data/model/breeze-tts-2）。 */
-function bundledTtsRoot() {
-  return join(conf.path, "..", "model", "breeze-tts-2");
+/**
+ * 项目内的 Breeze-TTS-2 运行目录（`<数据目录>/model/breeze-tts-2`）。
+ * ACT: 必须与本地模型目录 `dirname(conf.path)/model` 同源，禁止落到数据目录之外。
+ */
+export function bundledTtsRoot() {
+  return join(dirname(conf.path), "model", "breeze-tts-2");
 }
 
 const defaults: TtsSettings = {
@@ -43,6 +48,31 @@ function bundledDefaults(): TtsSettings {
     modelPath: join(root, "models", "breeze-tts-2-q8_0.gguf"),
     voicesDir: join(root, "voices"),
   };
+}
+
+/** 运行所需文件是否齐备（可执行文件 + 动态库 + 模型）。缺失时绝不 spawn，避免未监听 error 事件拖垮宿主进程。 */
+export function ttsFilesReady(settings: TtsSettings = getTtsSettings()) {
+  const missing: string[] = [];
+  if (!existsSync(settings.serverPath)) missing.push(settings.serverPath);
+  if (process.platform === "win32") {
+    const dllPath = join(dirname(settings.serverPath), "libbreeze.dll");
+    if (!existsSync(dllPath)) missing.push(dllPath);
+  }
+  if (!existsSync(settings.modelPath)) missing.push(settings.modelPath);
+  return { ready: missing.length === 0, missing };
+}
+
+/** 缺失运行文件时抛出的可识别错误：前端据此提示下载模型，而不是报「生成失败」。 */
+export function ttsModelMissingError(missing: string[]) {
+  return Object.assign(
+    new Error("本地语音模型尚未安装，请先点击音频节点下方的「下载模型」按钮完成安装后再生成"),
+    { code: "TTS_MODEL_MISSING", status: 424, missing },
+  );
+}
+
+/** 判断错误是否为「模型未安装」，供路由降级为可引导状态而非 500。 */
+export function isTtsModelMissing(error: unknown): boolean {
+  return Boolean(error) && typeof error === "object" && (error as { code?: unknown }).code === "TTS_MODEL_MISSING";
 }
 
 /** 已废弃的外部路径（`D:\AI\tts`）在项目内已有副本，读取时静默替换，避免依赖外部目录。 */
@@ -106,6 +136,9 @@ export async function ensureTtsServer(signal?: AbortSignal): Promise<void> {
   if (health?.status === "ok") return;
   if (starting) return starting;
   const { autoStart, serverPath, modelPath, voicesDir, baseUrl } = getTtsSettings();
+  // ACT: 必须在 spawn 之前校验文件存在。spawn 不监听 error 事件时，缺失可执行文件会以未捕获异常终止整个宿主进程。
+  const files = ttsFilesReady({ baseUrl, serverPath, modelPath, voicesDir, autoStart });
+  if (!files.ready) throw ttsModelMissingError(files.missing);
   if (!autoStart) throw new Error("语音服务未启动，请先运行 Breeze-TTS-2 服务，或在设置中开启自动启动");
   const port = new URL(baseUrl).port || "8080";
   starting = (async () => {
@@ -116,10 +149,27 @@ export async function ensureTtsServer(signal?: AbortSignal): Promise<void> {
       stdio: "ignore",
       windowsHide: true,
     });
+    // ACT: spawn 失败（权限、杀软拦截、文件被占用）或进程提前退出（缺 DLL、端口占用、模型损坏）
+    // 必须立刻转为可提示的错误，避免未捕获 error 事件崩溃或空等 180 秒。
+    let spawnError: Error | undefined;
+    let exitedCode: number | null = null;
+    child.on("error", error => { spawnError = error; });
+    child.on("exit", code => { exitedCode = code ?? -1; });
     child.unref();
     // 预热约 40 秒，按 1 秒轮询直到健康检查通过。
     for (let attempt = 0; attempt < 180; attempt++) {
       signal?.throwIfAborted();
+      if (spawnError) {
+        throw Object.assign(new Error(`语音服务启动失败：${spawnError.message}`), { code: "TTS_SPAWN_FAILED", status: 500, cause: spawnError });
+      }
+      if (exitedCode !== null) {
+        // 可能是已有实例占用了端口，先做一次健康检查确认
+        if (await ttsHealth(signal)) return;
+        throw Object.assign(
+          new Error(`语音服务启动后意外退出（exitCode=${exitedCode}），请检查端口 ${port} 是否被占用或重新下载模型`),
+          { code: "TTS_EXITED_EARLY", status: 500, exitCode: exitedCode },
+        );
+      }
       await new Promise(resolve => setTimeout(resolve, 1000));
       if (await ttsHealth(signal)) return;
     }
@@ -324,10 +374,14 @@ export async function writeTtsWav(path: string, result: TtsSpeakResult) {
 /** 读取模型与可执行文件是否就绪，供设置页展示。 */
 export async function ttsStatus(signal?: AbortSignal) {
   const settings = getTtsSettings();
+  const files = ttsFilesReady(settings);
   const health = await ttsHealth(signal);
   return {
     settings,
     running: health?.status === "ok",
     sampleRate: health?.sample_rate,
+    // ACT: 前端据此区分「未安装模型」与「已安装但服务未启动」，不再在节点挂载时强制拉起服务。
+    modelInstalled: files.ready,
+    missingFiles: files.missing,
   };
 }

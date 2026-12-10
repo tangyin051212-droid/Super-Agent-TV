@@ -31,28 +31,34 @@
     </template>
 
     <article ref="pageBody" class="releasePage" tabindex="0" aria-label="更新内容">
-      <section v-for="category in updateSteps" :key="category.title" class="releaseCategory">
-        <h3>{{ translate(category.title) }}</h3>
-        <section v-for="section in category.sections" :key="section.title ?? category.title" class="releaseSection">
-          <h4 v-if="section.title">{{ translate(section.title) }}</h4>
-          <template v-if="section.showMediaCatalog">
-            <releaseToolList />
-            <frameRatePreview class="releaseVisual" />
-          </template>
-          <ul class="noteList">
-            <li v-for="note in section.notes" :key="note.label">
-              <strong>{{ translate(note.label) }}</strong> <span class="noteText">
-                <template v-for="(part, index) in translate(note.text).split(commandPattern)" :key="index"><code v-if="index % 2" dir="ltr">{{ part }}</code><template v-else>{{ part }}</template></template>
-              </span>
-              <div v-if="note.preview === 'layouts'" class="releaseVisual" role="img" :aria-label="Object.values(canvasLayouts).map(layout => translate(layout.label)).join(' / ')">
-                <div inert><canvasLayoutOptions :modelValue="generalSettings.canvasLayoutMode" compact /></div>
-              </div>
-              <el-form v-else-if="note.preview === 'costReminder'" class="releaseVisual costPreview" labelPosition="left" labelWidth="auto" size="small">
-                <providerCostFields :enabled="defaultCostReminder.remindersEnabled" :amount="String(defaultCostReminder.reminderAmount)" readOnly />
-              </el-form>
-              <component v-else-if="note.preview" :is="previewComponents[note.preview]" :kind="note.preview" class="releaseVisual" />
-            </li>
-          </ul>
+      <section v-for="(release, releaseIndex) in visibleReleases" :key="release.version" class="releaseVersionBlock">
+        <div class="releaseVersionHeading">
+          <span class="releaseVersionTag" dir="ltr">v{{ release.version }}</span>
+          <span class="releaseVersionBadge">{{ releaseIndex === 0 ? "当前版本" : "上一版本" }}</span>
+        </div>
+        <section v-for="category in release.categories" :key="`${release.version}-${category.title}`" class="releaseCategory">
+          <h3>{{ translate(category.title) }}</h3>
+          <section v-for="section in category.sections" :key="section.title ?? category.title" class="releaseSection">
+            <h4 v-if="section.title">{{ translate(section.title) }}</h4>
+            <template v-if="section.showMediaCatalog">
+              <releaseToolList />
+              <frameRatePreview class="releaseVisual" />
+            </template>
+            <ul class="noteList">
+              <li v-for="note in section.notes" :key="note.label">
+                <strong>{{ translate(note.label) }}</strong> <span class="noteText">
+                  <template v-for="(part, index) in translate(note.text).split(commandPattern)" :key="index"><code v-if="index % 2" dir="ltr">{{ part }}</code><template v-else>{{ part }}</template></template>
+                </span>
+                <div v-if="note.preview === 'layouts'" class="releaseVisual" role="img" :aria-label="Object.values(canvasLayouts).map(layout => translate(layout.label)).join(' / ')">
+                  <div inert><canvasLayoutOptions :modelValue="generalSettings.canvasLayoutMode" compact /></div>
+                </div>
+                <el-form v-else-if="note.preview === 'costReminder'" class="releaseVisual costPreview" labelPosition="left" labelWidth="auto" size="small">
+                  <providerCostFields :enabled="defaultCostReminder.remindersEnabled" :amount="String(defaultCostReminder.reminderAmount)" readOnly />
+                </el-form>
+                <component v-else-if="note.preview" :is="previewComponents[note.preview]" :kind="note.preview" class="releaseVisual" />
+              </li>
+            </ul>
+          </section>
         </section>
       </section>
     </article>
@@ -71,7 +77,7 @@ import { generalSettings, getMediaCostReminder } from "@/stores/settings";
 import canvasLayoutOptions from "@/components/canvasLayoutOptions.vue";
 import providerCostFields from "@/components/settings/panels/mediaModel/providerCostFields.vue";
 import releaseToolList from "./releaseToolList.vue";
-import { updateSteps } from "./updateNotes";
+import { getRecentVersionReleases } from "./updateNotes";
 
 const visible = defineModel<boolean>({ default: false });
 const { version, buildCode } = defineProps<{ version: string; buildCode: string }>();
@@ -90,6 +96,7 @@ const previewComponents = {
 };
 const defaultCostReminder = getMediaCostReminder();
 const commandPattern = /(\/(?:plan|goal|compact|timer|automations)\b)/g;
+const visibleReleases = computed(() => getRecentVersionReleases(version));
 
 const buildTiles = computed(() => {
   // ACT: 构建码仅用于生成稳定的装饰图案，不作为完整性校验。
@@ -199,6 +206,33 @@ function dismiss() {
       font-size: 13px;
       line-height: 1.8;
       &:focus-visible { outline: 2px solid var(--el-color-primary); outline-offset: -2px; }
+      .releaseVersionBlock {
+        & + .releaseVersionBlock {
+          margin-top: 24px;
+          padding-top: 20px;
+          border-top: 1px solid var(--el-border-color-lighter);
+        }
+        .releaseVersionHeading {
+          display: flex;
+          align-items: center;
+          gap: 8px;
+          margin-bottom: 12px;
+          .releaseVersionTag {
+            color: var(--el-text-color-primary);
+            font-size: 16px;
+            font-weight: 700;
+          }
+          .releaseVersionBadge {
+            padding: 1px 8px;
+            border-radius: 999px;
+            background: var(--el-color-primary-light-9);
+            color: var(--el-color-primary);
+            font-size: 12px;
+            font-weight: 500;
+            line-height: 1.6;
+          }
+        }
+      }
       .releaseCategory {
         & + .releaseCategory { margin-top: 22px; }
         > h3 {

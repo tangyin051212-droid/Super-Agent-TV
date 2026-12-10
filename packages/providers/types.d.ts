@@ -15,6 +15,7 @@ interface ProviderModel<TRules extends readonly ProviderFormRule[] = readonly Pr
   id: string;
   label: string;
   type: ModelType;
+  legacyModelIds?: string[];
   think?: boolean;
   mode?: (ImageMode | VideoMode)[];
   associationSkills?: string;
@@ -44,6 +45,13 @@ type ProviderTaskData = { [key: string]: ProviderTaskValue };
 
 type ProviderProgressStage = "preparing" | "submitting" | "queued" | "generating" | "downloading" | "saving";
 
+interface ProviderNotice {
+  id: string;
+  type?: "warning" | "info";
+  title?: string;
+  message: string;
+}
+
 interface ProviderProgress {
   stage: ProviderProgressStage;
   /** 0–100 的完成百分比；未知时可省略，由宿主按阶段平滑展示。 */
@@ -52,6 +60,8 @@ interface ProviderProgress {
   message?: string;
   /** true 表示上游返回了精确百分比，前端直接按该数值展示。 */
   exact?: boolean;
+  /** 需要主动提醒用户的运行中事件（如账号额度耗尽降为 C 级或生成失败已自动切号重试）。 */
+  notice?: ProviderNotice;
 }
 
 interface ProviderContext<TConfig = Record<string, unknown>> {
@@ -138,6 +148,8 @@ interface ProviderMuseTools {
 interface ProviderDoubaoTools {
   generateImage(params: {
     model: string;
+    modelId?: string;
+    platform?: "doubao" | "dola";
     prompt: string;
     ratio?: string;
     n?: number;
@@ -145,6 +157,8 @@ interface ProviderDoubaoTools {
   }): Promise<MediaAsset[]>;
   generateVideo(params: {
     model: string;
+    modelId?: string;
+    platform?: "doubao" | "dola";
     prompt: string;
     ratio?: string;
     duration?: number;

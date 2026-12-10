@@ -2,7 +2,7 @@ import logger from "morgan";
 import express from "express";
 import cors from "cors";
 import { dirname, resolve } from "node:path";
-import { lstat, readdir, unlink } from "@toonflow/file";
+import { lstat, mkdir, readdir, readFile, unlink, writeAtomic } from "@toonflow/file";
 import type { Request, Response, NextFunction } from "express";
 import buildRoute from "@/core";
 import { errorFromCause } from "@/lib/responseFormat";
@@ -13,6 +13,37 @@ import { languageRequest, setLocaleFallback, translateError, translateMessage } 
 import { detectLocale, normalizeLocale } from "@toonflow/i18n";
 import type { ResolveModelRunner } from "@/types/localModels";
 import { configureModelRunners } from "@/utils/localModel/runners";
+
+function extractProviderVersion(source: string): string {
+  const match = /\bversion\s*:\s*["']([^"']+)["']/.exec(source);
+  return match?.[1]?.trim() ?? "";
+}
+
+/** 同步内置 doubao.ts 供应商文件：当数据目录中的版本落后或缺失时原子覆盖升级，确保旧用户的模型选项与额度估算立即生效。 */
+export async function syncBuiltinDoubaoProvider(targetProvidersDir: string, builtinProvidersDir: string): Promise<boolean> {
+  const sourcePath = resolve(builtinProvidersDir, "doubao.ts");
+  const targetPath = resolve(targetProvidersDir, "doubao.ts");
+  let sourceText: string;
+  try {
+    sourceText = await readFile(sourcePath, "utf8");
+  } catch {
+    return false;
+  }
+  const sourceVersion = extractProviderVersion(sourceText);
+  let targetVersion = "";
+  let targetExists = false;
+  try {
+    const existing = await readFile(targetPath, "utf8");
+    targetExists = true;
+    targetVersion = extractProviderVersion(existing);
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== "ENOENT") return false;
+  }
+  if (targetExists && sourceVersion && targetVersion === sourceVersion) return false;
+  await mkdir(targetProvidersDir, { recursive: true });
+  await writeAtomic(targetPath, sourceText);
+  return true;
+}
 
 export async function createApp({
   webRoot,
@@ -69,7 +100,11 @@ export async function createApp({
   // ACT: 技能、团队和内置供应商只补首次安装或缺失项，保留用户修改。
   if (dataDirectory && skillsRoot) await initializePlugins(resolve(dataDirectory, "skills"), skillsRoot);
   if (dataDirectory && agentsRoot) await initializePlugins(resolve(dataDirectory, "agents"), agentsRoot);
-  if (dataDirectory && providersRoot) await initializePlugins(resolve(dataDirectory, "providers"), providersRoot, /^[a-z][a-zA-Z0-9]*\.ts$/);
+  if (dataDirectory && providersRoot) {
+    const targetProvidersDir = resolve(dataDirectory, "providers");
+    await initializePlugins(targetProvidersDir, providersRoot, /^[a-z][a-zA-Z0-9]*\.ts$/);
+    await syncBuiltinDoubaoProvider(targetProvidersDir, providersRoot);
+  }
   const app = express();
   app.locals.appVersion = appVersion;
   // ACT: 内置身份取自当前发行包的目录，不依赖作者或安装记录；更新后的同名插件仍属于内置插件。
