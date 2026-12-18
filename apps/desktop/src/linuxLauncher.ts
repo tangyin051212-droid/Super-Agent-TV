@@ -1,6 +1,6 @@
-import { mkdir, readFile, realpath } from "@toonflow/file";
-import { file } from "@toonflow/file/bun";
-import { t } from "@toonflow/server/i18n";
+import { mkdir, readFile, realpath } from "@super-agent-tv/file";
+import { file } from "@super-agent-tv/file/bun";
+import { t } from "@super-agent-tv/server/i18n";
 import { spawn } from "node:child_process";
 import { once } from "node:events";
 import { request } from "node:http";
@@ -19,7 +19,7 @@ async function start() {
   const configured = process.env.XDG_DATA_HOME;
   const appData = configured && isAbsolute(configured) && resolve(configured) !== "/"
     ? resolve(configured) : join(homedir(), ".local/share");
-  const directory = resolve(process.env.TOONFLOW_DATA_DIR ?? join(appData, "toonflow/data"));
+  const directory = resolve(process.env.SUPER_AGENT_TV_DATA_DIR ?? join(appData, "super-agent-tv/data"));
   await mkdir(directory, { recursive: true, mode: 0o700 });
   const bin = await realpath(resolve(import.meta.dirname, "../../bin"));
 
@@ -52,7 +52,7 @@ async function start() {
     return;
   }
 
-  const childEnv: NodeJS.ProcessEnv = { ...process.env, TOONFLOW_DATA_DIR: directory };
+  const childEnv: NodeJS.ProcessEnv = { ...process.env, SUPER_AGENT_TV_DATA_DIR: directory };
   if (childEnv.WEBKIT_DISABLE_DMABUF_RENDERER === undefined) {
     // ACT: 仅对已验证的 VMware Wayland 白屏和 NVIDIA 专有驱动（含双显卡）卡死禁用 DMA-BUF；保留用户显式配置，信息不可读时沿用默认渲染。
     const vmwareWayland = childEnv.XDG_SESSION_TYPE === "wayland"
@@ -93,7 +93,7 @@ async function sendUrl(port: number, url: string) {
     const req = request(`${origin}/api/desktop/openUrl`, {
       method: "POST", signal: AbortSignal.timeout(3000),
       headers: { "Content-Type": "application/json", "Content-Length": Buffer.byteLength(body),
-        Origin: origin, "x-toonflow-desktop": "1" },
+        Origin: origin, "x-super-agent-tv-desktop": "1" },
     }, resolve);
     req.once("error", reject);
     req.end(body);
@@ -124,8 +124,8 @@ async function sendUrl(port: number, url: string) {
 }
 
 try { await start(); }
-catch (error) {
-  const message = error instanceof Error ? error.message : String(error);
+catch {
+  const message = t`无法启动应用，请检查安装状态后重试。`;
   console.error(message);
   try {
     const dialog = Bun.spawn(["zenity", "--error", "--title=Super-Agent-TV", "--no-markup", "--text", message], {

@@ -20,7 +20,7 @@
 import { ref } from "vue";
 import { ElMessage } from "element-plus";
 import { IconBrandGithub, IconLogout, IconSettings } from "@tabler/icons-vue";
-import { translate } from "@toonflow/i18n/vue";
+import { translate } from "@super-agent-tv/i18n/vue";
 import http from "@/lib/http";
 import { currentUser, publicWeb } from "@/stores/multiTenant";
 

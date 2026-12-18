@@ -6,7 +6,7 @@
       <button v-if="tracks.length" type="button" class="iconAction" :disabled="disabled || planning || drawing" aria-label="从头播放演绎" title="从头播放" @click="emit('reset')"><icon-refresh :size="15" /></button>
     </div>
     <p v-if="planning" class="panelHint" role="status">动线正在逐个加入场景</p>
-    <p v-if="message || conversion.error" class="panelHint" role="alert">{{ message || conversion.error }}</p>
+    <p v-if="message || conversion.error" class="panelHint" role="alert"><errorNotice :message="message || conversion.error" /></p>
     <section v-if="selectedObject" class="trackEditor" :aria-label="`编辑${selectedObjectName}的演绎`">
       <div class="objectHeading">
         <input v-if="selected" :key="selected.id" class="nameField" name="name" :value="inputValue('name', trackName(selected))" maxlength="160" :disabled="disabled || planning || drawing" aria-label="演绎名称" />
@@ -96,8 +96,9 @@
 </template>
 
 <script setup lang="ts">
+import errorNotice from "@super-agent-tv/node-shared/errorNotice";
 import { computed, ref, shallowRef } from "vue";
-import { translate } from "@toonflow/i18n/vue";
+import { translate } from "@super-agent-tv/i18n/vue";
 import { IconPlayerPause, IconPlayerPlay, IconSparkles, IconRoute, IconTrash, IconRefresh, IconFocusCentered, IconCheck, IconArrowBackUp, IconRepeat } from "@tabler/icons-vue";
 import { getSceneLife, sceneLifeSchema, type SceneLife, type LifeStatus } from "./lifeDocument";
 import { getPerformanceEventDuration, getPerformanceObjectIds, getPerformanceTracks, mergePerformanceTracks, type PerformanceTrack, type PerformanceEvent } from "./performanceDocument";

@@ -4,7 +4,7 @@
     :closeOnClickModal="false" :closeOnPressEscape="!saving" :showClose="!saving">
     <el-form :id="formId" class="costSettings" labelPosition="top" :disabled="saving" novalidate @submit.prevent="save">
       <providerCostFields v-model:enabled="enabled" v-model:amount="amountText" :showError="showError" />
-      <el-alert v-if="saveError" :title="saveError" type="error" :closable="false" showIcon />
+      <el-alert v-if="saveError" type="error" :closable="false" showIcon><template #title><errorNotice :message="saveError" /></template></el-alert>
     </el-form>
     <template #footer>
       <el-button :disabled="saving" @click="visible = false">取消</el-button>
@@ -14,11 +14,12 @@
 </template>
 
 <script setup lang="ts">
+import errorNotice from "@super-agent-tv/node-shared/errorNotice";
 import { computed, ref, useId } from "vue";
 import axios from "axios";
 import { ElAlert, ElButton, ElDialog, ElForm, ElMessage } from "element-plus";
 import { IconBell } from "@tabler/icons-vue";
-import { t, translate } from "@toonflow/i18n/vue";
+import { t, translate } from "@super-agent-tv/i18n/vue";
 import { getMediaCostReminder, saveMediaCostReminder } from "@/stores/settings";
 import providerCostFields from "./providerCostFields.vue";
 

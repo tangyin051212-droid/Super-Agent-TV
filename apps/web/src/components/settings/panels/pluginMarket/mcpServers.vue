@@ -4,7 +4,7 @@
       <el-text size="small" type="info">{{ localSupported ? "连接本地或远程 MCP 服务，供 Agent 调用工具。" : "连接远程 MCP 服务，供 Agent 调用工具。" }}</el-text>
       <el-button v-if="canManage" size="small" type="primary" :icon="IconPlus" :disabled="loading" @click="openEditor()">添加 MCP</el-button>
     </div>
-    <el-alert v-if="listError" class="listError" :title="listError" type="error" :closable="false" showIcon>
+    <el-alert v-if="listError" class="listError" type="error" :closable="false" showIcon><template #title><errorNotice :message="listError" /></template>
       <el-button size="small" @click="refreshKey++">重试</el-button>
     </el-alert>
     <div v-loading="loading" class="serverList" :aria-busy="loading">
@@ -15,7 +15,7 @@
         </div>
         <p v-if="canManage" class="serverAddress">{{ server.transport === "stdio" ? server.command : server.url }}</p>
         <el-text v-if="server.transport === 'stdio' && !localSupported" type="warning" size="small">当前平台不支持本地 MCP。</el-text>
-        <el-text v-else-if="server.loadError" type="danger" size="small">{{ server.loadError }}</el-text>
+        <el-text v-else-if="server.loadError" type="danger" size="small"><errorNotice :message="server.loadError" /></el-text>
         <div class="serverFooter">
           <label v-if="canManage" class="serverToggle">
             <span>{{ server.enabled ? "已启用" : "已禁用" }}</span>
@@ -142,7 +142,7 @@
             </template>
             <template v-else-if="editorError">
               <icon-alert-circle class="errorIcon" :size="16" aria-hidden="true" />
-              <span class="errorText">{{ editorError }}</span>
+              <span class="errorText"><errorNotice :message="editorError" /></span>
             </template>
             <template v-else-if="testResult">
               <icon-circle-check class="successIcon" :size="16" aria-hidden="true" />
@@ -176,8 +176,9 @@
 </template>
 
 <script setup lang="ts">
+import errorNotice from "@super-agent-tv/node-shared/errorNotice";
 import axios from "axios";
-import { t, translate } from "@toonflow/i18n/vue";
+import { t, translate } from "@super-agent-tv/i18n/vue";
 import { computed, onBeforeUnmount, ref, watch } from "vue";
 import { ElMessage } from "element-plus";
 import { IconPlus, IconFileCode, IconPackage, IconCircleCheck, IconAlertCircle, IconLoader2 } from "@tabler/icons-vue";
@@ -199,7 +200,7 @@ type McpServerConfig = {
 type TestResult = { tools: { name: string; description?: string }[]; serverName?: string };
 const { visible = true } = defineProps<{ visible?: boolean }>();
 const transportLabels = { stdio: "本地（stdio）", http: "远程（Streamable HTTP）", sse: "远程（SSE）" };
-const requestHeaders = { "x-toonflow-workspace": "1" };
+const requestHeaders = { "x-super-agent-tv-workspace": "1" };
 const servers = ref<(McpServerConfig & { id: string })[]>([]);
 const canManage = ref(false);
 const localSupported = ref(false);

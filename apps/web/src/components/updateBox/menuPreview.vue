@@ -17,10 +17,10 @@
 <script setup lang="ts">
 import { computed } from "vue";
 import "element-plus/es/components/input-number/style/css";
-import { translate } from "@toonflow/i18n/vue";
-import { imageSequenceTools } from "@toonflow/node-image/imageSequenceTools";
-import imageSequenceOptions from "@toonflow/node-image/imageSequenceOptions";
-import cascadeMenuItems from "@toonflow/node-shared/cascadeMenuItems";
+import { translate } from "@super-agent-tv/i18n/vue";
+import { imageSequenceTools } from "@super-agent-tv/node-image/imageSequenceTools";
+import imageSequenceOptions from "@super-agent-tv/node-image/imageSequenceOptions";
+import cascadeMenuItems from "@super-agent-tv/node-shared/cascadeMenuItems";
 
 const slideshow = imageSequenceTools.find(tool => tool.id === "image-slideshow")!;
 const still = imageSequenceTools.find(tool => tool.id === "image-to-video")!;

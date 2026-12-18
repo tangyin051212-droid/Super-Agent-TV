@@ -15,7 +15,7 @@ export default router.post("/", validateFields({ directory: z.string().min(1).ma
   try { await u.workspaceFile.copyWorkspaceFile(source.path, target.path); }
   catch (cause) {
     if (!(cause instanceof Error) || (cause as NodeJS.ErrnoException).code !== "ECOPYINCOMPLETE") throw cause;
-    return res.status(500).json(error(cause.message, { code: "ECOPYINCOMPLETE", partial: true, target: req.body.target }, 500));
+    return res.status(500).json(error("复制未完成，已复制的内容已保留。", { code: "ECOPYINCOMPLETE", partial: true, target: req.body.target }, 500));
   } finally { release(); }
   res.json(success());
 });

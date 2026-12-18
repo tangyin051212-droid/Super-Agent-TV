@@ -1,10 +1,10 @@
 import { computed, inject, onScopeDispose, ref, watch, type Ref } from "vue";
-import { ElNotification } from "element-plus";
+import { ElMessageBox, ElNotification } from "element-plus";
 import { useNode, useVueFlow } from "@vue-flow/core";
-import { nodeTools, z } from "@toonflow/nodes-scaffold/nodeTools";
-import { useNodePersistence, type NodePersistenceContext } from "@toonflow/nodes-scaffold/nodeDocument";
-import { findNodeModel, type NodeAudioRequest, type NodeGenerationProgress, type NodeImageRequest, type NodeMediaModel, type NodeMediaPrice, type NodeMediaPriceRequest, type NodeMediaResult, type NodeMediaTaskProgress, type NodeMediaTaskStatus, type NodeVideoRequest, type useNodeAi } from "@toonflow/nodes-scaffold/nodeAi";
-import type { NodeOutputs } from "@toonflow/nodes-scaffold/values";
+import { nodeTools, z } from "@super-agent-tv/nodes-scaffold/nodeTools";
+import { useNodePersistence, type NodePersistenceContext } from "@super-agent-tv/nodes-scaffold/nodeDocument";
+import { findNodeModel, type NodeAudioRequest, type NodeGenerationProgress, type NodeImageRequest, type NodeMediaModel, type NodeMediaPrice, type NodeMediaPriceRequest, type NodeMediaResult, type NodeMediaTaskProgress, type NodeMediaTaskStatus, type NodeVideoRequest, type useNodeAi } from "@super-agent-tv/nodes-scaffold/nodeAi";
+import type { NodeOutputs } from "@super-agent-tv/nodes-scaffold/values";
 import { showNodeError } from "./showNodeError";
 import { sumMediaPrices, type useMediaPrice } from "./useMediaPrice";
 
@@ -18,6 +18,7 @@ export type NodeGenerationTask = {
   modelId: string;
   state: "submitting" | NonNullable<NodeMediaTaskStatus["state"]>;
   resumable?: boolean;
+  reviewable?: boolean;
   providerData?: unknown;
   recoveryData?: unknown;
   applied?: boolean;
@@ -28,6 +29,7 @@ type GenerationOptions = {
   models?: Readonly<Ref<readonly NodeMediaModel[]>>;
   quote?: ReturnType<typeof useMediaPrice>;
   /** 恢复时按任务顺序传入各任务结果，返回最终应用到输出的结果。 */
+  applyRecoveredImage?: (value: { url: string; mimeType: string }) => void;
   recover?: (results: NodeMediaResult[][], tasks: NodeGenerationTask[], signal: AbortSignal) => Promise<NodeMediaResult[]>;
 };
 type MediaType = NodeGenerationTask["mediaType"];
@@ -44,12 +46,12 @@ export function useNodeGeneration(outputs: Readonly<Ref<NodeOutputs>>, cancel: (
   const { findNode } = useVueFlow();
   const getPersistence = useNodePersistence();
   const confirmMediaCost = inject<ConfirmMediaCost | undefined>("confirmMediaCost", undefined);
-  // ACT: 单任务仍保存为对象；批量任务（如多段重拍）保存为数组，整批一起成功、失败或取消。
+  // ACT: 单任务仍保存为对象；批量任务逐项保存状态，全部成功才应用输出。
   const savedData = computed(() => node.data as { mediaTask?: NodeGenerationTask | NodeGenerationTask[] });
   const savedTasks = () => [savedData.value.mediaTask ?? []].flat();
   const lifetime = new AbortController();
   const costCancelled = Symbol();
-  let execution: { controller: AbortController; context?: NodePersistenceContext; taskId?: string } | undefined;
+  let execution: { controller: AbortController; context?: NodePersistenceContext; taskId?: string; failure?: Error } | undefined;
   let recoveryController: AbortController | undefined;
   let recovering: Promise<void> | undefined;
   let attemptedTaskId = "";
@@ -119,11 +121,11 @@ export function useNodeGeneration(outputs: Readonly<Ref<NodeOutputs>>, cancel: (
     const msg = raw.message?.trim();
     // 不同供应商的同名阶段有明确语义，避免一律显示“生成中”而丢失上传、排队、取回等状态。
     if (task.providerId === "muse") {
-      if (raw.stage === "preparing" || /上传|参考素材|附件/.test(msg ?? "")) {
-        return { stage: "preparing" as const, text: "上传参考图", percent: raw.percent, indeterminate: raw.percent === undefined };
+      if (raw.stage === "preparing" || raw.stage === "submitting") {
+        return { stage: raw.stage, text: msg || (raw.stage === "preparing" ? "准备素材" : "核对平台回执"), percent: raw.percent, indeterminate: !raw.exact };
       }
-      if (raw.stage === "submitting" || /发送|输入提示词|生成指令/.test(msg ?? "")) {
-        return { stage: "submitting" as const, text: "输入提示词", percent: raw.percent, indeterminate: true };
+      if (raw.stage === "generating" && /复查|原会话|恢复查询/.test(msg ?? "")) {
+        return { stage: raw.stage, text: msg || "复查原任务", percent: raw.percent, indeterminate: true };
       }
       if (raw.stage === "downloading") {
         return { stage: "downloading" as const, text: task.mediaType === "video" ? "正在取回视频" : "正在取回图片", percent: raw.percent ?? 94, indeterminate: !raw.exact };
@@ -275,70 +277,70 @@ export function useNodeGeneration(outputs: Readonly<Ref<NodeOutputs>>, cancel: (
 
   nodeTools.register({
     name: "getGenerationStatus",
-    description: "查询节点生成或恢复状态（idle/running/succeeded/failed）、当前输出和最近一次错误。生成或恢复失败即结束任务，可直接重新生成；仅画布关闭时中断的任务会在重新打开后自动复查",
+    description: "查询节点生成或恢复状态（idle/running/succeeded/failed）、当前输出和最近一次错误。中断或提交结果未知时先按原任务 ID 复查，无法恢复时请核对平台原任务，禁止自动重复生成",
     parameters: z.strictObject({}),
     execute: getStatus,
   });
   nodeTools.register({
     name: "cancelGeneration",
-    description: "明确放弃当前任务并停止等待，允许之后重新生成；结果未知时须先核对供应商任务。cancellationRequested 表示已发出停止请求，不会删除已有输出，不能保证供应商撤销任务或费用",
+    description: "停止等待，仅取消当前节点正在提交或运行的任务。保留中断状态和已有输出，不能保证供应商撤销任务或费用。结果未知时须先核对供应商任务。",
     parameters: z.strictObject({}),
     async execute() {
-      const cancellationRequested = generating.value || needsRecovery();
-      if (cancellationRequested) await cancelGeneration();
+      const cancellationRequested = await cancelGeneration();
       return { ...getStatus(), cancellationRequested };
     },
   });
 
   function isPending(task: NodeGenerationTask) {
-    // ACT: applied 仅在成功后释放任务；替换输出不能放弃仍可能已接单的任务。
-    return task.state !== "failed" && task.state !== "cancelled" && (task.state !== "succeeded" || !task.applied);
+    return task.state === "submitting" || task.state === "running";
+  }
+
+  function canRecover(task: NodeGenerationTask) {
+    return isPending(task) || (task.state === "interrupted" && task.resumable !== false);
   }
 
   function needsRecovery() {
     const tasks = savedTasks();
-    return tasks.some(isPending) && tasks.every(task => task.state !== "failed" && task.state !== "cancelled");
+    // 整批已无法应用时仍须复查未决任务，已成功的片段不能单独触发整批复查。
+    return tasks.some(canRecover) || (tasks.every(task => task.state === "succeeded") && tasks.some(task => !task.applied));
   }
 
   function ownsTask(task: NodeGenerationTask, context: NodePersistenceContext) {
-    return task.nodeId === id && task.directory === context.directory && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(task.taskId)
+    return task.nodeId === id && task.directory === context.directory && task.canvasPath === context.canvasPath && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(task.taskId)
       && ["image", "video", "audio"].includes(task.mediaType);
-  }
-
-  // ACT: 失败即终态，节点回到可发送状态；卸载或画布已关闭时保留任务，重新打开后按 ID 复查。批量中其余未完成任务一并结束。
-  async function release() {
-    const tasks = savedTasks().filter(isPending);
-    const context = getPersistence?.();
-    if (!options || !tasks.length || !context || lifetime.signal.aborted || findNode(id) !== node) return;
-    for (const task of tasks) {
-      task.state = "failed";
-      task.resumable = false;
-    }
-    // 清理失败不覆盖原始错误，未落盘时下次打开仍按 ID 复查；归属无效或项目已移动的任务只在本节点结束，不请求服务端。
-    await Promise.all(tasks.filter(task => ownsTask(task, context)).map(task => options.ai.cancelMedia(task.directory, task.taskId).catch(() => {})));
-    await context.save().catch(() => {});
   }
 
   function checkTask(task: NodeGenerationTask, context: NodePersistenceContext) {
     lifetime.signal.throwIfAborted();
     if (task.state === "cancelled") throw new DOMException("生成已取消", "AbortError");
-    if (findNode(id) !== node || !savedTasks().some(item => item.taskId === task.taskId) || task.directory !== context.directory || getPersistence?.()?.directory !== context.directory) {
+    if (task.canvasPath !== context.canvasPath || getPersistence?.()?.canvasPath !== task.canvasPath || findNode(id) !== node || !savedTasks().some(item => item.taskId === task.taskId) || task.directory !== context.directory || getPersistence?.()?.directory !== context.directory) {
       throw new Error("节点或工作区已变化，本次任务结果不再应用");
     }
   }
 
-  function taskOptions(task: NodeGenerationTask, context: NodePersistenceContext, signal: AbortSignal) {
+  function taskOptions(task: NodeGenerationTask, context: NodePersistenceContext, signal: AbortSignal, persist = true) {
     return {
       taskId: task.taskId, nodeId: id, canvasPath: task.canvasPath,
-      isCancelled: () => task.state === "cancelled",
       async onStatus(value: NodeMediaTaskStatus) {
+        // 取消与轮询可同时返回，迟到的响应不能覆盖已记录的中断或终态。
+        if (cancelling.value && !isPending(task)) return;
         checkTask(task, context);
         if (value.nodeId && value.nodeId !== id) throw new Error("生成任务不属于当前节点");
         if (value.canvasPath && value.canvasPath !== task.canvasPath) throw new Error("生成任务的原画布归属不一致");
-        const before = JSON.stringify([task.state, task.resumable, task.providerData]);
+        const before = JSON.stringify([task.state, task.resumable, task.reviewable, task.providerData]);
         if (value.state) task.state = value.state;
         if (value.resumable !== undefined) task.resumable = value.resumable;
+        if (value.reviewable) task.reviewable = true;
+        if (value.state === "succeeded") delete task.reviewable;
         if (value.providerData !== undefined) task.providerData = value.providerData;
+        // 服务端的 result 只含固定分类。先记录首个终态，再保存画布，避免保存异常或同批中止取代原始原因。
+        const unsuccessful = value.state === "failed" || value.state === "interrupted" || value.state === "cancelled";
+        if (unsuccessful && execution && !execution.failure) {
+          const message = value.result?.message || "媒体生成失败";
+          if (value.state === "cancelled") execution.failure = new DOMException("生成已取消", "AbortError");
+          else if (value.state === "failed") execution.failure = new Error(message);
+          else execution.failure = new Error(`${message}\n${value.resumable ? "生成已中断，可按原任务复查。" : "生成已中断，无法自动恢复。重新生成前请先核对平台原任务和费用。"}`);
+        }
         if (value.progress) {
           taskProgressMap.value = { ...taskProgressMap.value, [task.taskId]: value.progress };
         } else if (value.state && value.state !== "running") {
@@ -358,26 +360,23 @@ export function useNodeGeneration(outputs: Readonly<Ref<NodeOutputs>>, cancel: (
             });
           }
         }
-        if (before !== JSON.stringify([task.state, task.resumable, task.providerData])) {
+        if (persist && before !== JSON.stringify([task.state, task.resumable, task.reviewable, task.providerData])) {
           const current = getPersistence?.();
           if (!current) throw new Error("画布已关闭，无法保存任务状态");
           await current.save(signal);
         }
-        if (task.state === "interrupted" && task.resumable === false) {
-          throw new Error([value.result?.message, "上次生成结果未知，可能已接单或扣费；重新生成前请先核对供应商任务。"].filter(Boolean).join("\n"));
-        }
+        if (unsuccessful && !cancelling.value && execution?.failure) throw execution.failure;
       },
     };
   }
 
-  /** 等待一批任务；任一失败即停止等待其余任务，由失败处理统一取消。 */
-  function waitAll<T>(items: readonly NodeGenerationTask[], signal: AbortSignal, wait: (task: NodeGenerationTask, index: number, signal: AbortSignal) => Promise<T>) {
-    const batch = new AbortController();
-    const waiting = AbortSignal.any([signal, batch.signal]);
-    return Promise.all(items.map((task, index) => wait(task, index, waiting).catch(error => {
-      batch.abort(error);
+  /** 保留首个错误，等同批其余任务分别保存状态，避免复查时被同一中断反复抢先终止。 */
+  async function waitAll<T>(pending: Promise<T>[]) {
+    try { return await Promise.all(pending); }
+    catch (error) {
+      await Promise.allSettled(pending);
       throw error;
-    })));
+    }
   }
 
   async function generate<T extends MediaType>(mediaType: T, input: GenerationRequest, signal: AbortSignal, recoveryData?: unknown) {
@@ -389,12 +388,19 @@ export function useNodeGeneration(outputs: Readonly<Ref<NodeOutputs>>, cancel: (
   async function generateBatch<T extends MediaType>(mediaType: T, items: readonly { input: GenerationRequest; recoveryData?: unknown }[], signal: AbortSignal) {
     if (!options) throw new Error("节点未提供媒体生成能力");
     if (!items.length) throw new Error("没有可提交的生成任务");
-    if (needsRecovery()) throw new Error("当前节点仍有未确认的生成任务，已结束该任务，请重新生成");
+    if (needsRecovery()) throw new Error("当前节点仍有未确认的生成任务，请按原任务 ID 复查");
     const context = execution ? execution.context : getPersistence?.();
     if (!context || items.some(item => item.input.directory !== context.directory)) throw new Error("画布尚未就绪，无法保存生成任务");
     if (!confirmMediaCost) throw new Error("费用提醒尚未就绪，请重新加载页面后再生成");
     const waitingSignal = AbortSignal.any([lifetime.signal, signal]);
     waitingSignal.throwIfAborted();
+    const previous = savedTasks().find(task => ownsTask(task, context) && task.canvasPath === context.canvasPath
+      && (task.providerId === "doubao" || task.providerId === "muse") && (task.state === "cancelled" || task.state === "interrupted" || (task.state === "failed" && task.reviewable)));
+    if (previous) {
+      const proceed = await ElMessageBox.confirm(`上一次任务 ${previous.taskId.slice(0, 8)} 已停止等待，平台可能还在生成。${previous.reviewable ? "可在「历史记录」中复查原任务。" : "尚未取得可复查的回执，请先核对平台原对话。"}重新生成可能再次消耗额度。`,
+        "是否创建新任务？", { type: "warning", confirmButtonText: "重新生成", cancelButtonText: "暂不生成", closeOnClickModal: false }).then(() => true, () => false);
+      if (!proceed || waitingSignal.aborted || !savedTasks().some(task => task.taskId === previous.taskId)) throw costCancelled;
+    }
     // 报价和提交共用同一份参数快照，包含重绘参考图、时长和供应商自定义参数。
     const requests = items.map(item => ({ ...JSON.parse(JSON.stringify(item.input)), mediaType }) as NodeMediaPriceRequest);
     const recoveries = items.map(item => item.recoveryData === undefined ? undefined : JSON.parse(JSON.stringify(item.recoveryData)));
@@ -425,19 +431,20 @@ export function useNodeGeneration(outputs: Readonly<Ref<NodeOutputs>>, cancel: (
     }
     signal.throwIfAborted();
     for (const task of tasks) checkTask(task, context);
-    return waitAll(tasks, signal, async (task, index, requestSignal) => {
+    return waitAll(tasks.map(async (task, index) => {
       const request = requests[index]!;
       const requestOptions = taskOptions(task, context, waitingSignal);
       try {
-        const result = mediaType === "image" ? await options.ai.generateImage(request as NodeImageRequest, requestSignal, requestOptions)
-          : mediaType === "video" ? await options.ai.generateVideo(request as NodeVideoRequest, requestSignal, requestOptions)
-          : await options.ai.generateAudio(request as NodeAudioRequest, requestSignal, requestOptions);
+        const result = mediaType === "image" ? await options.ai.generateImage(request as NodeImageRequest, waitingSignal, requestOptions)
+          : mediaType === "video" ? await options.ai.generateVideo(request as NodeVideoRequest, waitingSignal, requestOptions)
+          : await options.ai.generateAudio(request as NodeAudioRequest, waitingSignal, requestOptions);
         checkTask(task, context);
         signal.throwIfAborted();
         return result as Extract<NodeMediaResult, { mediaType: T }>[];
       } catch (error) {
         // 只有明确拒绝接单的响应才能释放任务；断线、超时、冲突和 5xx 仍须先按 ID 复查。
         if (task.state === "submitting" && (error as { mediaTaskRejected?: boolean })?.mediaTaskRejected === true) {
+          if (execution && error instanceof Error) execution.failure ??= error;
           task.state = "failed";
           task.resumable = false;
           const current = getPersistence?.();
@@ -445,7 +452,7 @@ export function useNodeGeneration(outputs: Readonly<Ref<NodeOutputs>>, cancel: (
         }
         throw error;
       }
-    });
+    }));
   }
 
   async function finish(signal: AbortSignal) {
@@ -482,7 +489,7 @@ export function useNodeGeneration(outputs: Readonly<Ref<NodeOutputs>>, cancel: (
         status.value = "idle";
         return;
       }
-      if (active.taskId && active.taskId === savedTasks()[0]?.taskId) await release();
+      if (execution?.failure) failure = execution.failure;
       status.value = "failed";
       const message = (failure as { response?: { data?: { message?: string } } })?.response?.data?.message;
       error.value = failure instanceof Error && failure.name === "AbortError" ? "生成已取消"
@@ -503,8 +510,11 @@ export function useNodeGeneration(outputs: Readonly<Ref<NodeOutputs>>, cancel: (
     recoveryController = new AbortController();
     const signal = AbortSignal.any([lifetime.signal, recoveryController.signal]);
     recovering = execute(async () => {
-      if (!tasks.every(task => ownsTask(task, context))) throw new Error("保存的生成任务归属无效，无法恢复，请重新生成");
-      const results = await waitAll(tasks, signal, (task, _index, waiting) => options.ai.resumeMedia(task.directory, task.taskId, waiting, taskOptions(task, context, signal)));
+      const complete = tasks.every(task => task.state === "succeeded" || canRecover(task));
+      const pending = complete ? tasks : tasks.filter(canRecover);
+      if (!pending.every(task => ownsTask(task, context))) throw new Error("保存的生成任务归属无效，请核对原任务");
+      const results = await waitAll(pending.map(async task => options.ai.resumeMedia(task.directory, task.taskId, signal, taskOptions(task, context, signal))));
+      if (!complete) throw new Error("其余任务已复查，部分任务失败、取消或无法恢复，已保留原输出，请核对平台原任务。");
       for (const task of tasks) checkTask(task, context);
       if (tasks.every(task => task.applied)) return;
       const applied = options.recover ? await options.recover(results, tasks, signal) : results[0] ?? [];
@@ -512,7 +522,8 @@ export function useNodeGeneration(outputs: Readonly<Ref<NodeOutputs>>, cancel: (
       for (const task of tasks) checkTask(task, context);
       const result = applied[0];
       if (!result || result.mediaType !== tasks[0]!.mediaType) throw new Error("生成任务未返回对应的媒体结果");
-      if (result.mediaType === "image") outputs.value.image = { dataType: "IMAGE", value: { url: result.path, mimeType: result.mimeType } };
+      if (result.mediaType === "image" && options.applyRecoveredImage) options.applyRecoveredImage({ url: result.path, mimeType: result.mimeType });
+      else if (result.mediaType === "image") outputs.value.image = { dataType: "IMAGE", value: { url: result.path, mimeType: result.mimeType } };
       else if (result.mediaType === "video") outputs.value.video = { dataType: "VIDEO", value: { url: result.path, mimeType: result.mimeType } };
       else outputs.value.audio = { dataType: "AUDIO", value: { url: result.path, mimeType: result.mimeType } };
     }).finally(() => { recovering = undefined; recoveryController = undefined; });
@@ -531,30 +542,23 @@ export function useNodeGeneration(outputs: Readonly<Ref<NodeOutputs>>, cancel: (
     if (cancelling.value) throw new Error("任务正在取消，请稍后重试");
     cancelling.value = true;
     try {
-      const tasks = savedTasks();
       const context = getPersistence?.();
-      if (options && tasks.length && needsRecovery()) {
-        if (!context) throw new Error("工作区已变化，无法取消此节点任务");
-        // ACT: 项目移动后的旧任务仅在当前节点放弃，不请求原目录的后台任务。
-        await Promise.all(tasks.filter(task => task.directory === context.directory).map(task => options.ai.cancelMedia(task.directory, task.taskId)));
-        const current = getPersistence?.();
-        if (savedTasks()[0]?.taskId === tasks[0]!.taskId && current?.directory === context.directory && findNode(id) === node) {
-          const states = tasks.map(({ state, resumable }) => ({ state, resumable }));
-          for (const task of tasks) {
-            task.state = "cancelled";
-            task.resumable = false;
-          }
-          try { if (persist) await current.save(); }
-          catch (error) {
-            tasks.forEach((task, index) => Object.assign(task, states[index]));
-            throw error;
-          }
-        }
+      const pending = savedTasks().filter(isPending);
+      if (options && pending.length) {
+        if (!context || findNode(id) !== node || lifetime.signal.aborted) throw new Error("工作区已变化，无法取消此节点任务");
+        const owned = pending.filter(task => ownsTask(task, context) && task.canvasPath === context.canvasPath);
+        if (!owned.length) throw new Error("保存的生成任务归属无效，无法取消");
+        await waitAll(owned.map(task => options.ai.cancelMedia(task.directory, task.taskId, taskOptions(task, context, lifetime.signal, persist).onStatus)));
+      } else if (!generating.value) return false;
+      if (persist && pending.some(task => task.state === "cancelled" && (task.providerId === "muse" || task.providerId === "doubao"))) {
+        ElNotification({ title: "已停止本地等待", type: "info", message: pending.some(task => task.reviewable)
+          ? "平台可能仍在生成。请在历史记录中选择「复查原任务」。" : "尚未取得可复查的回执。重新生成前请先核对平台原对话。" });
       }
       recoveryController?.abort();
       execution?.controller.abort();
       cancel();
       await recovering?.catch(() => {});
+      return true;
     } finally {
       cancelling.value = false;
     }

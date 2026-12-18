@@ -1,6 +1,6 @@
 import { $ } from "bun";
-import { chmod, copyFile, mkdir, mkdtemp, realpath, rename, rm, writeAtomic } from "@toonflow/file";
-import { file, write } from "@toonflow/file/bun";
+import { chmod, copyFile, mkdir, mkdtemp, realpath, rename, rm, writeAtomic } from "@super-agent-tv/file";
+import { file, write } from "@super-agent-tv/file/bun";
 import { dirname, join, resolve } from "node:path";
 import desktopConfig from "../../../electrobun.config";
 import prepareRuntime from "./prepareRuntime";
@@ -30,10 +30,10 @@ if (typeof archiveName !== "string" || !archiveName.startsWith(`${prefix}-`)
 
 await mkdir(stagingParent, { recursive: true });
 const stagingDir = await mkdtemp(join(stagingParent, "payload"));
-const outputName = `toonflow-${version}-linux-${process.arch}.deb`;
+const outputName = `super-agent-tv-${version}-linux-${process.arch}.deb`;
 try {
   const packageRoot = join(stagingDir, "package");
-  const appRoot = join(packageRoot, "opt/toonflow");
+  const appRoot = join(packageRoot, "opt/super-agent-tv");
   const controlDir = join(packageRoot, "DEBIAN");
   const binDir = join(packageRoot, "usr/bin");
   const desktopDir = join(packageRoot, "usr/share/applications");
@@ -87,24 +87,24 @@ try {
     await writeAtomic(join(controlDir, name), installerScript, { mode: 0o755 });
   }
 
-  await writeAtomic(join(binDir, "toonflow"), [
+  await writeAtomic(join(binDir, "super-agent-tv"), [
     "#!/bin/sh",
-    "export TOONFLOW_INSTALL_METHOD=deb",
-    'exec /opt/toonflow/bin/bun /opt/toonflow/Resources/app/linuxLauncher.js "$@"',
+    "export SUPER_AGENT_TV_INSTALL_METHOD=deb",
+    'exec /opt/super-agent-tv/bin/bun /opt/super-agent-tv/Resources/app/linuxLauncher.js "$@"',
     "",
   ].join("\n"), { mode: 0o755 });
-  await writeAtomic(join(desktopDir, "toonflow.desktop"), [
+  await writeAtomic(join(desktopDir, "super-agent-tv.desktop"), [
     "[Desktop Entry]", "Version=1.0", "Type=Application", "Name=Super-Agent-TV",
-    "Exec=/usr/bin/toonflow %u", "Icon=toonflow", "Terminal=false", "StartupNotify=true",
-    "Categories=AudioVideo;Graphics;", "MimeType=x-scheme-handler/toonflow;", "",
+    "Exec=/usr/bin/super-agent-tv %u", "Icon=super-agent-tv", "Terminal=false", "StartupNotify=true",
+    "Categories=AudioVideo;Graphics;", "MimeType=x-scheme-handler/super-agent-tv;", "",
   ].join("\n"), { mode: 0o644 });
-  await copyFile(resolve(projectDir, "packages/assets/logo.iconset/icon_256x256.png"), join(iconDir, "toonflow.png"));
-  await chmod(join(iconDir, "toonflow.png"), 0o644);
+  await copyFile(resolve(projectDir, "packages/assets/logo.iconset/icon_256x256.png"), join(iconDir, "super-agent-tv.png"));
+  await chmod(join(iconDir, "super-agent-tv.png"), 0o644);
   const sizeKiB = (await $`du -sk ${join(packageRoot, "opt")} ${join(packageRoot, "usr")}`.text())
     .trim().split("\n").reduce((sum, line) => sum + Number(line.split(/\s+/)[0]), 0)
     + Math.ceil(runtime.executableSize / 1024);
   await writeAtomic(join(controlDir, "control"), [
-    "Package: toonflow", `Version: ${version}`, "Section: graphics", "Priority: optional",
+    "Package: super-agent-tv", `Version: ${version}`, "Section: graphics", "Priority: optional",
     `Architecture: ${process.arch === "x64" ? "amd64" : "arm64"}`,
     "Maintainer: Super-Agent-TV <https://github.com/tangyin051212-droid/Super-Agent-TV>",
     `Installed-Size: ${sizeKiB}`,

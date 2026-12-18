@@ -1,6 +1,7 @@
 <template>
   <header class="agentMenu">
     <el-button v-if="parentFile" class="backButton" text circle :icon="IconArrowLeft" aria-label="返回父 Agent" title="返回父 Agent" @click="emit('back')" />
+    <span v-if="$slots.logo" class="conversationLogo"><slot name="logo" /></span>
     <el-input
       v-if="editingName && !parentFile"
       ref="nameInput"
@@ -87,7 +88,7 @@
 import { nextTick, ref, watch } from "vue";
 import { ElMessageBox, type InputInstance } from "element-plus";
 import type { AgentHistory } from "./types";
-import type { AgentSubAgent } from "@toonflow/server/agent/types";
+import type { AgentSubAgent } from "@super-agent-tv/server/agent/types";
 import nodeToolsDialog from "./nodeToolsDialog.vue";
 import {
   IconMessagePlus, IconHistory,
@@ -166,6 +167,25 @@ async function renameHistory(item: AgentHistory) {
   flex-shrink: 0;
   min-width: 0;
   padding: 12px 12px 0;
+
+  &:has(.conversationLogo) {
+    gap: 8px;
+    padding-top: 6px;
+
+    .conversationLogo {
+      flex: none;
+      width: 44px;
+      overflow: hidden;
+      border-radius: 12px;
+    }
+
+    @container agentPanel (max-width: 350px) {
+      gap: 4px;
+      padding-inline: 6px;
+      .conversationLogo { width: 34px; }
+      .menuActions { gap: 0; }
+    }
+  }
 
   .backButton {
     flex-shrink: 0;

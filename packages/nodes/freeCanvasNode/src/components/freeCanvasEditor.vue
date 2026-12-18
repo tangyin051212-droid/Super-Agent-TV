@@ -9,10 +9,31 @@
     appendToBody
     draggable
     destroyOnClose
-    @opened="fitView"
+    @opened="editorOpened"
     :closeOnClickModal="false"
-    :closeOnPressEscape="!sourceLoading && !referenceLoading"
-    :showClose="!sourceLoading && !referenceLoading">
+    :closeOnPressEscape="!sourceLoading"
+    :showClose="!sourceLoading">
+    <template #header="{ titleId, titleClass }">
+      <div class="dialogHeader">
+        <span :id="titleId" :class="titleClass" class="dialogTitle">{{ title }}</span>
+        <div v-if="baseChoices.length" class="baseImageIcons" role="toolbar" aria-label="输入图片（点击更换底图）">
+          <button
+            v-for="item in baseChoices"
+            :key="item.key"
+            type="button"
+            class="baseImageIcon"
+            :class="{ active: hasBaseImage && baseImageKey === item.key }"
+            :title="`更换底图：${item.label}`"
+            :aria-label="`更换底图：${item.label}`"
+            :aria-pressed="hasBaseImage && baseImageKey === item.key"
+            :disabled="busy"
+            @click="useBaseImage(item)">
+            <img v-if="baseThumb(item.key)" :src="baseThumb(item.key)" alt="" draggable="false" />
+            <icon-photo v-else :size="24" aria-hidden="true" />
+          </button>
+        </div>
+      </div>
+    </template>
     <div class="freeCanvasEditor" :aria-busy="busy">
       <aside class="toolRail" role="toolbar" aria-label="编辑工具">
         <button v-for="item in tools" :key="item.value" type="button" class="railButton" :class="{ active: tool === item.value }" :title="item.value === 'pan' ? '平移视口（也可按住空格或中键）' : item.label" :aria-label="item.label" :aria-pressed="tool === item.value" :disabled="busy" @click="selectTool(item.value)">
@@ -44,7 +65,6 @@
               @pointerenter="brushCursorVisible = true"
               @pointerleave="brushCursorVisible = false"
               @dblclick.stop="handleCanvasDoubleClick" />
-            <img v-for="item in placedReferences" :key="item.key" class="placedReference" :class="{ movable: tool === 'move' }" :src="item.url" :style="rectangleStyle(item)" :alt="referenceLabel(item.key)" draggable="false" @pointerdown.stop="startLayoutMove($event, item)" />
             <!-- 画笔 / 橡皮擦的光标：原生 cursor 无法随笔刷大小缩放，用跟随指针的圆环显示实际笔刷范围。 -->
             <div
               v-if="tool === 'brush' || tool === 'eraser'"
@@ -98,19 +118,27 @@
       <aside class="panelRail">
         <div class="panelBlock">
           <div class="panelHeading"><h4>生图模型</h4><el-button link size="small" :disabled="busy || modelsLoading" @click="loadModels">刷新</el-button></div>
-          <el-select v-model="modelKey" size="small" filterable placeholder="选择生图模型" aria-label="生图模型" :loading="modelsLoading" :disabled="busy">
-            <el-option v-for="item in availableModels" :key="item.key" :value="item.key" :label="item.model.label">
-              <template #default>
-                <span>{{ item.model.label }}</span>
-                <span v-if="item.kind === 'comfy' && item.model.supportsMjStyle" class="mj-tag">MJ</span>
-                <span v-if="item.kind === 'comfy' && item.model.modes?.text?.layoutProfile === 'mossLayout'" class="moss-tag">布局</span>
-                <span v-if="item.kind === 'comfy' && item.model.modes?.edit?.layoutProfile === 'qwenEdit'" class="qwen-tag">改图</span>
-              </template>
-            </el-option>
-          </el-select>
-          <p v-if="modelError" class="panelHint modelError" role="alert">{{ modelError }}</p>
+          <modelSelect
+            :empty="!availableModels.length"
+            :modelValue="selectedModel?.key ?? ''"
+            class="modelSelect"
+            size="small"
+            filterable
+            :loading="modelsLoading"
+            :disabled="busy"
+            placeholder="选择生图模型"
+            aria-label="生图模型"
+            :noDataText="noModelText"
+            @update:modelValue="selectModel">
+            <template #label="{ label }"><modelLabel :label="label" :providerId="selectedModel?.providerId" :modelId="selectedModel?.modelId" /></template>
+            <el-option-group v-for="provider in modelGroups" :key="provider.id" :label="provider.label">
+              <el-option v-for="item in provider.models" :key="item.key" :label="item.label" :value="item.key">
+                <modelLabel :label="item.label" :providerId="item.providerId" :modelId="item.modelId" />
+              </el-option>
+            </el-option-group>
+          </modelSelect>
+          <p v-if="modelError" class="panelHint modelError" role="alert"><errorNotice :message="modelError" /></p>
           <p v-if="modelHint" class="panelHint">{{ modelHint }}</p>
-          <el-button :icon="IconUpload" size="small" class="blockButton" :disabled="busy" @click="fileInput?.click()">{{ hasBaseImage ? '更换底图' : '上传底图' }}</el-button>
         </div>
 
         <div class="panelBlock">
@@ -118,50 +146,25 @@
           <div class="fieldRow">
             <span class="fieldLabel">比例</span>
             <el-select v-model="outputRatio" size="small" aria-label="生成比例" :disabled="busy">
-              <el-option value="auto" label="自动（跟随画布）" />
-              <el-option v-for="item in ratioOptions" :key="item" :label="item" :value="item" />
+              <el-option value="canvas" label="自动（跟随画布）" />
+              <el-option v-for="item in ratioOptions" :key="item" :label="item === 'auto' ? '平台自动' : item" :value="item" />
             </el-select>
           </div>
           <div class="fieldRow">
             <span class="fieldLabel">分辨率</span>
             <el-select v-model="outputSize" size="small" aria-label="生成分辨率" :disabled="busy">
-              <el-option v-for="item in sizeOptions" :key="item" :label="item" :value="item" />
+              <el-option v-for="item in sizeOptions" :key="item" :label="item === 'auto' ? '平台自动' : item" :value="item" />
             </el-select>
           </div>
-        </div>
-
-        <div v-if="nativeMossLayout || qwenLayout || references?.length" class="panelBlock">
-          <h4>参考图</h4>
-          <template v-if="nativeMossLayout">
-            <el-switch v-model="enhancePrompt" size="small" activeText="增强场景提示词" :disabled="busy" aria-label="增强场景提示词" />
-            <el-select v-if="enhancePrompt && references?.length" v-model="enhancerReference" clearable size="small" placeholder="提示增强参考图（可选）" aria-label="MOSS 提示增强参考图" :disabled="busy">
-              <el-option v-for="item in references" :key="item.key" :label="item.label" :value="item.key" />
-            </el-select>
-          </template>
-          <el-switch v-if="qwenLayout" v-model="enhancePrompt" size="small" activeText="增强布局提示词" :disabled="busy" aria-label="增强布局提示词" />
-          <p v-if="qwenLayout && !references?.length" class="panelHint">可将图片节点连入自由画布，供布局改图引用。</p>
-            <div v-for="item in references" :key="item.key" class="regionCard">
-              <div class="panelHeading">
-                <strong>{{ item.label }}{{ item.key === baseImageKey ? ' · 底图' : '' }}</strong>
-                <div class="referenceActions">
-                  <el-button link size="small" :disabled="busy" @click="globalPrompt += `${globalPrompt ? ' ' : ''}@${item.label} `">引用</el-button>
-                  <el-button v-if="placedReferences.some(layer => layer.key === item.key)" link size="small" :disabled="busy" @click="removePlacedReference(item.key)">移出布局</el-button>
-                  <el-button v-else-if="item.key !== baseImageKey" link size="small" :disabled="busy" @click="placeReference(item.key)">摆入布局</el-button>
-                </div>
-              </div>
-              <div v-for="layer in placedReferences.filter(layer => layer.key === item.key)" :key="layer.key" class="regionFields">
-                <label v-for="field in regionFields" :key="field.key"><span>{{ field.label }}</span><el-input-number :modelValue="layer[field.key]" :aria-label="`${item.label} ${field.label}`" :controls="false" size="small" :disabled="busy" @change="value => updatePlacement(layer, field.key, value)" /></label>
-              </div>
-            </div>
         </div>
 
         <div class="panelBlock">
           <h4>全局提示词</h4>
           <el-input v-model="globalPrompt" type="textarea" :autosize="{ minRows: 3, maxRows: 6 }" :maxlength="20000" size="small" placeholder="填写整张画面的内容和风格要求" aria-label="全局提示词" :disabled="busy" />
-          <template v-if="selectedModel?.kind === 'comfy'">
-            <el-switch v-model="mjStyle" size="small" activeText="MJ 风格" aria-label="MJ 风格" :disabled="busy || !canUseMj" />
-            <p v-if="!canUseMj" class="panelHint">MJ 风格适用于支持 Krea2 双采的本地文生图模型。</p>
-          </template>
+          <label v-if="comfyTextToImage" class="mjOption" :title="mjStyleAvailable ? '开启 Krea2 双采优化和放大' : '当前模型没有可用的 MJ 双采工作流'">
+            <el-switch v-model="mjStyleEnabled" aria-label="MJ" size="small" :disabled="!mjStyleAvailable || busy" />
+            <span>MJ</span>
+          </label>
         </div>
 
         <div class="panelBlock">
@@ -278,16 +281,23 @@
         </div>
         <span class="footerHint">{{ showResult && generatedResult ? `结果 ${generatedResult.width} × ${generatedResult.height}` : `布局 ${canvasWidth} × ${canvasHeight}` }}</span>
         <el-button v-if="generatedResult" :disabled="busy" @click="toggleResult">{{ showResult ? '返回底图' : '查看生成结果' }}</el-button>
-        <el-button type="primary" :icon="IconWand" :loading="generating" :disabled="!canGenerate" @click="generate">开始生图</el-button>
+        <el-button v-if="generating" :loading="stopping" :disabled="activeProgress?.stage === 'saving'" @click="stopWaiting()">停止等待</el-button>
+        <el-button v-else type="primary" :icon="IconWand" :loading="generating" :disabled="!canGenerate" @click="generate">开始生图</el-button>
       </div>
     </template>
   </el-dialog>
 </template>
 
 <script setup lang="ts">
+import errorNotice from "@super-agent-tv/node-shared/errorNotice";
 import { computed, nextTick, onScopeDispose, reactive, ref, shallowRef, watch } from "vue";
-import { ElButton, ElDialog, ElDivider, ElInput, ElInputNumber, ElMessage, ElOption, ElProgress, ElSegmented, ElSelect, ElSlider, ElSwitch } from "element-plus";
-import { getNodeModelIdentity, type NodeGenerationProgress, type NodeMediaModel, type NodeMediaProgressStage } from "@toonflow/nodes-scaffold/runtime";
+import { ElButton, ElDialog, ElDivider, ElInput, ElInputNumber, ElMessage, ElOption, ElOptionGroup, ElProgress, ElSegmented, ElSelect, ElSlider, ElSwitch } from "element-plus";
+import { canvasWithContext, checkDimensions, drawLayer, editable, editBoard, editSchema, paint, revision, viewSchema, type Board, type Layer } from "./canvasEditing";
+import { canvasImageBlob, useCanvasDraft } from "./canvasDraft";
+import { nodeTools, z, getNodeModelIdentity, useNodeModelMemory, type NodeGenerationProgress, type NodeMediaModel, type NodeMediaProgressStage } from "@super-agent-tv/nodes-scaffold/runtime";
+import { groupNodeModels } from "@super-agent-tv/node-shared/groupNodeModels";
+import modelLabel from "@super-agent-tv/node-shared/modelLabel";
+import modelSelect from "@super-agent-tv/node-shared/modelSelect";
 import { mediaCanvasPrompt, modelsForCanvas, nearestCanvasRatio, runComfyCanvas, type ComfyCanvasModel, type MediaCanvasGeneration, type MediaCanvasProgress } from "./canvasGeneration";
 import {
   IconBrush, IconEraser, IconMarquee, IconTypography, IconPhoto, IconUpload, IconArrowBackUp, IconArrowForwardUp,
@@ -303,9 +313,13 @@ const props = defineProps<{
   readReference: (key: string) => Promise<Blob>;
   readWorkspaceFile?: (path: string, mimeType?: string) => Promise<Blob>;
   title?: string;
-  applyResult: (blob: Blob) => Promise<string | { path: string; nodeId?: string }>;
+  applyResult: (blob: Blob, action?: string) => Promise<string | { path: string; nodeId?: string }>;
   listMediaModels: (signal?: AbortSignal) => Promise<NodeMediaModel[]>;
   generateMediaImage: MediaCanvasGeneration;
+  stopMedia: () => Promise<boolean>;
+  hasDraft: boolean;
+  parentBusy: boolean;
+  pendingRecovery: boolean;
   mediaProgress?: MediaCanvasProgress;
 }>();
 const emit = defineEmits<{ progress: [value: NodeGenerationProgress | null] }>();
@@ -328,8 +342,7 @@ const stage = ref<HTMLElement>();
 const fileInput = ref<HTMLInputElement>();
 const generating = ref(false);
 const sourceLoading = ref(false);
-const referenceLoading = ref(false);
-const busy = computed(() => generating.value || sourceLoading.value || referenceLoading.value);
+const busy = computed(() => generating.value || sourceLoading.value || draft.writing.value || props.parentBusy);
 const brushSize = ref(24);
 const softBrush = ref(true);
 const color = ref("#ffffff");
@@ -342,9 +355,15 @@ const canvasWidth = ref(0);
 const canvasHeight = ref(0);
 type Rectangle = { x: number; y: number; width: number; height: number };
 type Region = Rectangle & { id: string; prompt: string; character?: boolean };
-type PlacedReference = Rectangle & { key: string; url: string; image: HTMLImageElement };
-const placedReferences = ref<PlacedReference[]>([]);
 const baseImageKey = ref<string>();
+const referenceThumbs = reactive<Record<string, string>>({});
+const baseChoices = computed(() => {
+  const list = (props.references ?? []).map(item => ({ key: item.key, label: item.label }));
+  if (props.sourceUrl && props.sourceKey && !list.some(item => item.key === props.sourceKey)) {
+    list.unshift({ key: props.sourceKey, label: "当前图片" });
+  }
+  return list;
+});
 const generatedResult = ref<{ url: string; width: number; height: number }>();
 const showResult = ref(false);
 const hasBaseImage = ref(false);
@@ -355,10 +374,13 @@ const regions = ref<Region[]>([]);
 const activeRegionId = ref("");
 const selection = computed(() => regions.value.find(item => item.id === activeRegionId.value));
 const statusText = ref("");
-const layers = ref<{ id: string; name: string; canvas: HTMLCanvasElement }[]>([]);
+type LayerSnapshot = { layer: Layer; pixels: ImageData; edited?: boolean };
+const layers = ref<Layer[]>([]);
 const activeLayer = ref(0);
-const history = ref<ImageData[]>([]);
-const redoStack = ref<ImageData[]>([]);
+const history = ref<LayerSnapshot[]>([]);
+const redoStack = ref<LayerSnapshot[]>([]);
+// 连线底图单独绘制，断开时保留笔迹、文字和选区，撤销也不会带回已断开的图片。
+const linkedBackground = shallowRef<HTMLCanvasElement>();
 const canUndo = computed(() => history.value.length > 0);
 const canRedo = computed(() => redoStack.value.length > 0);
 
@@ -418,7 +440,7 @@ const marquee = ref<Rectangle>();
 
 const defaultRatios = ["1:1", "16:9", "9:16", "4:3", "3:4", "3:2", "2:3", "21:9"];
 const defaultSizes = ["1K", "2K", "3K", "4K"];
-const outputRatio = ref("auto");
+const outputRatio = ref("canvas");
 const outputSize = ref("1K");
 // ACT: ratioOptions / sizeOptions 依赖 selectedModel，而 selectedModel 声明在模型区（见下方）。
 // watch 注册依赖时会同步求值 source，若在此处定义会命中 TDZ，故整体后移到 selectedModel 之后。
@@ -456,7 +478,7 @@ watch(() => [visible.value, props.downstreamResults] as const, ([isOpen, list]) 
   if (isOpen) void loadDownstreamThumbs(list);
 }, { immediate: true, deep: true });
 
-async function selectDownstreamResult(item: DownstreamResult) {
+async function selectDownstreamResult(item: DownstreamResult, propagate = false) {
   selectedDownstreamId.value = item.nodeId;
   if (!props.readWorkspaceFile) return;
   try {
@@ -473,6 +495,7 @@ async function selectDownstreamResult(item: DownstreamResult) {
       bitmap.close();
     }
   } catch (error) {
+    if (propagate) throw error;
     ElMessage.error(error instanceof Error ? error.message : "无法读取结果图片");
   }
 }
@@ -555,7 +578,8 @@ function revealBrushCursor() {
 }
 
 let stroke: { x: number; y: number; points: { x: number; y: number }[] } | undefined;
-let loadedSourceKey: string | undefined;
+const loadedSourceKey = ref<string>();
+let pendingSourceKey: string | undefined;
 let sourceRevision = 0;
 type StageDrag = {
   pointerId: number;
@@ -578,12 +602,21 @@ onScopeDispose(() => {
   stroke = undefined;
   stageDrag = undefined;
   for (const url of Object.values(downstreamThumbs)) URL.revokeObjectURL(url);
+  for (const url of Object.values(referenceThumbs)) URL.revokeObjectURL(url);
   clearResult();
-  for (const item of placedReferences.value) URL.revokeObjectURL(item.url);
 });
+
+let pendingView: { zoom?: number; offset?: { x: number; y: number } } | undefined;
+function editorOpened() {
+  fitView();
+  if (pendingView?.zoom !== undefined) zoom.value = pendingView.zoom;
+  if (pendingView?.offset) viewOffset.value = pendingView.offset;
+  pendingView = undefined;
+}
 
 watch(visible, value => {
   if (!value) {
+    pendingView = undefined;
     spacePressed.value = false;
     stageDrag = undefined;
     panning.value = false;
@@ -593,29 +626,46 @@ watch(visible, value => {
     return;
   }
   void nextTick(() => {
-    if (!canvasWidth.value) newBlankCanvas(1280, 720);
-    syncNodeSource();
-    renderComposite();
-    fitView();
+    void draft.ensure().then(() => {
+      syncNodeSource();
+      renderComposite();
+      if (!pendingView) fitView();
+    }).catch(error => ElMessage.error(String(error)));
     stage.value?.focus({ preventScroll: true });
     void loadModels();
     revealBrushCursor();
   });
 });
-watch(() => props.sourceUrl, syncNodeSource);
+
+
+function connectedSource(key: string) {
+  return key === props.sourceKey || props.references?.some(item => item.key === key);
+}
 
 function syncNodeSource() {
+  if (!draft.ready.value || draft.writing.value) return;
   const { sourceUrl, sourceKey } = props;
-  if (visible.value && !generating.value && sourceUrl && (sourceKey ?? sourceUrl) !== loadedSourceKey) {
-    void loadSource(sourceUrl, sourceKey ?? sourceUrl);
+  if (pendingSourceKey && !connectedSource(pendingSourceKey)) {
+    sourceRevision++;
+    pendingSourceKey = undefined;
+    sourceLoading.value = false;
   }
+  if (baseImageKey.value && !connectedSource(baseImageKey.value)) {
+    linkedBackground.value = undefined;
+    baseImageKey.value = undefined;
+    hasBaseImage.value = false;
+    loadedSourceKey.value = undefined;
+    statusText.value = "";
+    renderComposite();
+  }
+  if (!sourceKey) loadedSourceKey.value = undefined;
+  if (!visible.value || busy.value || !sourceKey || !sourceUrl || baseImageKey.value || loadedSourceKey.value === sourceKey) return;
+  // 连线变化不重置已编辑的区域、文字和像素层。
+  if (!props.hasDraft && !hasLayout.value && !hasDrawing.value && !hasBaseImage.value && layers.value.length === 1) void loadSource(sourceUrl, sourceKey);
 }
 
 function newBlankCanvas(width = 1280, height = 720) {
   resetCanvas(width, height);
-  const context = layers.value[0]!.canvas.getContext("2d")!;
-  context.fillStyle = "#ffffff";
-  context.fillRect(0, 0, width, height);
   renderComposite();
   statusText.value = `空白画布 ${width} × ${height}`;
   revealBrushCursor();
@@ -623,6 +673,7 @@ function newBlankCanvas(width = 1280, height = 720) {
 
 function resetCanvas(width: number, height: number) {
   hasBaseImage.value = false;
+  linkedBackground.value = undefined;
   canvasWidth.value = width;
   canvasHeight.value = height;
   const canvas = document.createElement("canvas");
@@ -638,14 +689,13 @@ function resetCanvas(width: number, height: number) {
   activeTextBox.value = "";
   editingTextBox.value = "";
   clearResult();
-  for (const item of placedReferences.value) URL.revokeObjectURL(item.url);
-  placedReferences.value = [];
   baseImageKey.value = undefined;
   void nextTick(() => renderComposite());
 }
 
 async function loadSource(url: string, key: string | undefined, baseKey = key ?? null) {
   const revision = ++sourceRevision;
+  pendingSourceKey = baseKey ?? undefined;
   sourceLoading.value = true;
   statusText.value = "正在读取图片…";
   try {
@@ -654,10 +704,14 @@ async function loadSource(url: string, key: string | undefined, baseKey = key ??
     const blob = await response.blob();
     const bitmap = await createImageBitmap(blob);
     try {
-      if (disposed || revision !== sourceRevision) return;
+      if (disposed || revision !== sourceRevision || (baseKey && !connectedSource(baseKey))) return;
+      checkDimensions(bitmap.width, bitmap.height, baseKey ? 2 : 1);
       resetCanvas(bitmap.width, bitmap.height);
-      layers.value[0]!.canvas.getContext("2d")?.drawImage(bitmap, 0, 0);
-      loadedSourceKey = key;
+      if (!baseKey) layers.value[0].edited = true;
+      if (baseKey) linkedBackground.value = canvasWithContext(bitmap.width, bitmap.height).canvas;
+      const background = linkedBackground.value ?? layers.value[0]!.canvas;
+      background.getContext("2d")!.drawImage(bitmap, 0, 0);
+      loadedSourceKey.value = key;
       baseImageKey.value = baseKey ?? undefined;
       hasBaseImage.value = true;
       renderComposite();
@@ -674,7 +728,10 @@ async function loadSource(url: string, key: string | undefined, baseKey = key ??
       ElMessage.error(error instanceof Error ? error.message : "图片读取失败");
     }
   } finally {
-    if (revision === sourceRevision) sourceLoading.value = false;
+    if (revision === sourceRevision) {
+      pendingSourceKey = undefined;
+      sourceLoading.value = false;
+    }
   }
 }
 
@@ -685,6 +742,53 @@ function uploadImage(event: Event) {
   if (!file) return;
   const url = URL.createObjectURL(file);
   void loadSource(url, props.sourceKey, null).finally(() => URL.revokeObjectURL(url));
+}
+
+function baseThumb(key: string) {
+  return referenceThumbs[key] || (key === props.sourceKey ? props.sourceUrl : "") || "";
+}
+
+async function loadBaseThumbs() {
+  const references = props.references ?? [];
+  const keys = new Set(references.map(item => item.key));
+  for (const key of Object.keys(referenceThumbs)) {
+    if (!keys.has(key)) {
+      URL.revokeObjectURL(referenceThumbs[key]);
+      delete referenceThumbs[key];
+    }
+  }
+  for (const item of references) {
+    if (referenceThumbs[item.key]) continue;
+    try {
+      const url = URL.createObjectURL(await props.readReference(item.key));
+      if (disposed || referenceThumbs[item.key] || !(props.references ?? []).some(reference => reference.key === item.key)) {
+        URL.revokeObjectURL(url);
+        continue;
+      }
+      referenceThumbs[item.key] = url;
+    } catch { /* 预览读取失败时保留占位图标 */ }
+  }
+}
+
+watch(() => [visible.value, props.references] as const, ([isOpen]) => {
+  if (isOpen) void loadBaseThumbs();
+}, { immediate: true, deep: true });
+
+async function useBaseImage(item: { key: string; label: string }) {
+  if (busy.value || (hasBaseImage.value && baseImageKey.value === item.key)) return;
+  let url = item.key === props.sourceKey ? props.sourceUrl : undefined;
+  let objectUrl: string | undefined;
+  try {
+    if (!url) {
+      objectUrl = URL.createObjectURL(await props.readReference(item.key));
+      url = objectUrl;
+    }
+    if (!disposed && connectedSource(item.key)) await loadSource(url, item.key);
+  } catch (error) {
+    ElMessage.error(error instanceof Error ? error.message : "更换底图失败");
+  } finally {
+    if (objectUrl) URL.revokeObjectURL(objectUrl);
+  }
 }
 
 function activeCanvas() {
@@ -698,37 +802,47 @@ function renderComposite() {
   target.height = canvasHeight.value;
   const context = target.getContext("2d");
   if (!context) return;
-  context.clearRect(0, 0, target.width, target.height);
-  for (const layer of layers.value) context.drawImage(layer.canvas, 0, 0);
+  drawComposite(context);
+}
+
+function drawComposite(context: CanvasRenderingContext2D) {
+  context.fillStyle = "#ffffff";
+  context.fillRect(0, 0, context.canvas.width, context.canvas.height);
+  if (linkedBackground.value) context.drawImage(linkedBackground.value, 0, 0);
+  for (const layer of layers.value) drawLayer(context, layer);
+}
+
+function snapshotLayer(layer: Layer): LayerSnapshot {
+  const { canvas, edited } = layer;
+  return { layer, edited, pixels: canvas.getContext("2d")!.getImageData(0, 0, canvas.width, canvas.height) };
 }
 
 function pushHistory() {
-  const canvas = activeCanvas();
-  const context = canvas?.getContext("2d");
-  if (!canvas || !context) return;
-  history.value.push(context.getImageData(0, 0, canvas.width, canvas.height));
+  const layer = layers.value[activeLayer.value]!;
+  history.value.push(snapshotLayer(layer));
+  draft.pixelsChanged(layer.canvas);
+  layer.edited = true;
   if (history.value.length > 30) history.value.shift();
   redoStack.value = [];
 }
 
-function undo() {
-  const canvas = activeCanvas();
-  const context = canvas?.getContext("2d");
-  const snapshot = history.value.pop();
-  if (!canvas || !context || !snapshot) return;
-  redoStack.value.push(context.getImageData(0, 0, canvas.width, canvas.height));
-  context.putImageData(snapshot, 0, 0);
+function restoreLayer(from: LayerSnapshot[], to: LayerSnapshot[]) {
+  const snapshot = from.pop();
+  if (!snapshot) return;
+  const { layer, pixels, edited } = snapshot;
+  to.push(snapshotLayer(layer));
+  layer.canvas.getContext("2d")!.putImageData(pixels, 0, 0);
+  draft.pixelsChanged(layer.canvas);
+  layer.edited = edited;
   renderComposite();
 }
 
+function undo() {
+  restoreLayer(history.value, redoStack.value);
+}
+
 function redo() {
-  const canvas = activeCanvas();
-  const context = canvas?.getContext("2d");
-  const snapshot = redoStack.value.pop();
-  if (!canvas || !context || !snapshot) return;
-  history.value.push(context.getImageData(0, 0, canvas.width, canvas.height));
-  context.putImageData(snapshot, 0, 0);
-  renderComposite();
+  restoreLayer(redoStack.value, history.value);
 }
 
 function point(event: PointerEvent) {
@@ -946,6 +1060,7 @@ function startStroke(event: PointerEvent) {
     marquee.value = { x: local.x, y: local.y, width: 0, height: 0 };
     return;
   }
+  if (!checkPaintLayer()) return;
   pushHistory();
   stroke = { x: local.x, y: local.y, points: [local] };
   (event.target as HTMLElement).setPointerCapture(event.pointerId);
@@ -1018,6 +1133,7 @@ function endStroke(event: PointerEvent) {
       statusText.value = `${regions.value.length} 个选区`;
     }
   }
+  if (stroke.points.length && activeCanvas()) draft.pixelsChanged(activeCanvas()!);
   stroke = undefined;
 }
 
@@ -1038,24 +1154,8 @@ function drawSegment(from: { x: number; y: number }, to: { x: number; y: number 
   const canvas = activeCanvas();
   const context = canvas?.getContext("2d");
   if (!canvas || !context) return;
-  context.save();
-  if (tool.value === "eraser") context.globalCompositeOperation = "destination-out";
-  else {
-    context.globalCompositeOperation = "source-over";
-    context.strokeStyle = color.value;
-  }
-  context.lineWidth = brushSize.value;
-  context.lineCap = "round";
-  context.lineJoin = "round";
-  if (softBrush.value) {
-    context.shadowBlur = brushSize.value / 2;
-    context.shadowColor = tool.value === "eraser" ? "#000" : color.value;
-  }
-  context.beginPath();
-  context.moveTo(from.x, from.y);
-  context.lineTo(to.x, to.y);
-  context.stroke();
-  context.restore();
+  paint(context, [from, to], tool.value === "eraser", activeLayer.value === 0 && !!linkedBackground.value,
+    { color: color.value, brushSize: brushSize.value, softBrush: softBrush.value });
   renderComposite();
 }
 
@@ -1181,7 +1281,14 @@ watch(textStyle, value => {
   Object.assign(item.style, value);
 }, { deep: true });
 
+function checkPaintLayer() {
+  if (editable(layers.value[activeLayer.value])) return true;
+  ElMessage.warning("请先选择可见且未锁定、未变换的图层，或新建绘制层");
+  return false;
+}
+
 function fillSelection() {
+  if (!checkPaintLayer()) return;
   const canvas = activeCanvas();
   const context = canvas?.getContext("2d");
   if (!canvas || !context || !selection.value) return;
@@ -1194,11 +1301,16 @@ function fillSelection() {
 }
 
 function clearSelectionPixels() {
+  if (!checkPaintLayer()) return;
   const canvas = activeCanvas();
   const context = canvas?.getContext("2d");
   if (!canvas || !context || !selection.value) return;
   pushHistory();
-  context.clearRect(selection.value.x, selection.value.y, selection.value.width, selection.value.height);
+  const { x, y, width, height } = selection.value;
+  if (activeLayer.value === 0 && linkedBackground.value) {
+    context.fillStyle = "#ffffff";
+    context.fillRect(x, y, width, height);
+  } else context.clearRect(x, y, width, height);
   renderComposite();
 }
 
@@ -1207,9 +1319,8 @@ const mediaModels = shallowRef<NodeMediaModel[]>([]);
 const modelsLoading = ref(false);
 const modelError = ref("");
 const preferredModelKey = ref("");
+const modelMemory = useNodeModelMemory("image");
 const globalPrompt = ref("");
-const enhancePrompt = ref(false);
-const enhancerReference = ref("");
 const mjStyle = ref(false);
 const usingMedia = ref(false);
 const localProgress = ref<NodeGenerationProgress>();
@@ -1217,49 +1328,55 @@ const activeProgress = computed(() => usingMedia.value ? props.mediaProgress ?? 
 let catalogRequest: AbortController | undefined;
 let generationRequest: AbortController | undefined;
 const hasTextBoxes = computed(() => textBoxes.value.some(item => item.text.trim()));
-const hasLayout = computed(() => !!(regions.value.length || hasTextBoxes.value || placedReferences.value.length));
-const hasImageInput = computed(() => hasBaseImage.value || history.value.length > 0);
+const hasLayout = computed(() => !!(regions.value.length || hasTextBoxes.value));
+const hasDrawing = computed(() => layers.value.some(layer => layer.edited && !layer.hidden && layer.opacity !== 0));
+const hasImageInput = computed(() => hasBaseImage.value || hasDrawing.value);
 const baseReference = computed(() => props.references?.find(item => item.key === baseImageKey.value)?.label);
 const mentionedLabels = computed(() => new Set([globalPrompt.value, ...regions.value.map(item => item.prompt)].join("\n").match(/图片[1-9]\d*/g)));
 const requestedReferences = computed(() => (props.references ?? []).filter(item => item.label !== baseReference.value
-  && (mentionedLabels.value.has(item.label) || placedReferences.value.some(layer => layer.key === item.key))));
+  && mentionedLabels.value.has(item.label)));
 const availableModels = computed(() => modelsForCanvas(comfyModels.value, mediaModels.value, {
   hasImage: hasImageInput.value,
   hasLayout: hasLayout.value,
-  hasPlacements: placedReferences.value.length > 0,
   referenceCount: requestedReferences.value.length,
 }));
+const modelGroups = computed(() => groupNodeModels(availableModels.value));
 const selectedModel = computed(() => {
   const items = availableModels.value;
-  const defaultModelId = hasImageInput.value || requestedReferences.value.length ? "local-qwen-image-2-1" : "local-moss-image";
-  return items.find(item => item.key === preferredModelKey.value) ?? items.find(item => item.model.modelId === defaultModelId) ?? items[0];
+  return items.find(item => item.key === preferredModelKey.value) ?? items.find(item => item.key === modelMemory.get()) ?? items[0];
 });
-const modelKey = computed({ get: () => selectedModel.value?.key ?? "", set: value => { preferredModelKey.value = value; } });
+function selectModel(value: string) {
+  preferredModelKey.value = value;
+  if (value) modelMemory.set(value);
+}
 const comfyVariant = computed(() => selectedModel.value?.kind === "comfy" ? selectedModel.value.variant : undefined);
 const nativeMossLayout = computed(() => comfyVariant.value?.layoutProfile === "mossLayout");
-const qwenLayout = computed(() => comfyVariant.value?.layoutProfile === "qwenEdit");
-const canUseMj = computed(() => selectedModel.value?.kind === "comfy" && selectedModel.value.model.supportsMjStyle
-  && !hasImageInput.value && !hasLayout.value && !requestedReferences.value.length);
-watch(canUseMj, value => { if (!value) mjStyle.value = false; });
+const comfyTextToImage = computed(() => selectedModel.value?.providerId === "comfyui" && !hasImageInput.value && !hasLayout.value && !requestedReferences.value.length);
+const mjStyleAvailable = computed(() => comfyTextToImage.value && selectedModel.value?.supportsMjStyle === true);
+const mjStyleEnabled = computed({
+  get: () => mjStyleAvailable.value && mjStyle.value,
+  set: (value: boolean) => { if (mjStyleAvailable.value) mjStyle.value = value; },
+});
 // ACT: 比例/分辨率选项必须定义在 selectedModel 之后，否则 watch 同步求值 source 时命中 TDZ
 // （Cannot access 'X' before initialization）。
 const ratioOptions = computed(() => {
-  if (selectedModel.value?.kind === "media" && selectedModel.value.model.imageRatios?.length) {
-    return selectedModel.value.model.imageRatios;
+  if (selectedModel.value?.imageRatios?.length) {
+    return selectedModel.value.imageRatios;
   }
   return defaultRatios;
 });
 const sizeOptions = computed(() => {
-  if (selectedModel.value?.kind === "media" && selectedModel.value.model.imageSizes?.length) {
-    return selectedModel.value.model.imageSizes;
+  if (selectedModel.value?.imageSizes?.length) {
+    return selectedModel.value.imageSizes;
   }
   return defaultSizes;
 });
+const noModelText = computed(() => modelError.value || "当前素材和布局没有匹配的生图模型。");
 watch(sizeOptions, options => {
-  if (!options.includes(outputSize.value)) outputSize.value = options[0] ?? "1K";
+  if (selectedModel.value && !options.includes(outputSize.value)) outputSize.value = options[0] ?? "1K";
 });
 watch(ratioOptions, options => {
-  if (outputRatio.value !== "auto" && !options.includes(outputRatio.value)) outputRatio.value = "auto";
+  if (selectedModel.value && outputRatio.value !== "canvas" && !options.includes(outputRatio.value)) outputRatio.value = "canvas";
 });
 const modelHint = computed(() => {
   if (modelsLoading.value && !selectedModel.value) return "";
@@ -1270,6 +1387,8 @@ const modelHint = computed(() => {
   return "按全局提示词生成一张完整图片。";
 });
 const generationProblem = computed(() => {
+  if (props.sourceKey && !baseImageKey.value && loadedSourceKey.value !== props.sourceKey) return "底图尚未就绪，请检查图片或重新选择底图。";
+  if (baseImageKey.value && !connectedSource(baseImageKey.value)) return "底图已断开，请重新核对构图。";
   const blank = regions.value.findIndex(item => !item.prompt.trim());
   if (blank !== -1) return `请填写选区 ${blank + 1} 的提示词。`;
   const missing = [...mentionedLabels.value].find(label => !props.references?.some(item => item.label === label));
@@ -1279,7 +1398,7 @@ const canGenerate = computed(() => !busy.value && !!selectedModel.value && !!can
   && (!!globalPrompt.value.trim() || hasLayout.value));
 
 async function listComfyModels(signal: AbortSignal): Promise<ComfyCanvasModel[]> {
-  const response = await fetch("/api/comfy/status?catalog=region", { headers: { "x-toonflow-workspace": "1" }, signal });
+  const response = await fetch("/api/comfy/status?catalog=region", { headers: { "x-super-agent-tv-workspace": "1" }, signal });
   const result = await response.json();
   if (!response.ok || result?.code !== 200 || !Array.isArray(result.data?.regionModels)) throw new Error(result?.message || "无法读取 ComfyUI 模型");
   return result.data.regionModels;
@@ -1294,8 +1413,8 @@ async function loadModels() {
   try {
     const [comfy, media] = await Promise.allSettled([listComfyModels(controller.signal), props.listMediaModels(controller.signal)]);
     if (disposed) return;
-    if (comfy.status === "fulfilled") comfyModels.value = comfy.value;
-    if (media.status === "fulfilled") mediaModels.value = media.value;
+    comfyModels.value = comfy.status === "fulfilled" ? comfy.value : [];
+    mediaModels.value = media.status === "fulfilled" ? media.value : [];
     if (comfy.status === "rejected" || media.status === "rejected") {
       modelError.value = comfy.status === "rejected" && media.status === "rejected" ? "生图模型加载失败，请刷新重试。"
         : comfy.status === "rejected" ? "本地 ComfyUI 模型加载失败。" : "其他生图模型加载失败。";
@@ -1306,68 +1425,11 @@ async function loadModels() {
   }
 }
 
-function canvasWithContext(width: number, height: number) {
-  const canvas = document.createElement("canvas");
-  canvas.width = width;
-  canvas.height = height;
-  const context = canvas.getContext("2d");
-  if (!context) throw new Error("画布尚未就绪");
-  return { canvas, context };
-}
-
 function composeSource(width: number, height: number) {
   const { canvas, context } = canvasWithContext(width, height);
-  context.fillStyle = "#ffffff";
-  context.fillRect(0, 0, width, height);
-  for (const layer of layers.value) context.drawImage(layer.canvas, 0, 0);
-  for (const layer of placedReferences.value) context.drawImage(layer.image, layer.x, layer.y, layer.width, layer.height);
+  drawComposite(context);
   return canvas;
 }
-
-function referenceLabel(key: string) {
-  return props.references?.find(reference => reference.key === key)?.label ?? "参考图";
-}
-
-async function placeReference(key: string) {
-  if (busy.value || placedReferences.value.some(item => item.key === key)) return;
-  referenceLoading.value = true;
-  let url: string | undefined;
-  try {
-    const image = new Image();
-    url = URL.createObjectURL(await props.readReference(key));
-    image.src = url;
-    await image.decode();
-    if (disposed) return;
-    const scale = Math.min(canvasWidth.value / image.naturalWidth, canvasHeight.value / image.naturalHeight) / 2;
-    const width = Math.max(1, Math.round(image.naturalWidth * scale));
-    const height = Math.max(1, Math.round(image.naturalHeight * scale));
-    placedReferences.value.push({ key, url, image, x: Math.round((canvasWidth.value - width) / 2), y: Math.round((canvasHeight.value - height) / 2), width, height });
-    url = undefined;
-    if (showResult.value) toggleResult();
-  } catch (error) {
-    if (!disposed) ElMessage.error(error instanceof Error ? error.message : "无法读取参考图");
-  } finally {
-    if (url) URL.revokeObjectURL(url);
-    referenceLoading.value = false;
-  }
-}
-
-function removePlacedReference(key: string) {
-  const index = placedReferences.value.findIndex(item => item.key === key);
-  if (index >= 0) URL.revokeObjectURL(placedReferences.value.splice(index, 1)[0]!.url);
-}
-
-function updatePlacement(layer: PlacedReference, key: keyof Rectangle, value: number | undefined) {
-  if (value === undefined) return;
-  Object.assign(layer, normalizeRegion({ ...layer, [key]: value }));
-}
-
-watch(() => props.references, current => {
-  for (const item of [...placedReferences.value]) {
-    if (!current?.some(reference => reference.key === item.key)) removePlacedReference(item.key);
-  }
-  if (!current?.some(reference => reference.key === enhancerReference.value)) enhancerReference.value = "";
-});
 
 function annotateSource(source: HTMLCanvasElement, boxes: readonly Rectangle[]) {
   const { canvas, context } = canvasWithContext(source.width, source.height);
@@ -1411,7 +1473,7 @@ function readDataUrl(file: Blob): Promise<string> {
 
 function measureTextBox(item: TextBox): Rectangle {
   const style = getPreviewTextStyle(item.style);
-  const context = canvasElement.value?.getContext("2d");
+  const context = (canvasElement.value ?? layers.value[0]?.canvas)?.getContext("2d");
   const lines = item.text.trim().split("\n");
   if (context) context.font = `${style.bold ? 700 : 400} ${style.fontSize}px ${style.fontFamily}`;
   const width = item.autoWidth
@@ -1441,15 +1503,27 @@ function layoutTextBoxes() {
   });
 }
 
-function canvasImageBlob(canvas: HTMLCanvasElement) {
-  return new Promise<Blob>((resolve, reject) => {
-    canvas.toBlob(value => value ? resolve(value) : reject(new Error("无法导出画布图片")), "image/png");
-  });
+const lastRun = ref<{ id: string; status: string; path?: string; nodeId?: string; error?: string }>();
+const stopping = ref(false);
+async function stopWaiting(propagate = false) {
+  const controller = generationRequest;
+  if (!controller || stopping.value) return;
+  stopping.value = true;
+  try {
+    if (usingMedia.value) await props.stopMedia();
+    if (generationRequest === controller) controller.abort();
+  } catch (error) {
+    if (propagate) throw error;
+    ElMessage.error(error instanceof Error ? error.message : "停止等待失败");
+  } finally {
+    stopping.value = false;
+  }
 }
 
 async function generate() {
   const selected = selectedModel.value;
   if (!selected || !canGenerate.value) return;
+  lastRun.value = { id: crypto.randomUUID(), status: "running" };
   const boxes = regions.value.map(({ x, y, width, height, prompt, character }) => ({ x, y, width, height, prompt: prompt.trim(), character }));
   const width = canvasWidth.value;
   const height = canvasHeight.value;
@@ -1457,8 +1531,7 @@ async function generate() {
   const layout = [...boxes, ...layoutTextBoxes()];
   const baseLabel = baseReference.value;
   const requested = requestedReferences.value;
-  const placements = placedReferences.value.map(({ key, x, y, width, height }) => ({ label: referenceLabel(key), x, y, width, height }));
-  const identity = getNodeModelIdentity(selected.model);
+  const identity = getNodeModelIdentity(selected);
   const controller = new AbortController();
   generationRequest = controller;
   const startedAt = Date.now();
@@ -1484,31 +1557,36 @@ async function generate() {
     let image: Blob;
     let path: string | undefined;
     let createdNodeId: string | undefined;
-    const chosenRatio = outputRatio.value !== "auto" ? outputRatio.value : undefined;
+    const chosenRatio = outputRatio.value !== "canvas" ? outputRatio.value : undefined;
     const chosenSize = outputSize.value || undefined;
     if (selected.kind === "comfy") {
       const { variant } = selected;
       const base = variant.requiresImage ? composeSource(width, height) : undefined;
       const input = base && boxes.length && variant.regionStrategy === "instructions" ? annotateSource(base, boxes) : base;
       const references = await Promise.all(requested.map(async item => ({ label: item.label, image: await readDataUrl(await props.readReference(item.key)) })));
-      const enhancerImage = variant.layoutProfile === "mossLayout" && enhancePrompt.value && enhancerReference.value
-        ? await readDataUrl(await props.readReference(enhancerReference.value)) : undefined;
       image = await runComfyCanvas({
         ...identity, prompt, image: input?.toDataURL("image/png"), hasBaseImage: hasImageInput.value,
-        baseReference: baseLabel, references, placements, enhancerImage,
-        enhancePrompt: variant.layoutProfile !== "generic" && enhancePrompt.value,
-        regions: layout, imageWidth: width, imageHeight: height, mjStyle: canUseMj.value && mjStyle.value,
+        baseReference: baseLabel, references,
+        regions: layout, imageWidth: width, imageHeight: height, mjStyle: mjStyleEnabled.value,
         ratio: chosenRatio, size: chosenSize,
       }, controller.signal, setProgress);
     } else {
-      const base = selected.composeImage ? composeSource(width, height) : undefined;
+      // 未改动的连线底图与普通图片节点一样直接引用原文件，避免重新编码和重复上传。
+      const original = baseLabel && !hasDrawing.value && !layout.length && !props.hasDraft ? baseImageKey.value : undefined;
+      const referenceKeys = requested.map(item => item.key);
+      if (original) referenceKeys.unshift(original);
+      const base = selected.composeImage && !original ? composeSource(width, height) : undefined;
       const input = base && layout.length ? annotateSource(base, layout) : base;
+      const browserProvider = selected.providerId === "doubao" || selected.providerId === "muse";
+      const baseKey = baseImageKey.value;
+      const imageInput = input ? await canvasImageBlob(input, browserProvider && hasImageInput.value ? "image/jpeg" : "image/png") : undefined;
+      if (baseKey && !connectedSource(baseKey)) throw new Error("底图已断开，请确认画布后重新生成");
       const result = await props.generateMediaImage({
         ...identity,
-        prompt: mediaCanvasPrompt({ prompt, boxes: layout, placements, baseReference: baseLabel, hasSourceImage: !!input, referenceLabels: requested.map(item => item.label), width, height }),
-        image: input ? await canvasImageBlob(input) : undefined,
-        referenceKeys: requested.map(item => item.key),
-        ratio: chosenRatio ?? nearestCanvasRatio(selected.model, width, height),
+        prompt: mediaCanvasPrompt({ prompt, boxes: layout, baseReference: baseLabel, hasSourceImage: !!input || !!original, referenceLabels: requested.map(item => item.label), width, height }),
+        image: imageInput,
+        referenceKeys,
+        ratio: chosenRatio ?? nearestCanvasRatio(selected, width, height),
         size: chosenSize,
       }, controller.signal);
       image = result.blob;
@@ -1529,6 +1607,7 @@ async function generate() {
         else { path = applied.path; createdNodeId = applied.nodeId; }
       }
       controller.signal.throwIfAborted();
+      Object.assign(lastRun.value, { status: "succeeded", path, nodeId: createdNodeId });
       if (createdNodeId) selectedDownstreamId.value = createdNodeId;
       clearResult();
       generatedResult.value = { url: URL.createObjectURL(image), width: bitmap.width, height: bitmap.height };
@@ -1540,8 +1619,9 @@ async function generate() {
     }
   } catch (error) {
     if (disposed) return;
-    const cancelled = error instanceof DOMException && error.name === "AbortError";
-    statusText.value = cancelled ? "已取消生成" : "生成未完成";
+    const cancelled = controller.signal.aborted || error instanceof DOMException && error.name === "AbortError";
+    Object.assign(lastRun.value!, { status: cancelled ? "cancelled" : "failed", error: error instanceof Error ? error.message : String(error) });
+    statusText.value = cancelled ? (usingMedia.value ? "已停止等待" : "已取消生成") : "生成未完成";
     if (!cancelled) ElMessage.error(error instanceof Error ? error.message : "图片生成失败");
   } finally {
     generating.value = false;
@@ -1553,6 +1633,8 @@ async function generate() {
 }
 
 function addLayer() {
+  try { checkDimensions(canvasWidth.value, canvasHeight.value, layers.value.length + 1 + Number(!!linkedBackground.value)); }
+  catch (error) { ElMessage.warning(String(error)); return; }
   const canvas = document.createElement("canvas");
   canvas.width = canvasWidth.value;
   canvas.height = canvasHeight.value;
@@ -1561,8 +1643,16 @@ function addLayer() {
 }
 
 function removeLayer() {
-  if (layers.value.length <= 1) return;
-  layers.value.splice(activeLayer.value, 1);
+  if (layers.value.length <= 1 || layers.value[activeLayer.value]?.locked) return;
+  if (activeLayer.value === 0 && hasBaseImage.value) {
+    hasBaseImage.value = false;
+    baseImageKey.value = undefined;
+    linkedBackground.value = undefined;
+    loadedSourceKey.value = props.sourceKey;
+  }
+  const [removed] = layers.value.splice(activeLayer.value, 1);
+  history.value = history.value.filter(item => item.layer !== removed);
+  redoStack.value = redoStack.value.filter(item => item.layer !== removed);
   activeLayer.value = Math.max(0, activeLayer.value - 1);
   renderComposite();
 }
@@ -1598,11 +1688,310 @@ function fitView() {
   renderComposite();
 }
 
+// 节点函数直接复用本编辑器实例，后台画布无需打开弹窗或模拟鼠标操作。
+const draft = useCanvasDraft({
+  snapshot: () => ({
+    version: 1, revision: "", width: canvasWidth.value, height: canvasHeight.value,
+    sourceKey: loadedSourceKey.value, baseKey: baseImageKey.value, hasBase: hasBaseImage.value, background: linkedBackground.value,
+    layers: layers.value.map(layer => ({ ...layer })), activeLayer: activeLayer.value,
+    regions: regions.value.map(item => ({ ...item })), texts: textBoxes.value.map(item => ({ ...item, style: { ...item.style } })),
+    model: preferredModelKey.value, prompt: globalPrompt.value, ratio: outputRatio.value, size: outputSize.value, mjStyle: mjStyle.value,
+  }),
+  display(board: Board) {
+    canvasWidth.value = board.width;
+    canvasHeight.value = board.height;
+    linkedBackground.value = board.background;
+    baseImageKey.value = board.baseKey;
+    loadedSourceKey.value = board.sourceKey;
+    hasBaseImage.value = board.hasBase;
+    layers.value = board.layers;
+    activeLayer.value = board.activeLayer;
+    regions.value = board.regions;
+    textBoxes.value = board.texts;
+    if (!selection.value) activeRegionId.value = "";
+    if (!currentText.value) activeTextBox.value = "";
+    if (currentText.value) Object.assign(textStyle, currentText.value.style);
+    preferredModelKey.value = board.model;
+    globalPrompt.value = board.prompt;
+    outputRatio.value = board.ratio;
+    outputSize.value = board.size;
+    mjStyle.value = board.mjStyle;
+    history.value = [];
+    redoStack.value = [];
+    showResult.value = false;
+    statusText.value = `${board.width} × ${board.height}`;
+    renderComposite();
+  },
+  source: () => props.sourceKey, connected: connectedSource,
+  interacting: () => !!(generating.value || sourceLoading.value || props.parentBusy || stroke || stageDrag || createTextDrag || editingTextBox.value),
+  error: message => ElMessage.error(`自由画布草稿保存失败：${message}`),
+});
+watch([() => props.sourceKey, () => props.sourceUrl, () => props.references, generating, draft.writing], syncNodeSource);
+// 外部连线或上游输出变化会影响图片编号与生成输入，旧版次不能继续提交。
+watch(() => JSON.stringify([props.sourceKey, props.references]), () => draft.changed());
+
+function viewState() {
+  return {
+    visible: visible.value, tool: tool.value, zoom: zoom.value, offset: { ...viewOffset.value },
+    regionId: activeRegionId.value, textId: activeTextBox.value, brushSize: brushSize.value, color: color.value,
+    softBrush: softBrush.value, showingResult: showResult.value, resultNodeId: selectedDownstreamId.value,
+  };
+}
+
+function canvasState() {
+  return {
+    revision: draft.revision.value, width: canvasWidth.value, height: canvasHeight.value,
+    sourceKey: props.sourceKey, baseKey: baseImageKey.value, hasBase: hasBaseImage.value,
+    references: props.references, requestedReferences: requestedReferences.value, downstreamResults: props.downstreamResults,
+    layers: layers.value.map(({ canvas, ...item }, index) => ({ ...item, index, editable: editable({ ...item, canvas }), active: activeLayer.value === index })),
+    regions: regions.value, texts: textBoxes.value, prompt: globalPrompt.value, view: viewState(), history: draft.history(),
+    generation: { ...lastRun.value, progress: activeProgress.value, pendingRecovery: props.pendingRecovery },
+    busy: busy.value, problem: generationProblem.value,
+  };
+}
+
+nodeTools.register({
+  name: "getCanvasState",
+  description: "读取自由画布的像素尺寸、revision、连线底图、图层、选区提示词、文字样式、视口、编辑历史及本次生成状态。坐标原点为左上角。无需打开编辑器。",
+  parameters: z.strictObject({}),
+  async execute() { await draft.ensure(); return canvasState(); },
+});
+
+nodeTools.register({
+  name: "editCanvas",
+  description: "按 getCanvasState 最新 revision 一次提交 1–64 项自由画布编辑，不生成。坐标为原始像素，尺寸与图层位置用 x/y/width/height。addLayer 可导入工作区图片，rotation 为中心旋转角度，opacity 为 0–1。stroke、fill、erase 默认作用于活动图层。reset 清空构图，须明确授权。返回 created 的实际 ID。",
+  parameters: editSchema,
+  async execute({ expectedRevision, operations }, { signal }) {
+    const result = await draft.commit(expectedRevision, board => editBoard(board, operations, {
+      load: draft.load, signal, sourceKey: props.sourceKey, references: props.references?.map(item => item.key) ?? [],
+      brush: { color: color.value, brushSize: brushSize.value, softBrush: softBrush.value }, style: defaultTextStyle(),
+    }), signal);
+    await nextTick();
+    if (operations.some(item => item.op === "reset" || item.op === "resize")) fitView();
+    return { ...result, revision: draft.revision.value, width: canvasWidth.value, height: canvasHeight.value };
+  },
+});
+
+nodeTools.register({
+  name: "canvasHistory",
+  description: "撤销或重做本次挂载期间的一个自由画布编辑/配置批次。人工编辑、重载会清空批次历史；不撤销已生成或导出的文件。",
+  parameters: z.strictObject({ expectedRevision: revision, action: z.enum(["undo", "redo"]) }),
+  async execute({ expectedRevision, action }, { signal }) {
+    await draft.commit(expectedRevision, action, signal);
+    await nextTick();
+    return { revision: draft.revision.value, history: draft.history() };
+  },
+});
+
+nodeTools.register({
+  name: "setCanvasView",
+  description: "开关编辑器、选择工具/选区/文字、设画笔和视口。zoom 0.1–4，offset 为屏幕像素。resultNodeId 预览下游结果，null 返回布局。不更换底图或触发生成。",
+  parameters: viewSchema,
+  async execute(args, { signal }) {
+    await draft.ensure();
+    draft.check(draft.revision.value);
+    const region = regions.value.find(item => item.id === args.regionId);
+    const box = textBoxes.value.find(item => item.id === args.textId);
+    const result = props.downstreamResults?.find(item => item.nodeId === args.resultNodeId);
+    if (args.regionId && !region || args.textId && !box || args.resultNodeId && !result) throw new Error("指定的选区、文字或下游图片不存在");
+    if (args.visible && !visible.value) pendingView = { zoom: args.zoom, offset: args.offset };
+    if (args.visible !== undefined) visible.value = args.visible;
+    await nextTick();
+    signal?.throwIfAborted();
+    if (args.tool) selectTool(args.tool);
+    if (region) activeRegionId.value = region.id;
+    if (box) { activeTextBox.value = box.id; Object.assign(textStyle, box.style); }
+    if (args.color !== undefined) color.value = args.color;
+    if (args.softBrush !== undefined) softBrush.value = args.softBrush;
+    if (args.brushSize !== undefined) brushSize.value = args.brushSize;
+    if (result) { await selectDownstreamResult(result, true); showResult.value = true; }
+    if (args.resultNodeId === null) showResult.value = false;
+    if (args.fit) { pendingView = pendingView ? {} : undefined; fitView(); }
+    if (pendingView) {
+      if (args.zoom !== undefined) pendingView.zoom = args.zoom;
+      if (args.offset) pendingView.offset = args.offset;
+    }
+    if (args.zoom !== undefined) zoom.value = args.zoom;
+    if (args.offset) viewOffset.value = { ...args.offset };
+    return viewState();
+  },
+});
+
+function configState() {
+  const selected = selectedModel.value;
+  return {
+    revision: draft.revision.value, current: selected ? { ...getNodeModelIdentity(selected), kind: selected.kind,
+      ratio: outputRatio.value, size: outputSize.value, mjStyle: mjStyleEnabled.value } : null,
+    models: availableModels.value.map(item => ({ ...getNodeModelIdentity(item), label: item.label, kind: item.kind,
+      ratios: item.imageRatios ?? defaultRatios, sizes: item.imageSizes ?? defaultSizes, supportsMjStyle: item.supportsMjStyle,
+      ...(item.kind === "comfy" ? { variant: item.variant } : { composeImage: item.composeImage }) })),
+    mjStyleAvailable: mjStyleAvailable.value, problem: generationProblem.value || (!selected ? noModelText.value : ""),
+    modelError: modelError.value, canGenerate: canGenerate.value && !props.pendingRecovery,
+    referenceLabels: requestedReferences.value.map(item => item.label), baseReference: baseReference.value,
+  };
+}
+
+async function refreshModels() {
+  await draft.ensure();
+  if (modelsLoading.value) throw new Error("正在刷新自由画布模型，请稍后重试");
+  await loadModels();
+  await nextTick();
+}
+
+nodeTools.register({
+  name: "getConfig", description: "按自由画布真实底图、选框、文字和图片N引用筛选兼容模型、区域策略、比例、分辨率、MJ 和生成条件。",
+  parameters: z.strictObject({}),
+  async execute() { await refreshModels(); return configState(); },
+});
+
+const modelFields = { providerId: z.string().min(1), modelId: z.string().min(1) };
+nodeTools.register({
+  name: "setConfig", description: "从 getConfig.models 成对指定模型，只改自由画布配置，不生成。ratio:canvas 跟随构图；mjStyle 仅适用于支持的无参考、无布局 ComfyUI 文生图。",
+  parameters: z.strictObject({ expectedRevision: revision, ...modelFields, ratio: z.string().optional(), size: z.string().optional(), mjStyle: z.boolean().optional() }),
+  async execute(args, { signal }) {
+    await refreshModels();
+    await draft.commit(args.expectedRevision, async board => {
+      const choice = availableModels.value.find(item => {
+        const identity = getNodeModelIdentity(item);
+        return identity.modelId === args.modelId && identity.providerId === args.providerId;
+      });
+      if (!choice) throw new Error("所选模型与当前构图不兼容，请重新获取 getConfig");
+      const sizes = choice.imageSizes?.length ? choice.imageSizes : defaultSizes;
+      const ratios = choice.imageRatios?.length ? choice.imageRatios : defaultRatios;
+      const ratio = args.ratio ?? (ratios.includes(board.ratio) ? board.ratio : "canvas");
+      const size = args.size ?? (sizes.includes(board.size) ? board.size : sizes[0]);
+      if (!sizes.includes(size) || ratio !== "canvas" && !ratios.includes(ratio)) throw new Error("不支持该比例或分辨率");
+      const mjStyle = args.mjStyle ?? (board.model === choice.key && board.mjStyle);
+      if (mjStyle && (choice.providerId !== "comfyui" || !choice.supportsMjStyle || hasLayout.value || hasImageInput.value || requestedReferences.value.length)) throw new Error("当前构图不支持 MJ 双采");
+      Object.assign(board, { model: choice.key, ratio, size, mjStyle });
+    }, signal);
+    await nextTick();
+    return configState();
+  },
+});
+
+nodeTools.register({
+  name: "generateImage", description: "仅获准后按 getConfig 的最新 revision 和明确模型启动一次自由画布生成。先确认选区与参考图。返回本次 runId；用 getCanvasState.generation 查询原任务、结果路径与下游节点。",
+  parameters: z.strictObject({ expectedRevision: revision, ...modelFields }),
+  async execute(args, { signal }) {
+    await refreshModels();
+    draft.check(args.expectedRevision);
+    const config = configState();
+    if (config.current?.providerId !== args.providerId || config.current.modelId !== args.modelId) throw new Error("模型已变化，请重新确认配置");
+    if (!config.canGenerate) throw new Error(config.problem || "请先检查未完成任务、提示词和画布布局");
+    signal?.throwIfAborted();
+    void generate();
+    return { status: "generating", runId: lastRun.value?.id };
+  },
+});
+
+nodeTools.register({
+  name: "stopCanvasGeneration", description: "按 getCanvasState.generation.id 停止当前自由画布运行，含 ComfyUI 区域任务。不清空全局队列，不保证平台退费。",
+  parameters: z.strictObject({ runId: z.uuid() }),
+  async execute({ runId }) {
+    if (!generationRequest || lastRun.value?.id !== runId || activeProgress.value?.stage === "saving") throw new Error("原运行不存在或已进入保存阶段");
+    await stopWaiting(true);
+    return { runId, cancellationRequested: true };
+  },
+});
+
+nodeTools.register({
+  name: "exportCanvas", description: "本地合成自由画布 PNG 并保存为连线结果，不调用模型。默认含文字、不含辅助框；annotate:true 另绘编号与边框。",
+  parameters: z.strictObject({ expectedRevision: revision, includeText: z.boolean().default(true), annotate: z.boolean().default(false) }),
+  async execute({ expectedRevision, includeText, annotate }, { signal }) {
+    await draft.ensure();
+    draft.check(expectedRevision);
+    const source = composeSource(canvasWidth.value, canvasHeight.value);
+    if (includeText) drawTexts(source.getContext("2d")!);
+    const png = await canvasImageBlob(annotate ? annotateSource(source, [...regions.value, ...layoutTextBoxes()]) : source);
+    signal?.throwIfAborted();
+    draft.check(expectedRevision);
+    const result = await props.applyResult(png, "导出");
+    return { ...(typeof result === "string" ? { path: result } : result), width: source.width, height: source.height, mimeType: "image/png" };
+  },
+});
+
+function drawTexts(context: CanvasRenderingContext2D) {
+  for (const box of textBoxes.value) {
+    const style = getPreviewTextStyle(box.style);
+    context.save();
+    context.font = `${style.bold ? 700 : 400} ${style.fontSize}px ${style.fontFamily}`;
+    context.fillStyle = style.color;
+    context.textBaseline = "middle";
+    context.textAlign = style.align;
+    context.letterSpacing = `${style.letterSpacing}px`;
+    const bounds = measureTextBox(box);
+    const x = box.x + (style.align === "center" ? bounds.width / 2 : style.align === "right" ? bounds.width : 0);
+    const lineHeight = style.fontSize * style.lineHeight;
+    let y = box.y + lineHeight / 2;
+    const drawLine = (line: string) => { context.fillText(line, x, y); y += lineHeight; };
+    for (const paragraph of box.text.split("\n")) {
+      let line = "";
+      for (const char of paragraph) {
+        if (!box.autoWidth && line && context.measureText(line + char).width > bounds.width) { drawLine(line); line = ""; }
+        line += char;
+      }
+      drawLine(line);
+    }
+    context.restore();
+  }
+}
 </script>
 
 <style lang="scss">
 .freeCanvasDialog {
+  .el-dialog__header { padding: 14px 16px; margin-right: 0; }
   .el-dialog__body { padding: 0; }
+}
+
+.dialogHeader {
+  position: relative;
+  display: flex;
+  align-items: center;
+  min-height: 28px;
+  padding-right: 28px;
+
+  .dialogTitle {
+    flex-shrink: 0;
+    color: var(--el-text-color-primary);
+    font-size: 16px;
+    font-weight: 600;
+  }
+
+  .baseImageIcons {
+    position: absolute;
+    top: 50%;
+    /* 画布编辑区左右栏宽分别为 52px 和 292px，中心线相对标题中心左偏 (292 - 52) / 2 = 120px。 */
+    left: calc(50% - 120px);
+    display: flex;
+    align-items: center;
+    gap: 9px;
+    max-width: calc(100% - 320px);
+    overflow-x: auto;
+    transform: translate(-50%, -50%);
+    scrollbar-width: thin;
+  }
+
+  .baseImageIcon {
+    display: grid;
+    place-items: center;
+    flex-shrink: 0;
+    box-sizing: border-box;
+    width: 42px;
+    height: 42px;
+    padding: 0;
+    overflow: hidden;
+    border: 1px solid var(--el-border-color);
+    border-radius: 9px;
+    background: var(--el-fill-color-light);
+    color: var(--el-text-color-secondary);
+    cursor: pointer;
+
+    img { display: block; width: 100%; height: 100%; object-fit: cover; }
+    &:hover:not(:disabled) { border-color: var(--el-color-primary); }
+    &.active { border-color: var(--el-color-primary); box-shadow: 0 0 0 1px var(--el-color-primary); }
+    &:disabled { opacity: 0.5; cursor: not-allowed; }
+  }
 }
 
 .freeCanvasEditor {
@@ -1660,7 +2049,7 @@ function fitView() {
   &.handTool, &.panning {
     cursor: grab;
 
-    .textBox, .placedReference, .regionNumber { cursor: inherit; }
+    .textBox, .regionNumber { cursor: inherit; }
     .brushCursor { visibility: hidden; }
   }
   &.panning { cursor: grabbing; }
@@ -1683,13 +2072,6 @@ function fitView() {
     display: block;
     max-width: none;
     box-shadow: var(--el-box-shadow-light);
-  }
-
-  .placedReference {
-    position: absolute;
-    pointer-events: none;
-
-    &.movable { cursor: move; pointer-events: auto; }
   }
 
   .paintSurface {
@@ -1826,7 +2208,14 @@ function fitView() {
 
     h4 { margin: 0; color: var(--el-text-color-primary); font-size: 13px; }
     .panelHint { margin: 0; color: var(--el-text-color-secondary); font-size: 12px; line-height: 1.6; }
-    .blockButton { width: 100%; margin: 0; }
+    .modelSelect { width: 100%; }
+    .mjOption {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      color: var(--el-text-color-secondary);
+      font-size: 12px;
+    }
     .el-slider { padding: 0 6px; box-sizing: border-box; }
   }
 
@@ -1908,9 +2297,7 @@ function fitView() {
     .el-input-number, .el-select { width: 100%; }
   }
 
-  .selectionActions, .layerActions, .textActions, .referenceActions { display: flex; flex-wrap: wrap; gap: 6px; }
-
-  .referenceActions .el-button { margin-inline-start: 0; }
+  .selectionActions, .layerActions, .textActions { display: flex; flex-wrap: wrap; gap: 6px; }
 
   .layerList {
     display: grid;
@@ -1987,29 +2374,5 @@ function fitView() {
   }
 
   .footerHint { margin-right: auto; color: var(--el-text-color-secondary); font-size: 12px; }
-}
-
-/* 模型标签样式 */
-.mj-tag, .moss-tag, .qwen-tag {
-  margin-left: 4px;
-  padding: 1px 4px;
-  border-radius: 3px;
-  font-size: 10px;
-  font-weight: 500;
-}
-.mj-tag {
-  background-color: var(--el-color-warning-light-9);
-  color: var(--el-color-warning);
-  border: 1px solid var(--el-color-warning-light-8);
-}
-.moss-tag {
-  background-color: var(--el-color-success-light-9);
-  color: var(--el-color-success);
-  border: 1px solid var(--el-color-success-light-8);
-}
-.qwen-tag {
-  background-color: var(--el-color-info-light-9);
-  color: var(--el-color-info);
-  border: 1px solid var(--el-color-info-light-8);
 }
 </style>

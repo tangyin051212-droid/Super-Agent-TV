@@ -72,12 +72,6 @@
         @create="createEmptyNode"
         @freeBoard="openFreeCanvas"
         @upload="selectFilesAtCenter" />
-      <div v-if="active && !settingsVisible && canvasReady" class="freeCanvasActions nodrag nopan nowheel" @pointerdown.stop @dblclick.stop>
-        <button class="freeCanvasEntry" type="button" title="新建自由画布节点并打开 ComfyUI 编辑器" @click.stop="openFreeCanvas">
-          <icon-layout-board :size="16" aria-hidden="true" />
-          自由画布
-        </button>
-      </div>
       <canvasViewportHint v-if="active && !settingsVisible && project?.directory && canvasReady" :key="canvasId" />
       <div v-if="imageReferencePicking" class="referencePickingBanner nodrag nopan nowheel" role="status">
         <icon-click :size="16" aria-hidden="true" />
@@ -159,14 +153,14 @@
 </template>
 
 <script setup lang="ts">
-import { t, translate } from "@toonflow/i18n/vue";
+import { t, translate } from "@super-agent-tv/i18n/vue";
 import { computed, markRaw, nextTick, onBeforeUnmount, onMounted, onScopeDispose, provide, ref, shallowReactive, shallowRef, watch } from "vue";
 import axios from "axios";
 import { debounce } from "lodash-es";
 import { ElMessage } from "element-plus";
 import { actualPlatform, isMobile } from "@/lib/platform";
 import { storeToRefs } from "pinia";
-import { IconLayoutBoard, IconUnlink } from "@tabler/icons-vue";
+import { IconUnlink } from "@tabler/icons-vue";
 import "element-plus/dist/index.css";
 import {
   VueFlow,
@@ -185,8 +179,8 @@ import {
 } from "@vue-flow/core";
 import { Background } from "@vue-flow/background";
 import { useCanvasTools } from "./useCanvasTools";
-import { uploadNodeFile } from "@toonflow/nodes-scaffold/workspaceFiles";
-import type { CanvasContext } from "@toonflow/tool-canvas/runtime";
+import { uploadNodeFile } from "@super-agent-tv/nodes-scaffold/workspaceFiles";
+import type { CanvasContext } from "@super-agent-tv/tool-canvas/runtime";
 import { loadNodeComponent } from "./loadNodeComponent";
 import { useCanvasHistory } from "./useCanvasHistory";
 import { useMediaToolResults } from "./useMediaToolResults";
@@ -204,14 +198,14 @@ import groupNode from "./components/groupNode.vue";
 import selectionToolbar from "./components/selectionToolbar.vue";
 import nodeSearch from "./components/nodeSearch.vue";
 import { finishGroupDrag, fitGroupBounds, getSelectionTree } from "./selectionNodes";
-import type { NodeOutput } from "@toonflow/nodes-scaffold/values";
-import { getAssetOutputs, validateConnection, type NodeConnectionFeedback, type NodeHandle } from "@toonflow/nodes-scaffold/connection";
-import { acceptsMediaFile, getMediaMimeType } from "@toonflow/node-shared/mediaTypes";
-import type { PickNodeAssets } from "@toonflow/nodes-scaffold/runtime";
-import { useNodeEvent } from "@toonflow/nodes-scaffold/nodeEvent";
-import { useNodeInputs } from "@toonflow/nodes-scaffold/nodeInputs";
-import type { NodeDocumentContext, NodeDocumentState } from "@toonflow/nodes-scaffold/nodeDocument";
-import { useNodeToolsContext } from "@toonflow/nodes-scaffold/nodeTools";
+import type { NodeOutput } from "@super-agent-tv/nodes-scaffold/values";
+import { getAssetOutputs, validateConnection, type NodeConnectionFeedback, type NodeHandle } from "@super-agent-tv/nodes-scaffold/connection";
+import { acceptsMediaFile, getMediaMimeType } from "@super-agent-tv/node-shared/mediaTypes";
+import type { PickNodeAssets } from "@super-agent-tv/nodes-scaffold/runtime";
+import { useNodeEvent } from "@super-agent-tv/nodes-scaffold/nodeEvent";
+import { useNodeInputs } from "@super-agent-tv/nodes-scaffold/nodeInputs";
+import type { NodeDocumentContext, NodeDocumentState } from "@super-agent-tv/nodes-scaffold/nodeDocument";
+import { useNodeToolsContext } from "@super-agent-tv/nodes-scaffold/nodeTools";
 import { useWorkspaceStore } from "@/stores/workspace";
 import { currentUser } from "@/stores/multiTenant";
 import { generalSettings, settingsStorage } from "@/stores/settings";
@@ -330,6 +324,9 @@ provide("copyNodeToClipboard", async (node: Parameters<typeof copyNodeToClipboar
   await copyNodeToClipboard(node, directory);
 });
 provide("retainNodeFiles", true);
+// 仅记录本画布正在排队或执行的节点，不写入节点快照、历史或剪贴板。
+const activeTaskNodes = shallowReactive(new Set<string>());
+provide("activeTaskNodes", activeTaskNodes);
 provide("selectionConnection", shallowRef<NodeConnectionFeedback>());
 const selectionLinkVisible = shallowRef(false);
 provide("selectionLinkVisible", selectionLinkVisible);
@@ -514,7 +511,7 @@ const { createCanvasContext, getNodeRevision } = useCanvasTools({
   findNode: findPersistentNode,
   flushSave: flushCanvasSave,
   async reloadPlugin(type, name) {
-    const event = new CustomEvent("toonflow:plugin-installed", { detail: { type, name } });
+    const event = new CustomEvent("superAgentTv:plugin-installed", { detail: { type, name } });
     // ACT: 当前画布等待目标节点加载，其他监听者仍通过安装事件刷新，避免本画布重复请求。
     handledPluginEvents.add(event);
     window.dispatchEvent(event);
@@ -568,6 +565,7 @@ defineExpose({ canvasId, canvasReady, assetsVisible, getCanvasContext, addNodeAt
   getMentionRevision: () => `${props.runtimeKey}:${getNodeRevision()}`,
   getRetainedNodes: canvasHistory.getRetainedNodes,
   get canvasListReady() { return canvasMenuRef.value?.initialized ?? false; },
+  get hasActiveTasks() { return activeTaskNodes.size > 0; },
   get saveBusy() { return savePaused; }, get loadError() { return canvasMenuRef.value?.loadError ?? ""; },
 });
 
@@ -664,9 +662,9 @@ function documentHandles(node: Node<DocumentNodeData>) {
 async function readDocumentCanvas(directory: string, canvasPath: string, nodeId: string) {
   checkDocumentDirectory(directory);
   const files = useWorkspaceFiles(directory);
-  const canvas = await files.readJson<{ toonflowCanvas?: boolean; nodes?: Node<DocumentNodeData>[] }>(canvasPath);
+  const canvas = await files.readJson<{ superAgentTvCanvas?: boolean; nodes?: Node<DocumentNodeData>[] }>(canvasPath);
   checkDocumentDirectory(directory);
-  if (canvas?.toonflowCanvas !== true || !Array.isArray(canvas.nodes)) throw new Error("文件不是有效画布");
+  if (canvas?.superAgentTvCanvas !== true || !Array.isArray(canvas.nodes)) throw new Error("文件不是有效画布");
   const node = canvas.nodes.find((item) => item && item.id === nodeId);
   if (!node) throw new Error("节点已删除，请刷新文件树");
   if (node.data !== undefined && (!node.data || typeof node.data !== "object" || Array.isArray(node.data))) throw new Error("节点数据无效");
@@ -788,7 +786,7 @@ function openNodeMenu(event: MouseEvent) {
   if (event.target instanceof Element && event.target.classList.contains("vue-flow__pane")) nodeMenuRef.value?.openMenu(event, true);
 }
 
-const openFreeCanvasEditor = Symbol.for("toonflow.openFreeCanvasEditor");
+const openFreeCanvasEditor = Symbol.for("superAgentTv.openFreeCanvasEditor");
 
 function openFreeCanvas() {
   if (!props.active || props.settingsVisible || !project.value?.directory || !canvasReady.value) return;
@@ -864,7 +862,7 @@ const saveCanvas = debounce((directory: string, fileName: string) => {
   // ACT: 同页保存按顺序完成，防止慢请求覆盖后续修改；不处理多个客户端的并发编辑。
   saving = saving.then(async () => {
     try {
-      await useWorkspaceFiles(directory).writeJson(fileName, { toonflowCanvas: true, nodes: flow.nodes, edges: flow.edges, viewport: flow.viewport });
+      await useWorkspaceFiles(directory).writeJson(fileName, { superAgentTvCanvas: true, nodes: flow.nodes, edges: flow.edges, viewport: flow.viewport });
       saveError = undefined;
       canvasSaveError.value = "";
       if (revision === saveRevision) canvasDirty.value = false;
@@ -987,6 +985,14 @@ watch(
   { immediate: true, flush: "post" }
 );
 onScopeDispose(() => elementSaveWatchers.forEach((stop) => stop()));
+// 只在缩放时统一换算屏幕尺寸，平移不更新端口，也不触发节点重测。
+watch([canvasElement, () => viewport.value.zoom, showEdges], ([element, zoom, visible]) => {
+  if (!element || zoom <= 0) return;
+  // 连接圆环统一缩小到 0.75 倍，并按缩放反算保持固定屏幕尺寸。
+  element.style.setProperty("--canvasHandleScale", String(1.5 / zoom));
+  // 低倍率下不要把相邻节点之间的短连线整个遮住。
+  flow.connectionRadius.value = visible ? Math.min(20 / zoom, 20) : 0;
+}, { immediate: true });
 const movingSelectionViewport = ref(false);
 const resumeEdgeAnimations = debounce(() => { movingSelectionViewport.value = false; }, 150);
 watch(() => [viewport.value.x, viewport.value.y, viewport.value.zoom], () => {
@@ -1375,7 +1381,7 @@ function resetCanvasKeys() {
 
 watch([() => props.active, () => props.settingsVisible, () => generalSettings.value.canvasShortcuts], resetCanvasKeys, { deep: true, flush: "sync", immediate: true });
 
-function refreshInstalled(event: WindowEventMap["toonflow:plugin-installed"]) {
+function refreshInstalled(event: WindowEventMap["superAgentTv:plugin-installed"]) {
   if (event.detail.type === "node" && !handledPluginEvents.has(event)) void loadRemoteNodes(event.detail.name);
 }
 
@@ -1386,8 +1392,8 @@ onMounted(() => {
   window.addEventListener("keydown", updateCanvasKeys, true);
   window.addEventListener("keyup", updateCanvasKeys, true);
   window.addEventListener("blur", resetCanvasKeys);
-  window.addEventListener("toonflow:plugin-installed", refreshInstalled);
-  window.addEventListener("toonflow:node-config-updated", refreshNodeConfig);
+  window.addEventListener("superAgentTv:plugin-installed", refreshInstalled);
+  window.addEventListener("superAgentTv:node-config-updated", refreshNodeConfig);
   document.addEventListener("paste", pasteNode);
   document.addEventListener("copy", copyNode);
   document.addEventListener("beforecopy", beforeClipboard);
@@ -1398,8 +1404,8 @@ onBeforeUnmount(() => {
   window.removeEventListener("keydown", updateCanvasKeys, true);
   window.removeEventListener("keyup", updateCanvasKeys, true);
   window.removeEventListener("blur", resetCanvasKeys);
-  window.removeEventListener("toonflow:plugin-installed", refreshInstalled);
-  window.removeEventListener("toonflow:node-config-updated", refreshNodeConfig);
+  window.removeEventListener("superAgentTv:plugin-installed", refreshInstalled);
+  window.removeEventListener("superAgentTv:node-config-updated", refreshNodeConfig);
   document.removeEventListener("paste", pasteNode);
   document.removeEventListener("copy", copyNode);
   document.removeEventListener("beforecopy", beforeClipboard);
@@ -1415,7 +1421,7 @@ provide("nodeConfig", (nodeType: string) => nodeConfigs.value[nodeType] ?? {});
 // 生成节点上次手动选择的模型按媒体类型写入用户设置，新建节点优先使用。
 function readModelMemory(): Record<string, unknown> {
   try {
-    const value = JSON.parse(settingsStorage.getItem("toonflow.nodeModels") ?? "{}");
+    const value = JSON.parse(settingsStorage.getItem("superAgentTv.nodeModels") ?? "{}");
     return value && typeof value === "object" && !Array.isArray(value) ? value : {};
   } catch { return {}; }
 }
@@ -1426,7 +1432,7 @@ provide("nodeModelMemory", {
   },
   set: (type: string, key: string) => {
     const memory = readModelMemory();
-    if (memory[type] !== key) settingsStorage.setItem("toonflow.nodeModels", JSON.stringify({ ...memory, [type]: key }));
+    if (memory[type] !== key) settingsStorage.setItem("superAgentTv.nodeModels", JSON.stringify({ ...memory, [type]: key }));
   },
 });
 provide("workspaceFiles", () => {
@@ -1500,7 +1506,7 @@ async function loadRemoteNodes(reloadName?: string, requireReload = false) {
   try {
     const { data } = await axios.get<{ code: number; data: { name: string; displayName: string; url: string; enabled?: boolean; config?: Record<string, unknown> }[] }>(
       "/api/nodes/get",
-      { headers: { "Cache-Control": "no-cache", "x-toonflow-workspace": "1" } }
+      { headers: { "Cache-Control": "no-cache", "x-super-agent-tv-workspace": "1" } }
     );
     if (requestId !== loadRequest) {
       if (requireReload) throw new Error("画布正在加载或编辑，请稍后重试");
@@ -1555,8 +1561,10 @@ const defaultEdgeOptions = markRaw({
   type: "simplebezier",
   animated: false,
   class: ({ sourceNode, targetNode }: GraphEdge) => {
-    if (!sourceNode.selected && !sourceNode.dragging && !targetNode.selected && !targetNode.dragging) return "";
-    return ["edgeNodeActive", generalSettings.value.canvasEdgeColorMode !== "none" && "edgeActive", generalSettings.value.canvasEdgeAnimationEnabled && "animated"].filter(Boolean).join(" ");
+    const selected = sourceNode.selected || sourceNode.dragging || targetNode.selected || targetNode.dragging;
+    if (!selected && !activeTaskNodes.has(targetNode.id)) return "";
+    // 隐藏连线时仍只显示选中或拖动节点的关联边。
+    return [selected && "edgeNodeActive", generalSettings.value.canvasEdgeColorMode !== "none" && "edgeActive", generalSettings.value.canvasEdgeAnimationEnabled && "animated"].filter(Boolean).join(" ");
   },
   focusable: false,
   selectable: false,
@@ -1609,34 +1617,6 @@ const defaultEdgeOptions = markRaw({
   gap: 8px;
   span { margin-inline-end: auto; color: var(--el-text-color-secondary); }
   :deep(.el-button + .el-button) { margin-left: 0; }
-}
-
-.freeCanvasActions {
-  position: absolute;
-  top: 16px;
-  right: 16px;
-  z-index: 6;
-  display: flex;
-  align-items: center;
-  gap: 6px;
-}
-
-.freeCanvasEntry {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  padding: 8px 12px;
-  border: 1px solid var(--el-border-color-light);
-  border-radius: 999px;
-  background: var(--el-bg-color-overlay);
-  box-shadow: var(--el-box-shadow-lighter);
-  color: var(--el-text-color-primary);
-  font: inherit;
-  font-size: 13px;
-  cursor: pointer;
-
-  &:hover { border-color: var(--el-color-primary); color: var(--el-color-primary); }
-  &:focus-visible { outline: 2px solid var(--el-color-primary); outline-offset: 2px; }
 }
 
 .canvas {

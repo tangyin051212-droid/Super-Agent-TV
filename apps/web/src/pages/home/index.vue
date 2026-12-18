@@ -106,7 +106,7 @@
 </template>
 
 <script setup lang="ts">
-import { translate } from "@toonflow/i18n/vue";
+import { translate } from "@super-agent-tv/i18n/vue";
 import axios from "axios";
 import { computed, defineAsyncComponent, onMounted, onUnmounted, provide, ref, watch } from "vue";
 import { useRouter } from "vue-router";
@@ -270,7 +270,7 @@ async function openExistingProject() {
   creating.value = true;
   try {
     const { directory, empty } = await useWorkspaceFiles(path).list();
-    if (empty) await useWorkspaceFiles(directory).writeJson("画布1.json", { toonflowCanvas: true, nodes: [], edges: [], viewport: { x: 0, y: 0, zoom: 1 } }, true);
+    if (empty) await useWorkspaceFiles(directory).writeJson("画布1.json", { superAgentTvCanvas: true, nodes: [], edges: [], viewport: { x: 0, y: 0, zoom: 1 } }, true);
     await workspaceStore.openProject(directory);
     await enterWorkspace();
   } catch (err) {
@@ -409,7 +409,7 @@ async function createProject(request?: NonNullable<typeof workspaceStore.pending
       ElMessage.warning("该文件夹不为空，请重新选择空文件夹，或点击目录右侧清除按钮自动新建项目。");
       return;
     }
-    await useWorkspaceFiles(directory).writeJson("画布1.json", { toonflowCanvas: true, nodes: [], edges: [], viewport: { x: 0, y: 0, zoom: 1 } }, true);
+    await useWorkspaceFiles(directory).writeJson("画布1.json", { superAgentTvCanvas: true, nodes: [], edges: [], viewport: { x: 0, y: 0, zoom: 1 } }, true);
     await workspaceStore.openProject(directory);
     if (request.prompt.trim() || request.attachments?.length) {
       workspaceStore.pendingAgentMessage = { ...request, directory: workspaceStore.project!.directory };

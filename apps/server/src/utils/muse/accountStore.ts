@@ -1,6 +1,7 @@
 import { randomBytes } from "node:crypto";
+import { maskedLogin } from "@super-agent-tv/providers/loginAccount";
 import { dirname, join } from "node:path";
-import { existsSync, mkdir, readFile, writeAtomic } from "@toonflow/file";
+import { existsSync, mkdir, readFile, writeAtomic } from "@super-agent-tv/file";
 import conf from "@/utils/conf";
 import { normalizeProxy, publicProxy } from "./proxyRelay";
 import type {
@@ -20,11 +21,20 @@ export const museVmlTtlSeconds = 2 * 86400;
 const defaultConfig: MuseConfig = {
   chromiumPath: "",
   concurrency: 2,
-  imageTimeoutSec: 300,
-  videoTimeoutSec: 480,
-  keepaliveEnabled: true,
-  keepaliveDisabledAccounts: false,
+  perAccount: 2,
 };
+
+export function publicLoginAccount(account: { loginAccount?: string; label: string }): string | undefined {
+  const direct = maskedLogin(account.loginAccount ?? "") || maskedLogin(account.label);
+  if (direct) return direct;
+  // \u517C\u5BB9\u65E7\u6807\u7B7E\u4E2D\u7684\u72EC\u7ACB\u8D26\u53F7\uFF0C\u5907\u6CE8\u548C\u5E73\u53F0\u7F16\u53F7\u4E0D\u4F5C\u4E3A\u8EAB\u4EFD\u3002
+  const legacy = account.label.match(/(?:^|[\s\uFF08(\uFF1A:])([\p{L}\p{N}.+_*\u2022\u2026-]+@[\w-]+(?:\.[\w-]+)+|\+?\d[\d*\u2026\u2022]{5,20}\d)(?:$|[\s\uFF09)])/u);
+  return maskedLogin(legacy?.[1] ?? "") || undefined;
+}
+
+function tokenCount(value: unknown): number | undefined {
+  return typeof value === "number" && Number.isFinite(value) && value >= 0 && value <= Number.MAX_SAFE_INTEGER ? value : undefined;
+}
 
 export function getMuseDataDir(): string {
   return join(dirname(conf.path), "muse");
@@ -259,7 +269,16 @@ class MuseAccountStore {
   private loaded = false;
   private accounts: MuseAccountRecord[] = [];
   private config: MuseConfig = { ...defaultConfig };
-  private busyIds = new Set<string>();
+  private busyIds = new Map<string, number>();
+
+  private limit(account: MuseAccountRecord) {
+    return Math.min(this.config.concurrency, this.config.perAccount);
+  }
+
+  private hasRoom(account: MuseAccountRecord) {
+    return (this.busyIds.get(account.id) ?? 0) < this.limit(account);
+  }
+
   private activeSlots = 0;
   private waiters: Array<() => void> = [];
   private ioQueue: Promise<unknown> = Promise.resolve();
@@ -282,13 +301,14 @@ class MuseAccountStore {
         try {
           const text = await readFile(accountsPath, "utf8");
           const parsed = JSON.parse(text) as { accounts?: unknown[] } | unknown[];
-          const list = Array.isArray(parsed) ? parsed : Array.isArray(parsed?.accounts) ? parsed.accounts : [];
-          this.accounts = list
-            .filter((item): item is Record<string, unknown> => Boolean(item && typeof item === "object"))
-            .map(item => this.hydrateAccount(item));
-        } catch (error) {
-          console.warn("[Muse] 读取 accounts.json 失败，使用空列表：", error);
-          this.accounts = [];
+          const list = Array.isArray(parsed) ? parsed : parsed?.accounts;
+          if (!Array.isArray(list)) throw new Error("账号列表格式错误");
+          this.accounts = list.map(item => {
+            if (!item || typeof item !== "object" || Array.isArray(item)) throw new Error("账号记录格式错误");
+            return this.hydrateAccount(item as Record<string, unknown>);
+          });
+        } catch {
+          throw new Error("Muse 账号配置读取失败，请检查配置文件。");
         }
       }
 
@@ -335,13 +355,14 @@ class MuseAccountStore {
     const rawQuota = raw.quota && typeof raw.quota === "object" && !Array.isArray(raw.quota) ? raw.quota as Record<string, unknown> : null;
     const quota: MuseQuotaInfo | null = rawQuota
       ? {
+          tokenRemaining: tokenCount(rawQuota.tokenRemaining),
+          tokenTotal: tokenCount(rawQuota.tokenTotal),
           plan: String(rawQuota.plan ?? ""),
           weeklyReset: String(rawQuota.weeklyReset ?? ""),
           weeklyUsedPct: rawQuota.weeklyUsedPct == null ? null : Number(rawQuota.weeklyUsedPct),
           extraUsedPct: rawQuota.extraUsedPct == null ? null : Number(rawQuota.extraUsedPct),
           extraLeft: rawQuota.extraLeft == null ? null : Number(rawQuota.extraLeft),
           extraExpires: String(rawQuota.extraExpires ?? ""),
-          rawText: String(rawQuota.rawText ?? ""),
           checkedAt: Number(rawQuota.checkedAt ?? 0),
         }
       : null;
@@ -349,6 +370,7 @@ class MuseAccountStore {
     return {
       id: typeof raw.id === "string" && raw.id.trim() ? raw.id.trim() : createAccountId(),
       label: typeof raw.label === "string" && raw.label.trim() ? raw.label.trim() : "Muse 账号",
+      loginAccount: typeof raw.loginAccount === "string" ? raw.loginAccount.trim() || undefined : undefined,
       cookies,
       cookiesExp,
       expiryAnchor,
@@ -373,14 +395,8 @@ class MuseAccountStore {
     };
     return {
       chromiumPath: typeof raw.chromiumPath === "string" ? raw.chromiumPath.trim() : defaultConfig.chromiumPath,
+      perAccount: clamp(raw.perAccount, 1, 4, defaultConfig.perAccount),
       concurrency: clamp(raw.concurrency, 1, 16, defaultConfig.concurrency),
-      imageTimeoutSec: clamp(raw.imageTimeoutSec, 60, 1200, defaultConfig.imageTimeoutSec),
-      videoTimeoutSec: clamp(raw.videoTimeoutSec, 60, 1800, defaultConfig.videoTimeoutSec),
-      keepaliveEnabled: typeof raw.keepaliveEnabled === "boolean" ? raw.keepaliveEnabled : defaultConfig.keepaliveEnabled,
-      keepaliveDisabledAccounts:
-        typeof raw.keepaliveDisabledAccounts === "boolean"
-          ? raw.keepaliveDisabledAccounts
-          : defaultConfig.keepaliveDisabledAccounts,
     };
   }
 
@@ -406,6 +422,7 @@ class MuseAccountStore {
     return {
       id: account.id,
       label: account.label,
+      loginAccount: publicLoginAccount(account),
       enabled: account.enabled,
       status: account.status,
       lastError: account.lastError,
@@ -422,8 +439,12 @@ class MuseAccountStore {
       expiresAt,
       expiresSource,
       proxy: publicProxy(account.proxy),
+      tokenRemaining: account.quota?.tokenRemaining,
+      tokenTotal: account.quota?.tokenTotal,
       quota: account.quota,
       busy: this.busyIds.has(account.id),
+      activeTasks: this.busyIds.get(account.id) ?? 0,
+      taskLimit: this.limit(account),
     };
   }
 
@@ -496,6 +517,7 @@ class MuseAccountStore {
 
   async addAccount(params: {
     label?: string;
+    loginAccount?: string;
     cookies: Record<string, string>;
     cookiesExp?: Record<string, number>;
     notes?: string;
@@ -514,6 +536,7 @@ class MuseAccountStore {
       const record: MuseAccountRecord = {
         id: createAccountId(),
         label: params.label?.trim() || defaultLabel,
+        loginAccount: params.loginAccount?.trim() || undefined,
         cookies: { ...params.cookies },
         cookiesExp: { ...(params.cookiesExp ?? {}) },
         expiryAnchor: now,
@@ -540,6 +563,7 @@ class MuseAccountStore {
     id: string,
     patch: {
       label?: string;
+      loginAccount?: string;
       enabled?: boolean;
       notes?: string;
       cookies?: Record<string, string>;
@@ -580,6 +604,9 @@ class MuseAccountStore {
         account.failCount = 0;
       }
 
+      if (typeof patch.loginAccount === "string" && patch.loginAccount.trim() !== publicLoginAccount(account)) {
+        account.loginAccount = patch.loginAccount.trim() || undefined;
+      }
       await this.saveAccountsLocked();
       this.notifyWaiters();
       return this.toPublic(account);
@@ -668,10 +695,10 @@ class MuseAccountStore {
 
   async deleteAccount(id: string): Promise<boolean> {
     await this.ensureLoaded();
-    if (this.busyIds.has(id)) {
-      throw Object.assign(new Error("该账号当前正在执行生成任务，请稍后再删除"), { status: 409 });
-    }
     return this.serialize(async () => {
+      if (this.busyIds.has(id)) {
+        throw Object.assign(new Error("该账号当前正在执行生成任务，请稍后再删除"), { status: 409 });
+      }
       const index = this.accounts.findIndex(item => item.id === id);
       if (index === -1) return false;
       this.accounts.splice(index, 1);
@@ -681,26 +708,29 @@ class MuseAccountStore {
     });
   }
 
-  private pickCandidate(excludeIds: Set<string>): MuseAccountRecord | null {
+  private pickCandidate(excludeIds: Set<string>, accountId?: string): MuseAccountRecord | null {
     const candidates = this.accounts.filter(
       account =>
         account.enabled
         && Boolean(account.cookies[museEssentialCookie])
+        && (!accountId || account.id === accountId)
         && !excludeIds.has(account.id)
-        && !this.busyIds.has(account.id),
+        && this.hasRoom(account),
     );
     if (!candidates.length) return null;
     candidates.sort((left, right) => {
       const statusRank = (s: string) => (s === "ok" ? 0 : s === "unknown" ? 1 : 2);
       const diffStatus = statusRank(left.status) - statusRank(right.status);
       if (diffStatus !== 0) return diffStatus;
+      const load = (this.busyIds.get(left.id) ?? 0) - (this.busyIds.get(right.id) ?? 0);
+      if (load) return load;
       if (left.failCount !== right.failCount) return left.failCount - right.failCount;
       return left.lastUsedAt - right.lastUsedAt;
     });
     return candidates[0] ?? null;
   }
 
-  async acquireForTask(excludeIds: Set<string>, signal?: AbortSignal): Promise<{ account: MuseAccountRecord; release: () => void }> {
+  async acquireForTask(excludeIds: Set<string>, signal?: AbortSignal, accountId?: string): Promise<{ account: MuseAccountRecord; release: () => void }> {
     await this.ensureLoaded();
     const enabledCount = this.accounts.filter(item => item.enabled && Boolean(item.cookies[museEssentialCookie])).length;
     if (enabledCount === 0) {
@@ -711,9 +741,9 @@ class MuseAccountStore {
       signal?.throwIfAborted();
       const maxSlots = Math.max(1, this.config.concurrency);
       if (this.activeSlots < maxSlots) {
-        const picked = this.pickCandidate(excludeIds);
+        const picked = this.pickCandidate(excludeIds, accountId);
         if (picked) {
-          this.busyIds.add(picked.id);
+          this.busyIds.set(picked.id, (this.busyIds.get(picked.id) ?? 0) + 1);
           this.activeSlots += 1;
           const snapshot = structuredClone(picked);
           let released = false;
@@ -722,7 +752,9 @@ class MuseAccountStore {
             release: () => {
               if (released) return;
               released = true;
-              this.busyIds.delete(snapshot.id);
+              const remaining = (this.busyIds.get(snapshot.id) ?? 1) - 1;
+              if (remaining > 0) this.busyIds.set(snapshot.id, remaining);
+              else this.busyIds.delete(snapshot.id);
               this.activeSlots = Math.max(0, this.activeSlots - 1);
               this.notifyWaiters();
             },
@@ -730,7 +762,7 @@ class MuseAccountStore {
         }
         // 所有剩余非排除账号都不可用且没有其他正在跑的任务
         const remainingPotential = this.accounts.some(
-          item => item.enabled && Boolean(item.cookies[museEssentialCookie]) && !excludeIds.has(item.id),
+          item => item.enabled && Boolean(item.cookies[museEssentialCookie]) && (!accountId || item.id === accountId) && !excludeIds.has(item.id),
         );
         if (!remainingPotential) {
           throw new Error("所有已启用的 Muse 账号均已尝试失败，请在「设置 → Muse 账号」检查账号状态或重新登录。");

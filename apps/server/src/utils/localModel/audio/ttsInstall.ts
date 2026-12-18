@@ -1,7 +1,7 @@
 import { createHash, randomUUID } from "node:crypto";
 import { dirname, join } from "node:path";
 import { createWriteStream } from "node:fs";
-import { mkdir, rename, rm, stat } from "@toonflow/file";
+import { mkdir, rename, rm, stat } from "@super-agent-tv/file";
 import { unzipSync } from "fflate";
 import { safeFetch } from "@/utils/media/safeFetch";
 import { bundledTtsRoot, getTtsSettings, ttsFilesReady } from "./tts";
@@ -140,7 +140,7 @@ async function fileMatches(path: string, size: number, digest: string) {
   if (!info?.isFile() || info.size !== size) return false;
   // ACT: 模型约 3.4 GB，绝不能整文件读入内存校验（会 OOM 崩溃）。
   // 复用项目既有流式哈希做法（见 localModel/index.ts matchesDigest）。
-  const { createReadStream } = await import("@toonflow/file");
+  const { createReadStream } = await import("@super-agent-tv/file");
   const hash = createHash("sha256");
   for await (const chunk of createReadStream(path)) hash.update(chunk);
   return hash.digest("hex") === digest;

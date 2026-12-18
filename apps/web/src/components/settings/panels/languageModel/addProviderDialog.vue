@@ -12,7 +12,7 @@
       <el-text v-if="fetching" type="info" size="small">正在获取…</el-text>
       <el-button v-else-if="modelError" size="small" text :icon="IconRefresh" @click="modelRefresh++">重试</el-button>
     </div>
-    <el-alert v-if="modelError" :title="modelError" type="error" :closable="false" showIcon />
+    <el-alert v-if="modelError" type="error" :closable="false" showIcon><template #title><errorNotice :message="modelError" /></template></el-alert>
     <div v-else-if="models.length" class="modelList" :style="{ height: `${Math.min(280, models.length * 38 + 36)}px` }" aria-label="模型列表">
       <el-auto-resizer>
         <template #default="{ height, width }">
@@ -21,15 +21,16 @@
       </el-auto-resizer>
     </div>
     <el-text v-else-if="!fetching" type="info" size="small">{{ formValues.apiKey ? '未获取到模型' : '填写 API Key 后自动获取模型列表' }}</el-text>
-    <el-alert v-if="formError" :title="formError" type="error" :closable="false" showIcon />
+    <el-alert v-if="formError" type="error" :closable="false" showIcon><template #title><errorNotice :message="formError" /></template></el-alert>
   </section>
 </template>
 
 <script setup lang="ts">
+import errorNotice from "@super-agent-tv/node-shared/errorNotice";
 import { computed, onBeforeUnmount, ref, shallowRef, watch } from "vue";
 import axios from "axios";
 import { IconRefresh } from "@tabler/icons-vue";
-import formCreate, { copyProviderRules, type Api, type Options } from "@toonflow/provider-web/formCreate";
+import formCreate, { copyProviderRules, type Api, type Options } from "@super-agent-tv/provider-web/formCreate";
 import type { BuiltinLanguageProvider } from "@/lib/builtinProviders";
 import messageMarkdown from "@/components/messageMarkdown.vue";
 import type { Column } from "element-plus";

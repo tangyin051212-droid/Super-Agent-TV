@@ -13,7 +13,7 @@
       <el-button size="small" :loading="loading" :disabled="!valid" @click="preview">预览首尾过渡</el-button>
       <span v-if="playable && !valid" role="status">过渡时长必须小于片段时长的一半</span>
       <canvas v-show="shown" ref="previewCanvas" aria-label="首尾画面各占一半的接缝中点" />
-      <span v-if="error" role="alert">{{ error }}</span>
+      <span v-if="error" role="alert"><errorNotice :message="error" /></span>
     </template>
     <label v-else>减少闪烁的力度
       <input type="range" min="2" max="31" step="1" :value="values.frames" @input="change('frames', $event)" />
@@ -23,9 +23,10 @@
 </template>
 
 <script setup lang="ts">
+import errorNotice from "@super-agent-tv/node-shared/errorNotice";
 import { computed, onScopeDispose, ref, shallowRef, watch } from "vue";
 import { ElButton } from "element-plus";
-import type { MediaTool } from "@toonflow/node-shared/mediaTools";
+import type { MediaTool } from "@super-agent-tv/node-shared/mediaTools";
 import videoPlayer from "./videoPlayer.vue";
 const props = defineProps<{ tool: MediaTool; src: string; values: Record<string, string | number> }>();
 const emit = defineEmits<{ updateValues: [values: Record<string, number>]; ready: [ready: boolean] }>();

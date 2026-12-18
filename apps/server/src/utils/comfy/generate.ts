@@ -1,6 +1,6 @@
 import { join } from "node:path";
-import { mkdir, readFile, writeFile } from "@toonflow/file";
-import type { MediaGenerationRequest, MediaModel } from "@toonflow/tools-scaffold/runtime";
+import { mkdir, readFile, writeFile } from "@super-agent-tv/file";
+import type { MediaGenerationRequest, MediaModel } from "@super-agent-tv/tools-scaffold/runtime";
 import { detectMimeType } from "@/utils/media/priceReference";
 import { resolveWorkspacePath } from "@/utils/workspace/files";
 import {
@@ -328,7 +328,7 @@ function withSupplementalH3Images(route: ComfyMediaRoute, count: number) {
   const prompt = structuredClone(route.prompt);
   const target = prompt[route.h3ReferenceId]!;
   for (let index = 0; index < missing; index++) {
-    let id = "toonflow_h3_image_" + index;
+    let id = "superAgentTv_h3_image_" + index;
     while (prompt[id]) id += "_";
     prompt[id] = { class_type: "LoadImage", inputs: { image: "" } };
     const position = route.hints.imageLoaders.length + index;
@@ -413,7 +413,7 @@ async function uploadComfyAsset(bytes: Uint8Array, mimeType: string, signal?: Ab
     .replace("quicktime", "mov")
     .replace("mpeg", "mp3")
     .replace("x-wav", "wav");
-  const name = `toonflow_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 8)}.${ext}`;
+  const name = `superAgentTv_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 8)}.${ext}`;
   const form = new FormData();
   form.append("image", new Blob([new Uint8Array(bytes)], { type: mimeType }), name);
   form.append("overwrite", "true");
@@ -513,7 +513,7 @@ export async function generateComfyMedia(
     ratioOptions,
     megapixels: mediaType === "video" ? videoMegapixels ?? 0.9 : undefined,
     scaleMultiplier,
-    outputPrefix: `toonflow_${Date.now().toString(36)}`,
+    outputPrefix: `superAgentTv_${Date.now().toString(36)}`,
   });
 
   signal?.throwIfAborted();
@@ -960,7 +960,7 @@ export function buildComfyRegionWorkflow(basePrompt: ApiPrompt, input: ComfyRegi
     size: input.size,
     imageNames: [],
     ratioOptions,
-    outputPrefix: `toonflow_region_${Date.now().toString(36)}`,
+    outputPrefix: `superAgentTv_region_${Date.now().toString(36)}`,
     randomizeSeeds: true,
   });
   if (capabilities.layoutProfile === "qwenEdit") {

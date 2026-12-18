@@ -1,10 +1,10 @@
 import UIAbility from "@ohos.app.ability.UIAbility";
 import window from "@ohos.window";
-import runtime from "libtoonflowRuntime.so";
+import runtime from "libsuperAgentTvRuntime.so";
 
 export default class entryAbility extends UIAbility {
   onWindowStageCreate(windowStage: window.WindowStage): void {
-    windowStage.loadContent("pages/index").catch((error: Error) => console.error(`无法加载 Toonflow：${error.message}`));
+    windowStage.loadContent("pages/index").catch((error: Error) => console.error(`无法加载 Super-Agent-TV：${error.message}`));
     windowStage.getMainWindow().then((mainWindow: window.Window) => {
       mainWindow.setPreferredOrientation(window.Orientation.AUTO_ROTATION_LANDSCAPE)
         .catch((error: Error) => console.error(`无法设置横屏：${error.message}`));

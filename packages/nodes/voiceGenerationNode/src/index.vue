@@ -3,6 +3,7 @@
     v-bind="nodeProps"
     :titleDetail="titleDetail"
     :processing="generating ? { text: '正在合成语音' } : undefined"
+    :taskActive="uploading || savingVoice"
     :progress="displayProgress"
     v-model:bottomVisible="node.selected"
     :topVisible="node.selected"
@@ -86,11 +87,11 @@
 import { computed, onMounted, onScopeDispose, ref } from "vue";
 import { ElButton, ElCard, ElInput, ElMessage, ElOption, ElSegmented, ElSelect } from "element-plus";
 import { IconMicrophone, IconMicrophone2, IconArrowUp, IconPlayerStop, IconTransfer, IconUpload, IconFolder, IconWand } from "@tabler/icons-vue";
-import { nodeSkeleton, nodeTools, useNode, z, type NodeHandle } from "@toonflow/nodes-scaffold/runtime";
-import { getMediaMimeType } from "@toonflow/node-shared/mediaTypes";
-import { showNodeError } from "@toonflow/node-shared/showNodeError";
-import { useNodeReferences } from "@toonflow/node-shared/useNodeReferences";
-import { useEstimatedProgress } from "@toonflow/node-shared/useToolProgress";
+import { nodeSkeleton, nodeTools, useNode, z, type NodeHandle } from "@super-agent-tv/nodes-scaffold/runtime";
+import { getMediaMimeType } from "@super-agent-tv/node-shared/mediaTypes";
+import { showNodeError } from "@super-agent-tv/node-shared/showNodeError";
+import { useNodeReferences } from "@super-agent-tv/node-shared/useNodeReferences";
+import { useEstimatedProgress } from "@super-agent-tv/node-shared/useToolProgress";
 
 type Voice = { id: string; description?: string; ref_text?: string; saved?: boolean; seconds?: number };
 
@@ -194,7 +195,7 @@ async function loadVoices() {
   if (voicesLoading.value) return;
   voicesLoading.value = true;
   try {
-    const result = await fetch("/api/tts/voices/list", { headers: { "x-toonflow-workspace": "1" } }).then(response => response.json());
+    const result = await fetch("/api/tts/voices/list", { headers: { "x-super-agent-tv-workspace": "1" } }).then(response => response.json());
     if (!disposed && result?.code === 200) voices.value = Array.isArray(result.data) ? result.data : [];
   } catch (error) {
     if (!disposed) showNodeError(error, "读取音色失败");
@@ -354,7 +355,7 @@ function cancel() {
 async function postJson<T>(url: string, body: unknown, signal: AbortSignal): Promise<T> {
   const response = await fetch(url, {
     method: "POST",
-    headers: { "Content-Type": "application/json", "x-toonflow-workspace": "1" },
+    headers: { "Content-Type": "application/json", "x-super-agent-tv-workspace": "1" },
     body: JSON.stringify(body),
     signal,
   });

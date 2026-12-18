@@ -10,7 +10,7 @@
         </div>
         <el-button v-if="manifestUrl" class="downloadButton" tag="a" :href="manifestUrl" download="sceneManifest.json" :icon="IconDownload" text size="small">下载清单</el-button>
       </div>
-      <el-alert v-if="manifestError" :title="manifestError" type="error" :closable="false" showIcon />
+      <el-alert v-if="manifestError" type="error" :closable="false" showIcon><template #title><errorNotice :message="manifestError" /></template></el-alert>
       <el-alert v-if="result.ai?.overviewError" :title="`全片总结失败：${result.ai.overviewError}`" type="warning" :closable="false" showIcon />
       <el-tabs v-model="activeTab" class="reportTabs" :class="{ singleView: !result.overview }">
         <el-tab-pane label="镜头明细" name="scenes">
@@ -45,7 +45,7 @@
                   </el-radio-group>
                 </div>
                 <div v-if="previewFile" class="previewStage">
-                  <p v-if="previewError" class="previewMessage" role="alert">{{ previewError }}</p>
+                  <p v-if="previewError" class="previewMessage" role="alert"><errorNotice :message="previewError" /></p>
                   <img v-else-if="previewUrl && previewFile.mimeType === 'image/jpeg'" :key="previewUrl" :src="previewUrl" :alt="`镜头 S${String(selectedScene.index).padStart(2, '0')} 关键帧`" @error="previewError = '关键帧无法预览，文件可能已被移动或删除'" />
                   <video v-else-if="previewUrl" ref="previewVideo" :key="previewUrl" :src="previewUrl" controls playsinline preload="metadata" :aria-label="`镜头 S${String(selectedScene.index).padStart(2, '0')} 视频片段`" @error="previewError = '视频片段无法预览，文件可能已被移动或删除'" />
                   <p v-else class="previewMessage" role="status">正在读取画面…</p>
@@ -85,11 +85,12 @@
 </template>
 
 <script setup lang="ts">
+import errorNotice from "@super-agent-tv/node-shared/errorNotice";
 import { computed, onBeforeUnmount, ref, watch } from "vue";
 import { ElAlert, ElButton, ElDialog, ElRadioButton, ElRadioGroup, ElScrollbar, ElTabPane, ElTabs } from "element-plus";
 import { IconClock, IconDownload, IconMovie, IconSparkles, IconWaveSine } from "@tabler/icons-vue";
-import { useNodeFiles } from "@toonflow/nodes-scaffold/workspaceFiles";
-import type { NodeMediaValue } from "@toonflow/nodes-scaffold/values";
+import { useNodeFiles } from "@super-agent-tv/nodes-scaffold/workspaceFiles";
+import type { NodeMediaValue } from "@super-agent-tv/nodes-scaffold/values";
 import type { AnalysisResult } from "./videoAnalysis";
 import { formatSceneTime } from "./resultNodes";
 

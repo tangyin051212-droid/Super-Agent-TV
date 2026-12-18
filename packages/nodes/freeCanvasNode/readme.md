@@ -1,6 +1,12 @@
 # 自由画布节点
 
-从工作区的「自由画布」打开编辑器，也可以双击已有的自由画布节点。编辑器直接调用本机 ComfyUI 工作流。
+从工作区的「自由画布」打开编辑器，也可以双击已有的自由画布节点。模型清单按实际底图、区域、文字与引用过滤，支持本地 ComfyUI 与已配置的图片供应商。
+
+## Agent / MCP 精细控制
+
+先用 `getNodeTools` 查本节点的函数，再用 `nodeTools` 调用。`node:getCanvasState` 返回构图与 revision。`node:editCanvas` 使用 expectedRevision 和 operations 批量更新底图、图层、笔迹、文字、选区和提示词。`node:setCanvasView` 控制工具和视口。`node:canvasHistory` 撤销或重做编辑批次，不会撤单。
+
+`node:exportCanvas` 直接合成 PNG，不消耗模型额度。要生成新作品，先 `node:getConfig`，按需 `node:setConfig`，确认后调用 `node:generateImage`。按 runId 对照 `node:getCanvasState` 的 generation 和下游结果。`node:stopCanvasGeneration` 只针对这次运行。不要把运行 ID 当作供应商任务 ID。
 
 ## 功能
 

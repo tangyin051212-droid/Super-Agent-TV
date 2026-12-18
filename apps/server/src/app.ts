@@ -2,7 +2,7 @@ import logger from "morgan";
 import express from "express";
 import cors from "cors";
 import { dirname, resolve } from "node:path";
-import { lstat, mkdir, readdir, readFile, unlink, writeAtomic } from "@toonflow/file";
+import { lstat, mkdir, readdir, readFile, unlink, writeAtomic } from "@super-agent-tv/file";
 import type { Request, Response, NextFunction } from "express";
 import buildRoute from "@/core";
 import { errorFromCause } from "@/lib/responseFormat";
@@ -10,7 +10,7 @@ import desktopRequest from "@/lib/desktop";
 import { getRuntimePlatform } from "@/lib/platform";
 import initializePlugins from "@/utils/plugins/initialize";
 import { languageRequest, setLocaleFallback, translateError, translateMessage } from "@/lib/i18n";
-import { detectLocale, normalizeLocale } from "@toonflow/i18n";
+import { detectLocale, normalizeLocale } from "@super-agent-tv/i18n";
 import type { ResolveModelRunner } from "@/types/localModels";
 import { configureModelRunners } from "@/utils/localModel/runners";
 
@@ -71,7 +71,7 @@ export async function createApp({
   resolveModelRunner?: ResolveModelRunner;
 }) {
   // conf 由下方的路由动态加载，必须先确定整个进程共用的数据目录。
-  if (dataDirectory) process.env.TOONFLOW_DATA_DIR = resolve(dataDirectory);
+  if (dataDirectory) process.env.SUPER_AGENT_TV_DATA_DIR = resolve(dataDirectory);
   const { default: conf } = await import("@/utils/conf");
   const providerDirectory = resolve(dirname(conf.path), "providers");
   const providerDirectoryInfo = await lstat(providerDirectory).catch((error: NodeJS.ErrnoException) => {
@@ -143,12 +143,12 @@ export async function createApp({
   const router = await import("@/router");
   router.default(app);
   const [{ createMcpRouter }, { getMcpTools, runInMcpRequest }, { authorizeMcp }, { skillResources }] = await Promise.all([
-    import("@toonflow/mcp"),
+    import("@super-agent-tv/mcp"),
     import("@/utils/mcp/tools"),
     import("@/utils/mcp/control"),
     import("@/utils/mcp/resources"),
   ]);
-  app.use("/mcp", createMcpRouter({ getTools: getMcpTools, authorize: authorizeMcp, resources: skillResources,
+  app.use("/mcp", createMcpRouter({ version: appVersion, getTools: getMcpTools, authorize: authorizeMcp, resources: skillResources,
     runInRequest: runInMcpRequest,
     translate: translateMessage,
     translateError,
@@ -162,7 +162,7 @@ export async function createApp({
     if (response.headersSent) return next(err);
     const body = errorFromCause(err);
     // ACT: 4xx 是已回给调用方的预期失败（如先读后建的 ENOENT、幂等建目录的 EEXIST），只记录 5xx，避免淹没真正的服务端错误。
-    if (body.code >= 500) console.error(err);
+    if (body.code >= 500) console.error("请求失败", request.method, body.code, body.message);
     response.status(body.code).json(body);
   });
 

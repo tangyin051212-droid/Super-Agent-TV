@@ -18,7 +18,7 @@ export type ProjectInspectResult = {
   items: Record<string, ProjectInspectInfo>;
 };
 
-const client = axios.create({ baseURL: "/api/workspaces", headers: { "x-toonflow-workspace": "1" } });
+const client = axios.create({ baseURL: "/api/workspaces", headers: { "x-super-agent-tv-workspace": "1" } });
 registerApiLanguage(client);
 
 const invalidNamePattern = /[\\/:*?"<>|\x00-\x1f]/;

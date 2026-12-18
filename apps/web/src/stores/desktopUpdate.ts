@@ -1,14 +1,21 @@
 import axios from "axios";
 import { computed, ref, shallowRef, watch } from "vue";
-import type { updateSnapshot } from "@toonflow/server/desktop";
-import { settings } from "@/stores/settings";
+import type { updateSnapshot } from "@super-agent-tv/server/desktop";
+import { ElMessage } from "element-plus";
+import { translate } from "@super-agent-tv/i18n/vue";
+import { saveSettings, settings } from "@/stores/settings";
+import { publicWeb } from "@/stores/multiTenant";
 import { actualPlatform } from "@/lib/platform";
 
-export const desktopAutoUpdate = computed(() => false);
+export const desktopAutoUpdate = computed(() => settings.value.desktopAutoUpdate !== false);
+export const desktopAutoUpdateSaving = ref(false);
+export const desktopUpdateDialogMode = ref<"startup" | "manual" | null>(null);
+export const desktopUpdateStarting = ref(false);
 export const desktopUpdateCustomUrl = computed(() => typeof settings.value.desktopUpdateCustomUrl === "string" ? settings.value.desktopUpdateCustomUrl : "");
 export const desktopUpdateSource = computed(() => settings.value.desktopUpdateSource === "custom" && desktopUpdateCustomUrl.value ? "custom" : "github");
 export const desktopUpdateKey = computed(() => desktopUpdateSource.value === "custom" ? `custom:${desktopUpdateCustomUrl.value}` : desktopUpdateSource.value);
 export const desktopUpdateSnapshot = shallowRef<updateSnapshot | null>(null);
+export const desktopReleasePageUrl = computed(() => desktopUpdateSnapshot.value?.releaseUrl || "https://github.com/tangyin051212-droid/Super-Agent-TV/releases/latest");
 export const desktopUpdateAction = ref<"read" | "check" | "download" | "apply" | null>(null);
 export const desktopUpdateChecking = computed(() => desktopUpdateAction.value === "check");
 export const desktopUpdateChecked = ref(false);
@@ -17,6 +24,7 @@ export const hasDesktopUpdate = computed(() => desktopUpdateSnapshot.value?.chan
   && !!(desktopUpdateSnapshot.value?.updateAvailable || desktopUpdateSnapshot.value?.updateReady));
 
 watch(desktopUpdateKey, () => {
+  desktopUpdateDialogMode.value = null;
   if (desktopUpdateSnapshot.value) desktopUpdateSnapshot.value = {
     ...desktopUpdateSnapshot.value, latestVersion: "", latestHash: "", error: "", updateAvailable: false, updateReady: false, updateProgress: undefined,
   };
@@ -89,17 +97,49 @@ export function stopDesktopUpdateObservation() {
   updateController?.abort();
 }
 
-export function registerDesktopAutoUpdate() {
-  // 版本更新改为仅在「设置 → 关于」界面查看并检查，不在后台自动轮询或下载。
-  return () => {};
+export async function saveDesktopAutoUpdate(enabled: boolean) {
+  if (desktopAutoUpdateSaving.value || enabled === desktopAutoUpdate.value) return;
+  desktopAutoUpdateSaving.value = true;
+  try {
+    await saveSettings(() => ({ desktopAutoUpdate: enabled }));
+    if (!enabled && desktopUpdateDialogMode.value === "startup") desktopUpdateDialogMode.value = null;
+  } catch {
+    ElMessage.error(translate("设置保存失败，请稍后重试"));
+  } finally {
+    desktopAutoUpdateSaving.value = false;
+  }
 }
 
+let startupStarted = false;
 export async function startDesktopUpdate() {
-  return runDesktopUpdate("read");
+  if (startupStarted || !actualPlatform.isLocalDesktop || publicWeb.value) return;
+  startupStarted = true;
+  desktopUpdateStarting.value = true;
+  const source = desktopUpdateKey.value;
+  const reminderKey = "desktopUpdateReminderShown";
+  try {
+    // 先核对上次安装结果；已准备好的更新不能被新一轮检查覆盖。
+    const local = await runDesktopUpdate("read");
+    if (!desktopAutoUpdate.value || !local.version || !local.channel || local.channel === "dev" || local.installFailure
+      || local.updating || source !== desktopUpdateKey.value) return;
+    try {
+      if (sessionStorage.getItem(reminderKey)) return;
+    } catch { /* WebView 存储不可用时仍按当前页面去重。 */ }
+    const result = local.updateReady || desktopUpdateChecked.value ? local : await runDesktopUpdate("check");
+    if (!desktopAutoUpdate.value || desktopUpdateDialogMode.value || source !== desktopUpdateKey.value || result.error || result.installFailure
+      || result.updating || !hasDesktopUpdate.value || !result.latestVersion || !result.version) return;
+    if (result.latestVersion === result.version && (!result.latestHash || result.latestHash === result.hash)) return;
+    desktopUpdateDialogMode.value = "startup";
+    try { sessionStorage.setItem(reminderKey, "1"); } catch { /* 当前页面只执行一次启动检查。 */ }
+  } catch {
+    // 启动检查失败不弹窗，仍可从关于页手动重试。
+  } finally {
+    desktopUpdateStarting.value = false;
+  }
 }
 
 export function runDesktopUpdate(nextAction: NonNullable<typeof desktopUpdateAction.value>) {
-  if (!actualPlatform.isLocalDesktop) {
+  if (!actualPlatform.isLocalDesktop || publicWeb.value) {
     desktopUpdateError.value = actualPlatform.isDesktop ? "连接其他设备时无法更新本机客户端，请断开并独立运行后重试。" : "请在桌面客户端中检查更新。";
     return Promise.reject(new Error(desktopUpdateError.value));
   }
@@ -123,15 +163,18 @@ export function runDesktopUpdate(nextAction: NonNullable<typeof desktopUpdateAct
     const progressTask = progressController && observeDownloadProgress(source, AbortSignal.any([controller.signal, progressController.signal]));
     try {
       const { data } = await axios.post<{ data: updateSnapshot }>(`/api/desktop/update/${nextAction}`, null, {
-        headers: { "x-toonflow-desktop": "1" }, signal: controller.signal,
-        timeout: nextAction === "check" ? 45000 : nextAction === "apply" ? 180000 : 0,
+        headers: { "x-super-agent-tv-desktop": "1" }, signal: controller.signal,
+        timeout: nextAction === "check" ? 75000 : nextAction === "apply" ? 180000 : 0,
       }).finally(async () => {
         progressController?.abort();
         await progressTask;
       });
       controller.signal.throwIfAborted();
       snapshot = publishUpdate(data.data, source);
-      if (nextAction === "check") desktopUpdateChecked.value = true;
+      if (nextAction === "check" && desktopUpdateKey.value === source) {
+        desktopUpdateChecked.value = !snapshot.error && snapshot.channel !== "dev";
+        if (snapshot.channel === "dev") desktopUpdateError.value = translate("开发版本不提供更新检查，请使用正式桌面客户端。");
+      }
     } catch (error) {
       if (controller.signal.aborted) throw error;
       // POST 断连也可能已经交接，只读回查；请求随 App 存活，不随关于页卸载而取消。

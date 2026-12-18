@@ -50,7 +50,7 @@
         </el-text>
         <el-button :icon="IconFolderPlus" :disabled="loading || editing || !listing || !!browseError" @click="manageEntry('mkdir')">新建文件夹</el-button>
       </div>
-      <el-alert v-if="browseError" :title="browseError" type="error" :closable="false" />
+      <el-alert v-if="browseError" type="error" :closable="false"><template #title><errorNotice :message="browseError" /></template></el-alert>
       <el-table
         v-loading="loading"
         class="directoryTable"
@@ -99,8 +99,9 @@
 </template>
 
 <script setup lang="ts">
+import errorNotice from "@super-agent-tv/node-shared/errorNotice";
 import axios from "axios";
-import { translate } from "@toonflow/i18n/vue";
+import { translate } from "@super-agent-tv/i18n/vue";
 import { computed, onBeforeUnmount, ref } from "vue";
 import { ElMessage, ElMessageBox } from "element-plus";
 import {
@@ -201,7 +202,7 @@ async function chooseDirectory(initialDirectory?: string): Promise<string | null
     : selectedDirectory.value.trim();
   try {
     if (!publicWeb.value && actualPlatform.isLocalDesktop) {
-      const { data } = await axios.post<{ data: { directory: string | null } }>("/api/desktop/selectDirectory", null, { headers: { "x-toonflow-desktop": "1" } });
+      const { data } = await axios.post<{ data: { directory: string | null } }>("/api/desktop/selectDirectory", null, { headers: { "x-super-agent-tv-desktop": "1" } });
       if (data.data.directory) selectedDirectory.value = data.data.directory;
       return data.data.directory;
     }
@@ -209,7 +210,7 @@ async function chooseDirectory(initialDirectory?: string): Promise<string | null
       const { data } = await axios.post<{ code: number; data: { native: boolean; directory: string | null } }>(
         "/api/workspaces/selectDirectory",
         startDir ? { initialDirectory: startDir } : {},
-        { headers: { "x-toonflow-workspace": "1" } },
+        { headers: { "x-super-agent-tv-workspace": "1" } },
       );
       if (data.data.native) {
         if (data.data.directory) selectedDirectory.value = data.data.directory;
@@ -244,7 +245,7 @@ async function loadDirectory(target: { path?: string; absolutePath?: string }, s
     const params = target.absolutePath ? { absolutePath: target.absolutePath } : { path: target.path ?? "" };
     const { data } = await axios.get<{ code: number; data: Omit<DirectoryListing, "entries">; message: string }>("/api/workspaces/list", {
       params,
-      headers: { "x-toonflow-workspace": "1" },
+      headers: { "x-super-agent-tv-workspace": "1" },
     });
     if (data.code !== 200) throw new Error(data.message);
     const meta = {

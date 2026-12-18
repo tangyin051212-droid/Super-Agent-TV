@@ -1,5 +1,5 @@
-import { constants, copyFile, cp, lstat, mkdir, open, readdir, rename, rm, rmdir, unlink, realpath, writeAtomic } from "@toonflow/file";
-import { ASSET_ROOT, LEGACY_ASSET_ROOT } from "@toonflow/asset-paths";
+import { constants, copyFile, cp, lstat, mkdir, open, readdir, rename, rm, rmdir, unlink, realpath, writeAtomic } from "@super-agent-tv/file";
+import { ASSET_ROOT, LEGACY_ASSET_ROOT } from "@super-agent-tv/asset-paths";
 import { createHmac, randomBytes } from "node:crypto";
 import { dirname, isAbsolute, relative, resolve, sep } from "node:path";
 import type { Request } from "express";
@@ -77,8 +77,8 @@ export async function isCanvasJsonFile(path: string): Promise<boolean> {
     const header = buffer.toString("utf8", 0, bytesRead);
     if (!/^\s*\{/.test(header)) return false;
     // ACT: 与前端一致，只快速识别根对象首字段；其他顺序完整解析，避免嵌套标记误判。
-    if (/^\s*\{\s*"toonflowCanvas"\s*:\s*true\s*[,}]/.test(header)) return true;
-    return JSON.parse((bytesRead < buffer.length ? header : await file.readFile("utf8")).trimStart())?.toonflowCanvas === true;
+    if (/^\s*\{\s*"superAgentTvCanvas"\s*:\s*true\s*[,}]/.test(header)) return true;
+    return JSON.parse((bytesRead < buffer.length ? header : await file.readFile("utf8")).trimStart())?.superAgentTvCanvas === true;
   } catch (error) {
     if (error instanceof SyntaxError) return false;
     throw error;

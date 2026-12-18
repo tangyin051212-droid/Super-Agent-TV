@@ -6,18 +6,19 @@
         <path :d="wavePath" :stroke="String(values.color)" />
       </svg>
     </div>
-    <p v-if="background.error.value" class="previewError" role="alert">{{ background.error.value }}</p>
+    <p v-if="background.error.value" class="previewError" role="alert"><errorNotice :message="background.error.value" /></p>
     <label class="waveColor">波形颜色<input type="color" :value="values.color" @input="changeColor" /></label>
     <audioPlayer ref="player" v-model:pcmOptions="pcmOptions" :src="src" :mimeType="source.mimeType" seekOnWaveform @decoded="samples = $event" />
   </div>
 </template>
 
 <script setup lang="ts">
+import errorNotice from "@super-agent-tv/node-shared/errorNotice";
 import { computed, inject, ref, shallowRef, watch, type Ref } from "vue";
-import type { NodeMediaValue } from "@toonflow/nodes-scaffold/runtime";
-import type { MediaToolAttachment } from "@toonflow/node-shared/mediaTools";
-import { getPcmOptions, isPcmMimeType, type PcmOptions } from "@toonflow/node-shared/pcmPreview";
-import { useMediaToolAttachment } from "@toonflow/node-shared/useMediaToolAttachment";
+import type { NodeMediaValue } from "@super-agent-tv/nodes-scaffold/runtime";
+import type { MediaToolAttachment } from "@super-agent-tv/node-shared/mediaTools";
+import { getPcmOptions, isPcmMimeType, type PcmOptions } from "@super-agent-tv/node-shared/pcmPreview";
+import { useMediaToolAttachment } from "@super-agent-tv/node-shared/useMediaToolAttachment";
 import audioPlayer from "./audioPlayer.vue";
 
 const props = defineProps<{ src: string; source: NodeMediaValue; values: Record<string, string | number>; attachments: MediaToolAttachment[] }>();

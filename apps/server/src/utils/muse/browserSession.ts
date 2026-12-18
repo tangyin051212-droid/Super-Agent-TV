@@ -1,6 +1,6 @@
 import { spawn, spawnSync } from "node:child_process";
 import { dirname, join, resolve } from "node:path";
-import { mkdir, rm } from "@toonflow/file";
+import { mkdir, rm } from "@super-agent-tv/file";
 import conf from "@/utils/conf";
 import { MuseCdpClient } from "./cdpClient";
 
@@ -65,7 +65,7 @@ const staleProfileLocks = [
 let cachedDesktopVisibility: DesktopVisibilityInfo | null = null;
 
 function getLauncherScriptPath(): string {
-  return resolve(dirname(conf.path), "..", "startToonflow.bat");
+  return resolve(dirname(conf.path), "..", "startSuperAgentTv.bat");
 }
 
 export async function detectDesktopVisibility(): Promise<DesktopVisibilityInfo> {
@@ -83,7 +83,7 @@ export async function detectDesktopVisibility(): Promise<DesktopVisibilityInfo> 
   }
 
   const psScript = `
-Add-Type -Namespace ToonflowWin32 -Name DesktopQuery -MemberDefinition @"
+Add-Type -Namespace SuperAgentTvWin32 -Name DesktopQuery -MemberDefinition @"
 [DllImport("user32.dll")] public static extern IntPtr GetProcessWindowStation();
 [DllImport("user32.dll")] public static extern IntPtr GetThreadDesktop(uint dwThreadId);
 [DllImport("kernel32.dll")] public static extern uint GetCurrentThreadId();
@@ -91,9 +91,9 @@ Add-Type -Namespace ToonflowWin32 -Name DesktopQuery -MemberDefinition @"
 "@
 $len = 0
 $ws = New-Object System.Text.StringBuilder 256
-[void][ToonflowWin32.DesktopQuery]::GetUserObjectInformation([ToonflowWin32.DesktopQuery]::GetProcessWindowStation(), 2, $ws, 512, [ref]$len)
+[void][SuperAgentTvWin32.DesktopQuery]::GetUserObjectInformation([SuperAgentTvWin32.DesktopQuery]::GetProcessWindowStation(), 2, $ws, 512, [ref]$len)
 $desk = New-Object System.Text.StringBuilder 256
-[void][ToonflowWin32.DesktopQuery]::GetUserObjectInformation([ToonflowWin32.DesktopQuery]::GetThreadDesktop([ToonflowWin32.DesktopQuery]::GetCurrentThreadId()), 2, $desk, 512, [ref]$len)
+[void][SuperAgentTvWin32.DesktopQuery]::GetUserObjectInformation([SuperAgentTvWin32.DesktopQuery]::GetThreadDesktop([SuperAgentTvWin32.DesktopQuery]::GetCurrentThreadId()), 2, $desk, 512, [ref]$len)
 Write-Output "$($ws.ToString())|$($desk.ToString())"
 `.trim();
 
@@ -139,7 +139,7 @@ export async function assertDesktopVisible(): Promise<DesktopVisibilityInfo> {
   if (!info.visible) {
     throw Object.assign(
       new Error(
-        `当前 Toonflow 服务运行在不可见的后台桌面（${info.desktopName || "非交互桌面"}），无法在您的屏幕上弹出 Chrome 登录窗口。请双击项目根目录的 startToonflow.bat 在桌面重新启动服务后再点击登录。`,
+        `当前 Super-Agent-TV 服务运行在不可见的后台桌面（${info.desktopName || "非交互桌面"}），无法在您的屏幕上弹出 Chrome 登录窗口。请双击项目根目录的 startSuperAgentTv.bat 在桌面重新启动服务后再点击登录。`,
       ),
       { status: 409 },
     );

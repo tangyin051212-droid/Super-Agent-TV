@@ -1,10 +1,10 @@
 import { inject, nextTick, watch, type Ref } from "vue";
 import { useVueFlow, type GraphNode, type XYPosition } from "@vue-flow/core";
-import { useNodeEvent, useNodeToolsContext, validateConnection } from "@toonflow/nodes-scaffold/runtime";
-import { canvasSchemas, isNodeToolAllowed, type CanvasContext, type CanvasToolCall } from "@toonflow/tool-canvas/runtime";
-import { asrRequestSchema } from "@toonflow/tools-scaffold/runtime";
-import { pluginDevelopmentSchema, type PluginInstallPreview, type PluginUploadDraft } from "@toonflow/server/pluginDevelopment";
-import { isBrowserAudioAsrSupported, transcribeBrowserAudio } from "@toonflow/asr";
+import { useNodeEvent, useNodeToolsContext, validateConnection } from "@super-agent-tv/nodes-scaffold/runtime";
+import { canvasSchemas, isNodeToolAllowed, type CanvasContext, type CanvasToolCall } from "@super-agent-tv/tool-canvas/runtime";
+import { asrRequestSchema } from "@super-agent-tv/tools-scaffold/runtime";
+import { pluginDevelopmentSchema, type PluginInstallPreview, type PluginUploadDraft } from "@super-agent-tv/server/pluginDevelopment";
+import { isBrowserAudioAsrSupported, transcribeBrowserAudio } from "@super-agent-tv/asr";
 import useWorkspaceFiles from "@/lib/workspaceFiles";
 import http from "@/lib/http";
 import { confirmPluginInstall } from "@/lib/pluginInstallConfirmation";

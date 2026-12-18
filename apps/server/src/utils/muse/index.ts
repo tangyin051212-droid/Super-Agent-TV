@@ -11,38 +11,11 @@ import {
   getInteractiveLoginStatus,
   isHeadlessBrowserRunning,
   queryAccountQuota,
-  renewSessionHttp,
   startInteractiveLogin,
   submitInteractiveLoginStep,
-  testAccount,
 } from "./engine";
 import { fetchWithProxy, normalizeProxy } from "./proxyRelay";
-import type { MuseKeepaliveAccountResult, MuseKeepaliveState, MuseProxyConfig } from "./types";
-
-const keepaliveIntervalMs = 15 * 60 * 1000;
-
-let keepaliveTimer: ReturnType<typeof setInterval> | null = null;
-const keepaliveState: MuseKeepaliveState = {
-  running: false,
-  lastRunAt: 0,
-  lastResults: [],
-};
-
-async function verifyImportedAccountBestEffort(accountId: string) {
-  const record = await museStore.getAccount(accountId);
-  if (!record) return null;
-  try {
-    await renewSessionHttp(record, {
-      wakeVm: true,
-      persist: true,
-      signal: AbortSignal.timeout(12000),
-    });
-  } catch {
-    // 导入/更新时校验失败不回滚已保存账号，状态与错误信息已由 renewSessionHttp 记录或保持原样
-  }
-  const latest = await museStore.getAccount(accountId);
-  return latest ? museStore.toPublic(latest) : null;
-}
+import type { MuseProxyConfig } from "./types";
 
 export async function getMuseStatus() {
   const [accounts, stats, config, chromium, desktop] = await Promise.all([
@@ -60,13 +33,13 @@ export async function getMuseStatus() {
     desktop,
     browserRunning: isHeadlessBrowserRunning(),
     login: getInteractiveLoginStatus(),
-    keepalive: { ...keepaliveState },
   };
 }
 
 export async function addMuseAccounts(params: {
   rawCookies: string;
   label?: string;
+  loginAccount?: string;
   notes?: string;
   proxy?: unknown;
   batch?: boolean;
@@ -93,8 +66,7 @@ export async function addMuseAccounts(params: {
         notes: params.notes,
         proxy,
       });
-      const verified = await verifyImportedAccountBestEffort(created.id);
-      added.push(verified ?? created);
+      added.push(created);
     }
     return { added, failed };
   }
@@ -102,18 +74,19 @@ export async function addMuseAccounts(params: {
   const parsed = parseCookieInput(raw);
   const created = await museStore.addAccount({
     label: params.label,
+    loginAccount: params.loginAccount,
     cookies: parsed.cookies,
     cookiesExp: parsed.cookiesExp,
     notes: params.notes,
     proxy,
   });
-  const verified = await verifyImportedAccountBestEffort(created.id);
-  return { added: [verified ?? created], failed: [] };
+  return { added: [created], failed: [] };
 }
 
 export async function updateMuseAccount(params: {
   id: string;
   label?: string;
+  loginAccount?: string;
   enabled?: boolean;
   notes?: string;
   rawCookies?: string;
@@ -128,8 +101,9 @@ export async function updateMuseAccount(params: {
     cookies = parsed.cookies;
     cookiesExp = parsed.cookiesExp;
   }
-  const updated = await museStore.updateAccount(params.id, {
+  return museStore.updateAccount(params.id, {
     label: params.label,
+    loginAccount: params.loginAccount,
     enabled: params.enabled,
     notes: params.notes,
     cookies,
@@ -138,59 +112,6 @@ export async function updateMuseAccount(params: {
     clearProxy: params.clearProxy,
     keepProxyPassword: params.keepProxyPassword,
   });
-  if (cookies) {
-    const verified = await verifyImportedAccountBestEffort(updated.id);
-    if (verified) return verified;
-  }
-  return updated;
-}
-
-export async function runMuseKeepalive(options: { accountId?: string; wakeVm?: boolean } = {}): Promise<MuseKeepaliveState> {
-  if (keepaliveState.running) return { ...keepaliveState };
-  keepaliveState.running = true;
-  const results: MuseKeepaliveAccountResult[] = [];
-
-  try {
-    const config = await museStore.getConfig();
-    const all = await museStore.listAccounts();
-    const targets = options.accountId
-      ? all.filter(item => item.id === options.accountId)
-      : all.filter(item => item.enabled || config.keepaliveDisabledAccounts);
-
-    for (const account of targets) {
-      if (museStore.isBusy(account.id)) {
-        results.push({ id: account.id, label: account.label, ok: true, skipped: true, reason: "账号正在执行任务，已跳过" });
-        continue;
-      }
-      if (!account.cookies[museEssentialCookie]) {
-        results.push({ id: account.id, label: account.label, ok: false, reason: `缺少 ${museEssentialCookie}` });
-        continue;
-      }
-      try {
-        const res = await renewSessionHttp(account, { wakeVm: options.wakeVm !== false, persist: true });
-        results.push({
-          id: account.id,
-          label: account.label,
-          ok: res.ok,
-          vmState: res.vmState,
-          rotated: res.rotated,
-          reason: res.message,
-        });
-      } catch (error) {
-        results.push({
-          id: account.id,
-          label: account.label,
-          ok: false,
-          reason: error instanceof Error ? error.message : String(error),
-        });
-      }
-    }
-    keepaliveState.lastRunAt = Date.now();
-    keepaliveState.lastResults = results;
-    return { ...keepaliveState };
-  } finally {
-    keepaliveState.running = false;
-  }
 }
 
 export async function testMuseProxy(params: {
@@ -261,26 +182,7 @@ export async function testMuseProxy(params: {
   };
 }
 
-export function startMuseKeepalive() {
-  if (keepaliveTimer) return;
-  keepaliveTimer = setInterval(async () => {
-    try {
-      const config = await museStore.getConfig();
-      if (!config.keepaliveEnabled) return;
-      const stats = await museStore.getStats();
-      if (stats.total === 0) return;
-      await runMuseKeepalive({ wakeVm: true });
-    } catch (error) {
-      console.warn("[Muse] 定时保活异常：", error);
-    }
-  }, keepaliveIntervalMs);
-}
-
 export async function shutdownMuseRuntime() {
-  if (keepaliveTimer) {
-    clearInterval(keepaliveTimer);
-    keepaliveTimer = null;
-  }
   await cancelInteractiveLogin().catch(() => {});
   await closeHeadlessBrowser().catch(() => {});
 }
@@ -293,7 +195,6 @@ export {
   focusInteractiveLoginWindow,
   captureInteractiveLoginNow,
   cancelInteractiveLogin,
-  testAccount,
   queryAccountQuota,
   generateMuseImage,
   generateMuseVideo,

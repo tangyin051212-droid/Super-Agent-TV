@@ -36,13 +36,13 @@
 </template>
 
 <script lang="ts">
-import type { NodeMediaValue } from "@toonflow/nodes-scaffold/runtime";
+import type { NodeMediaValue } from "@super-agent-tv/nodes-scaffold/runtime";
 export type CanvasChoice = { key: string; nodeId: string; name: string; title: string; connected: boolean; media?: NodeMediaValue; text?: string; format?: string };
 </script>
 
 <script setup lang="ts">
 import { computed, ref } from "vue";
-import { translate } from "@toonflow/i18n/vue";
+import { translate } from "@super-agent-tv/i18n/vue";
 import { ElButton, ElDialog, ElInput } from "element-plus";
 import { IconChevronLeft, IconChevronRight, IconPlayerPlay, IconSearch, IconX } from "@tabler/icons-vue";
 import mediaChoicePreview from "./mediaChoicePreview.vue";

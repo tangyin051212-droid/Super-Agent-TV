@@ -10,14 +10,15 @@
       </el-radio-group>
     </div>
     <span class="hint">{{ values.outputMode === 'mask' ? '白色保留人像，黑色表示背景，可用作剪辑遮罩。' : '保留原片音轨，输出带透明通道的 WebM，可叠加到新背景。' }}</span>
-    <span v-if="error" class="feedback" role="alert">{{ error }}</span>
+    <span v-if="error" class="feedback" role="alert"><errorNotice :message="error" /></span>
   </div>
 </template>
 
 <script setup lang="ts">
+import errorNotice from "@super-agent-tv/node-shared/errorNotice";
 import { onScopeDispose, ref, shallowRef, watch } from "vue";
 import { ElButton, ElRadioButton, ElRadioGroup } from "element-plus";
-import { useNodeModel } from "@toonflow/nodes-scaffold/nodeModel";
+import { useNodeModel } from "@super-agent-tv/nodes-scaffold/nodeModel";
 import videoPlayer from "./videoPlayer.vue";
 import { createPortraitMatting } from "../portraitMatting";
 

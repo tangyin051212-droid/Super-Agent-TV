@@ -1,4 +1,6 @@
+import dns from "node:dns/promises";
 import net, { type AddressInfo, type Server, type Socket } from "node:net";
+import tls from "node:tls";
 import type { MuseProxyConfig, MusePublicProxyConfig } from "./types";
 
 const allowedSchemes = new Set(["http", "https", "socks5", "socks5h"]);
@@ -414,5 +416,167 @@ export async function fetchWithProxy(
     return await fetch(url, { ...init, proxy: localProxyUrl } as RequestInit);
   } finally {
     await relay.stop();
+  }
+}
+
+function connectIpv4First(host: string, port: number, timeoutMs = 15000): Promise<Socket> {
+  return new Promise((resolve, reject) => {
+    const isLiteralV6 = host.includes(":");
+    const tryConnect = (family: 4 | 6, fallbackToV6: boolean) => {
+      const socket = net.connect({ host, port, family });
+      const timer = setTimeout(() => {
+        socket.destroy();
+        if (fallbackToV6) tryConnect(6, false);
+        else reject(new Error(`连接 ${host}:${port} 超时`));
+      }, timeoutMs);
+      socket.once("connect", () => {
+        clearTimeout(timer);
+        resolve(socket);
+      });
+      socket.once("error", error => {
+        clearTimeout(timer);
+        if (fallbackToV6) tryConnect(6, false);
+        else reject(error);
+      });
+    };
+    tryConnect(isLiteralV6 ? 6 : 4, !isLiteralV6);
+  });
+}
+
+/**
+ * 本地 IPv4 优先直连中继：
+ * 在存在异常 IPv6 默认路由（例如部分 TUN/VPN 环境导致 Chrome 走 IPv6 触发 ERR_CONNECTION_RESET 或 CDN 下载卡死）时，
+ * 优先走 IPv4 建立直连（IPv4 不可达时自动回退 IPv6），避免重复重置与卡顿。
+ */
+export class DirectIpv4Relay {
+  private server: Server | null = null;
+  private port = 0;
+  private sockets = new Set<Socket>();
+
+  get localUrl(): string {
+    return `http://127.0.0.1:${this.port}`;
+  }
+
+  private track(socket: Socket) {
+    this.sockets.add(socket);
+    socket.once("close", () => this.sockets.delete(socket));
+  }
+
+  async start(): Promise<string> {
+    if (this.server) return this.localUrl;
+    const server = net.createServer(client => {
+      this.track(client);
+      void this.handleClient(client);
+    });
+    await new Promise<void>((resolve, reject) => {
+      server.once("error", reject);
+      server.listen(0, "127.0.0.1", () => {
+        server.off("error", reject);
+        resolve();
+      });
+    });
+    this.server = server;
+    this.port = (server.address() as AddressInfo).port;
+    return this.localUrl;
+  }
+
+  async stop(): Promise<void> {
+    const server = this.server;
+    this.server = null;
+    this.port = 0;
+    for (const socket of this.sockets) {
+      try { socket.destroy(); } catch { /* ignore */ }
+    }
+    this.sockets.clear();
+    if (!server) return;
+    await new Promise<void>(resolve => {
+      server.close(() => resolve());
+    });
+  }
+
+  private async handleClient(client: Socket) {
+    try {
+      const { head, rest } = await readUntil(client, Buffer.from("\r\n\r\n"), 65536, 15000);
+      const text = head.toString("latin1");
+      const lines = text.split("\r\n");
+      const firstLine = lines[0] ?? "";
+      const parts = firstLine.split(" ");
+      if (parts.length < 3) {
+        client.end("HTTP/1.1 400 Bad Request\r\n\r\n");
+        return;
+      }
+      const method = parts[0]!.toUpperCase();
+      const target = parts[1]!;
+      const version = parts[2]!;
+      if (method === "CONNECT") {
+        const { host, port } = parseHostPort(target, 443);
+        const upstream = await connectIpv4First(host, port);
+        this.track(upstream);
+        client.write("HTTP/1.1 200 Connection Established\r\n\r\n");
+        pipeBidirectional(client, upstream, rest);
+        return;
+      }
+      const parsedUrl = new URL(target.startsWith("http://") || target.startsWith("https://") ? target : `http://${target}`);
+      const port = parsedUrl.port ? Number(parsedUrl.port) : parsedUrl.protocol === "https:" ? 443 : 80;
+      const upstream = await connectIpv4First(parsedUrl.hostname.replace(/^\[|\]$/g, ""), port);
+      this.track(upstream);
+      const relPath = `${parsedUrl.pathname || "/"}${parsedUrl.search}`;
+      const headerLines = lines.slice(1).filter(line => line && !/^proxy-(?:connection|authorization):/i.test(line));
+      const forwardHead = Buffer.from(`${method} ${relPath} ${version}\r\n${headerLines.join("\r\n")}\r\n\r\n`, "latin1");
+      pipeBidirectional(client, upstream, Buffer.concat([forwardHead, rest]));
+    } catch {
+      if (!client.destroyed) {
+        try { client.end("HTTP/1.1 502 Bad Gateway\r\n\r\n"); } catch { client.destroy(); }
+      }
+    }
+  }
+}
+
+const ipv6HealthCache = new Map<string, { preferIpv4: boolean; expiresAt: number }>();
+const ipv6HealthInflight = new Map<string, Promise<boolean>>();
+
+/** 探测目标域名在本机网络下经 IPv6 进行 TLS 握手是否异常（如 ERR_CONNECTION_RESET）；结果缓存 5 分钟。 */
+export async function shouldPreferIpv4Relay(hostname: string): Promise<boolean> {
+  const key = hostname.toLowerCase();
+  const cached = ipv6HealthCache.get(key);
+  if (cached && Date.now() < cached.expiresAt) return cached.preferIpv4;
+  const inflight = ipv6HealthInflight.get(key);
+  if (inflight) return inflight;
+
+  const task = (async () => {
+    try {
+      const addresses = await dns.resolve6(key).catch(() => [] as string[]);
+      if (!addresses.length) return false;
+      const ipv6Ok = await new Promise<boolean>(resolve => {
+        const raw = net.connect({ host: addresses[0]!, port: 443, family: 6 });
+        const socket = tls.connect({
+          socket: raw,
+          servername: key,
+          rejectUnauthorized: false,
+        });
+        const done = (ok: boolean) => {
+          clearTimeout(timer);
+          socket.destroy();
+          raw.destroy();
+          resolve(ok);
+        };
+        const timer = setTimeout(() => done(false), 2500);
+        raw.once("error", () => done(false));
+        socket.once("secureConnect", () => done(true));
+        socket.once("error", () => done(false));
+      });
+      return !ipv6Ok;
+    } catch {
+      return false;
+    }
+  })();
+
+  ipv6HealthInflight.set(key, task);
+  try {
+    const preferIpv4 = await task;
+    ipv6HealthCache.set(key, { preferIpv4, expiresAt: Date.now() + 5 * 60 * 1000 });
+    return preferIpv4;
+  } finally {
+    ipv6HealthInflight.delete(key);
   }
 }

@@ -1,7 +1,7 @@
 import type { Request, Response, NextFunction } from "express";
 import { z } from "zod";
 import { error } from "./responseFormat";
-import { t, translateMessage, validationOptions } from "./i18n";
+import { validationOptions } from "./i18n";
 
 export function validateFields(
   shape: Record<string, z.ZodType>,
@@ -13,8 +13,7 @@ export function validateFields(
     const data = req[source];
     const parseResult = schema.safeParse(data, validationOptions());
     if (!parseResult.success) {
-      const errors = parseResult.error.issues.map((issue) => t`字段 ${issue.path.join(".")} ${translateMessage(issue.message)}`);
-      console.error(errors);
+      const errors = parseResult.error.issues.map(({ code }) => ({ code }));
       return res.status(400).json(error("参数错误", errors));
     }
     next();

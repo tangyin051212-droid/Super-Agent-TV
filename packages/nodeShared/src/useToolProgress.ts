@@ -1,5 +1,5 @@
 import { computed, onScopeDispose, ref, watch, type ComputedRef, type Ref } from "vue";
-import type { NodeGenerationProgress } from "@toonflow/nodes-scaffold/nodeAi";
+import type { NodeGenerationProgress } from "@super-agent-tv/nodes-scaffold/nodeAi";
 import type { MediaToolResultState } from "./mediaTools";
 
 /** 无精确百分比的本地处理（转文字、 ffmpeg 剪辑等）：按耗时平滑估算，只前进不后退。 */

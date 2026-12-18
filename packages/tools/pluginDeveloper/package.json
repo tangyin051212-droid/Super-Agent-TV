@@ -1,5 +1,5 @@
 {
-  "name": "@toonflow/tool-plugin-developer",
+  "name": "@super-agent-tv/tool-plugin-developer",
   "version": "1.3.0",
   "fullSdkVersion": "1.2.0",
   "private": true,
@@ -13,14 +13,14 @@
     "typecheck": "tsc"
   },
   "dependencies": {
-    "@toonflow/file": "workspace:*",
+    "@super-agent-tv/file": "workspace:*",
     "fflate": "0.8.3",
     "zod": "4.6.2"
   },
   "devDependencies": {
-    "@toonflow/nodes-scaffold": "workspace:*",
-    "@toonflow/node-shared": "workspace:*",
-    "@toonflow/tools-scaffold": "workspace:*",
+    "@super-agent-tv/nodes-scaffold": "workspace:*",
+    "@super-agent-tv/node-shared": "workspace:*",
+    "@super-agent-tv/tools-scaffold": "workspace:*",
     "@types/bun": "1.4.5",
     "@types/postcss-pxtorem": "6.1.0",
     "postcss-pxtorem": "6.1.0",

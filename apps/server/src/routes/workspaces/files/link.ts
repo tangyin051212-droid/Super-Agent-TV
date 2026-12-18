@@ -1,4 +1,4 @@
-import { lstat } from "@toonflow/file";
+import { lstat } from "@super-agent-tv/file";
 import { Router } from "express";
 import { relative } from "node:path";
 import { z } from "zod";

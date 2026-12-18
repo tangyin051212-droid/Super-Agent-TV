@@ -1,5 +1,5 @@
 {
-  "name": "@toonflow/tools-scaffold",
+  "name": "@super-agent-tv/tools-scaffold",
   "version": "0.0.0",
   "private": true,
   "type": "module",
@@ -13,11 +13,11 @@
     "typecheck": "tsc"
   },
   "dependencies": {
-    "@toonflow/asr": "workspace:*",
-    "@toonflow/file": "workspace:*",
-    "@toonflow/ffmpeg": "workspace:*",
-    "@toonflow/i18n": "workspace:*",
-    "@toonflow/plugin-server": "workspace:*",
+    "@super-agent-tv/asr": "workspace:*",
+    "@super-agent-tv/file": "workspace:*",
+    "@super-agent-tv/ffmpeg": "workspace:*",
+    "@super-agent-tv/i18n": "workspace:*",
+    "@super-agent-tv/plugin-server": "workspace:*",
     "@vitejs/plugin-vue": "^6.0.8",
     "vite": "^8.2.2",
     "zod": "^4.6.2"

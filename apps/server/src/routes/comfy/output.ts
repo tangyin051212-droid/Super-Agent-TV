@@ -2,7 +2,7 @@ import { Router } from "express";
 import { createReadStream } from "node:fs";
 import u from "@/utils";
 import { comfyOutputPath } from "@/utils/comfy";
-import { lstat } from "@toonflow/file";
+import { lstat } from "@super-agent-tv/file";
 
 // ComfyUI 输出文件桥接：画布节点拿到 /api/comfy/output?name=... 的浏览地址。
 export default Router().get("/", async (req, res) => {

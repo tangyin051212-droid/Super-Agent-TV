@@ -36,7 +36,7 @@
             <span v-if="file.saved" class="savedStatus">已替换</span>
           </header>
           <p v-if="file.truncated" class="fileNotice">此文件的匹配超过本次展示限制，暂不参与替换。</p>
-          <p v-if="file.error" class="fileError" role="alert">{{ file.error }}</p>
+          <p v-if="file.error" class="fileError" role="alert"><errorNotice :message="file.error" /></p>
           <div v-for="match in file.matches" :key="match.start" class="matchResult">
             <button v-if="!previewing" type="button" class="matchButton" :disabled="replacing || !!file.saved" @click="openMatch(file.path, match)">
               <span class="matchPosition">{{ match.line }}:{{ match.column }}</span>
@@ -62,10 +62,11 @@
 </template>
 
 <script setup lang="ts">
+import errorNotice from "@super-agent-tv/node-shared/errorNotice";
 import axios from "axios";
 import { computed, nextTick, onBeforeUnmount, ref, shallowRef, watch } from "vue";
 import { ElAlert, ElButton, ElCheckbox, ElDialog, ElInput, type InputInstance } from "element-plus";
-import { msg, t, translate, type MessageDescriptor } from "@toonflow/i18n/vue";
+import { msg, t, translate, type MessageDescriptor } from "@super-agent-tv/i18n/vue";
 import useWorkspaceFiles from "@/lib/workspaceFiles";
 
 type SearchMatch = { start: number; end: number; line: number; column: number; before: string; text: string; after: string };
@@ -143,8 +144,8 @@ function findMatches(text: string, needle: string, matchCase: boolean, limit: nu
 
 function isCanvasText(path: string, text: string) {
   if (!/\.json$/i.test(path)) return false;
-  try { return JSON.parse(text)?.toonflowCanvas === true; }
-  catch { return /^\s*\{/.test(text) && /"toonflowCanvas"\s*:\s*true\b/.test(text); }
+  try { return JSON.parse(text)?.superAgentTvCanvas === true; }
+  catch { return /^\s*\{/.test(text) && /"superAgentTvCanvas"\s*:\s*true\b/.test(text); }
 }
 
 function failureMessage(error: unknown) {

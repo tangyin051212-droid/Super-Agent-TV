@@ -6,15 +6,16 @@
     </div>
     <div><el-button size="small" :loading="!!pending" :disabled="!!normal" @click="preview">预览中心纹理</el-button></div>
     <normalMapOptions :tool="tool" :values="values" @updateValues="emit('updateValues', $event)" />
-    <span v-if="error" class="feedback" role="alert">{{ error }}</span>
+    <span v-if="error" class="feedback" role="alert"><errorNotice :message="error" /></span>
   </div>
 </template>
 
 <script setup lang="ts">
+import errorNotice from "@super-agent-tv/node-shared/errorNotice";
 import { onScopeDispose, ref, shallowRef, watch } from "vue";
 import { ElButton } from "element-plus";
-import type { MediaTool } from "@toonflow/node-shared/mediaTools";
-import { useNodeModel } from "@toonflow/nodes-scaffold/nodeModel";
+import type { MediaTool } from "@super-agent-tv/node-shared/mediaTools";
+import { useNodeModel } from "@super-agent-tv/nodes-scaffold/nodeModel";
 import { predictNormals, storeNormal } from "../materialNormals";
 import normalMapOptions from "./normalMapOptions.vue";
 

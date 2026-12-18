@@ -1,5 +1,5 @@
 {
-  "name": "@toonflow/tool-truman-map",
+  "name": "@super-agent-tv/tool-truman-map",
   "version": "0.4.1",
   "private": true,
   "type": "module",
@@ -8,12 +8,12 @@
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
-    "@toonflow/file": "workspace:*",
+    "@super-agent-tv/file": "workspace:*",
     "acorn": "8.15.0",
     "zod": "4.6.2"
   },
   "devDependencies": {
-    "@toonflow/tools-scaffold": "workspace:*",
+    "@super-agent-tv/tools-scaffold": "workspace:*",
     "@types/bun": "1.4.5",
     "typescript": "6.0.3"
   }

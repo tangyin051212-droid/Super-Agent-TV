@@ -18,10 +18,10 @@
 <script setup lang="ts">
 import { computed, ref, shallowRef, watch } from "vue";
 import { ElButton, ElButtonGroup } from "element-plus";
-import { useNode, useNodeFfmpeg, useNodeFiles } from "@toonflow/nodes-scaffold/runtime";
-import { runCommand } from "@toonflow/node-shared/mediaCommands";
-import { showNodeError } from "@toonflow/node-shared/showNodeError";
-import type { MediaToolAttachment } from "@toonflow/node-shared/mediaTools";
+import { useNode, useNodeFfmpeg, useNodeFiles } from "@super-agent-tv/nodes-scaffold/runtime";
+import { runCommand } from "@super-agent-tv/node-shared/mediaCommands";
+import { showNodeError } from "@super-agent-tv/node-shared/showNodeError";
+import type { MediaToolAttachment } from "@super-agent-tv/node-shared/mediaTools";
 import { subtitleFileName } from "../videoOverlay";
 import { readSubtitleCues, timestamp } from "../videoSubtitleTiming";
 import videoPlayer from "./videoPlayer.vue";

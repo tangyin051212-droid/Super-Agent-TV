@@ -1,6 +1,6 @@
 import { AsyncLocalStorage } from "node:async_hooks";
-import { createTranslator as createCatalogTranslator, detectLocale, msg, normalizeLocale, translate } from "@toonflow/i18n";
-import type { Catalogs, Locale, MessageDescriptor } from "@toonflow/i18n";
+import { createTranslator as createCatalogTranslator, detectLocale, msg, normalizeLocale, translate } from "@super-agent-tv/i18n";
+import type { Catalogs, Locale, MessageDescriptor } from "@super-agent-tv/i18n";
 import type { RequestHandler } from "express";
 import { ar, bn, en, fa, hi, id, ja, ko, ms, pt, ru, ta, th, tr, ur, vi, zhCN, zhTW } from "zod/locales";
 import { z } from "zod";

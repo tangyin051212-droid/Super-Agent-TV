@@ -5,13 +5,15 @@
       <input v-model="search" type="search" placeholder="搜索" aria-label="搜索参考和素材" :disabled="busy" @focus="activeKey = ''" />
     </label>
     <div class="menuBody" @scroll="updatePosition">
-      <section v-if="!search.trim() || matchingReferences.length" class="referenceSection" aria-label="参考引用">
+      <section v-if="matchingReferences.length" class="referenceSection" aria-label="参考引用">
+        <h2 class="sectionTitle">参考图</h2>
         <button v-for="item in matchingReferences" :key="item.id" type="button" class="menuItem" :class="{ active: activeKey === `reference:${item.id}` }" :data-key="`reference:${item.id}`" :title="item.label || item.name" :disabled="busy" @mousedown.prevent @mouseenter="activeGroup = undefined; activeKey = `reference:${item.id}`" @focus="activeGroup = undefined; activeKey = `reference:${item.id}`" @click="emit('select', item.id)">
           <promptReferenceThumbnail :dataType="item.dataType" :avatar="item.avatar" />
           <span class="itemName">{{ item.label || item.name }}</span>
         </button>
       </section>
       <section v-if="!search.trim()" class="materialSection" aria-label="素材引用">
+        <h2 class="sectionTitle">画布素材</h2>
         <button v-for="group in groups" :key="group.type" type="button" class="menuItem categoryItem" :class="{ active: activeGroup === group.type || activeKey === `group:${group.type}` }" :data-key="`group:${group.type}`" :disabled="busy || !group.items.length" aria-haspopup="true" :aria-expanded="activeGroup === group.type" @mousedown.prevent @mouseenter="openGroup(group.type)" @focus="openGroup(group.type)" @click="openGroup(group.type)">
           <component :is="group.icon" class="itemIcon" :size="18" aria-hidden="true" />
           <span class="itemName">{{ group.label }}</span>
@@ -210,14 +212,12 @@ defineExpose({ handleKeydown, contains: (target: Node) => !!menu.value?.contains
     overflow-y: auto;
     overscroll-behavior: contain;
 
-    .materialSection {
-      .sectionTitle {
-        margin: 6px 8px 2px;
-        color: var(--el-text-color-secondary);
-        font-size: 11px;
-        font-weight: 400;
-        line-height: 18px;
-      }
+    .sectionTitle {
+      margin: 6px 8px 2px;
+      color: var(--el-text-color-secondary);
+      font-size: 11px;
+      font-weight: 400;
+      line-height: 18px;
     }
   }
 

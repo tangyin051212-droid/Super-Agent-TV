@@ -1,7 +1,7 @@
 import { provide, shallowRef, type InjectionKey } from "vue";
-import { translate } from "@toonflow/i18n/vue";
-import type { PluginExistence, PluginIdentity } from "@toonflow/server/channel";
-import type { PluginUploadDraft } from "@toonflow/server/pluginDevelopment";
+import { translate } from "@super-agent-tv/i18n/vue";
+import type { PluginExistence, PluginIdentity } from "@super-agent-tv/server/channel";
+import type { PluginUploadDraft } from "@super-agent-tv/server/pluginDevelopment";
 import http from "@/lib/http";
 import type { Plugin } from "./types";
 

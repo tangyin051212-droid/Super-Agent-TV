@@ -18,7 +18,7 @@
 | `/api/ai` | 9 | 模型目录、执行、报价和任务 |
 | `/api/assets` | 6 | 全局素材 |
 | `/api/browser` | 2 | 浏览器控制 |
-| `/api/channel` | 37 | Toonflow 渠道业务 |
+| `/api/channel` | 37 | Super-Agent-TV 渠道业务 |
 | `/api/desktop` | 16 | 桌面原生能力 |
 | `/api/ext` | 6 | 扩展插件 |
 | `/api/ffmpeg` | 6 | FFmpeg |
@@ -100,7 +100,7 @@
 | POST | `/api/browser/input` | [browser/input.ts](../apps/server/src/routes/browser/input.ts) |
 | GET | `/api/browser/stream` | [browser/stream.ts](../apps/server/src/routes/browser/stream.ts) |
 
-### channel · Toonflow 渠道业务
+### channel · Super-Agent-TV 渠道业务
 
 | 方法 | 完整路径 | 路由源码 |
 | --- | --- | --- |

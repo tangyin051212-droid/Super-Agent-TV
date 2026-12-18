@@ -1,10 +1,10 @@
 import { basename } from "node:path";
-import { file } from "@toonflow/file/bun";
+import { file } from "@super-agent-tv/file/bun";
 import type { Request } from "express";
 import conf from "@/utils/conf";
 import type { DesktopRuntime, desktopUpdateAttempt, updateSnapshot } from "@/types/desktop";
 import { msg, translateError, translateMessage } from "@/lib/i18n";
-import { messageError } from "@toonflow/i18n/errors";
+import { messageError } from "@super-agent-tv/i18n/errors";
 
 const githubRepo = "tangyin051212-droid/Super-Agent-TV";
 const githubReleasesUrl = `https://github.com/${githubRepo}/releases/latest`;

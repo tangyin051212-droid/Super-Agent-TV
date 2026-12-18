@@ -1,5 +1,5 @@
 {
-  "name": "@toonflow/node-video",
+  "name": "@super-agent-tv/node-video",
   "version": "2.0.0",
   "private": true,
   "type": "module",
@@ -29,15 +29,15 @@
     "element-plus": "^2.14.5"
   },
   "dependencies": {
-    "@toonflow/node-image": "workspace:*",
-    "@toonflow/plugin-server": "workspace:*",
+    "@super-agent-tv/node-image": "workspace:*",
+    "@super-agent-tv/plugin-server": "workspace:*",
     "@tabler/icons-vue": "^3.46.0"
   },
   "devDependencies": {
-    "@toonflow/i18n": "workspace:*",
-    "@toonflow/node-shared": "workspace:*",
-    "@toonflow/ffmpeg": "workspace:*",
-    "@toonflow/nodes-scaffold": "workspace:*",
+    "@super-agent-tv/i18n": "workspace:*",
+    "@super-agent-tv/node-shared": "workspace:*",
+    "@super-agent-tv/ffmpeg": "workspace:*",
+    "@super-agent-tv/nodes-scaffold": "workspace:*",
     "typescript": "~6.0.3",
     "vite": "^8.2.2",
     "vue-tsc": "^3.3.11"

@@ -3,6 +3,7 @@
     v-bind="nodeProps"
     :titleDetail="resolution"
     :processing="task"
+    :taskActive="toolsDisabled || !!toolDialog?.busy"
     :progress="taskProgress"
     :topVisible="node.selected && !task"
     :bottomVisible="node.selected && !task"
@@ -61,15 +62,15 @@
 
 <script setup lang="ts">
 import { computed, nextTick, reactive, ref, watch } from "vue";
-import mediaNodePreview from "@toonflow/node-shared/mediaNodePreview";
+import mediaNodePreview from "@super-agent-tv/node-shared/mediaNodePreview";
 import { IconColumns2, IconPhoto, IconUpload, IconFolder, IconTransfer, IconLayoutGrid, IconBrush, IconPencil, IconSun, IconCameraRotate, IconPanoramaHorizontal, IconDots, IconArrowUp } from "@tabler/icons-vue";
 import { ElButton, ElDropdown, ElDropdownItem, ElDropdownMenu, ElImageViewer, ElMessage } from "element-plus";
-import { nodeSkeleton, nodeTools, useNode, z, type NodeHandle, type NodeMediaValue } from "@toonflow/nodes-scaffold/runtime";
-import { getMediaMimeType } from "@toonflow/node-shared/mediaTypes";
-import mediaToolMenu from "@toonflow/node-shared/mediaToolMenu";
-import mediaToolDialog from "@toonflow/node-shared/mediaToolDialog";
-import { useMediaToolResult, type MediaToolSelection } from "@toonflow/node-shared/mediaTools";
-import { useToolProgress } from "@toonflow/node-shared/useToolProgress";
+import { nodeSkeleton, nodeTools, useNode, z, type NodeHandle, type NodeMediaValue } from "@super-agent-tv/nodes-scaffold/runtime";
+import { getMediaMimeType } from "@super-agent-tv/node-shared/mediaTypes";
+import mediaToolMenu from "@super-agent-tv/node-shared/mediaToolMenu";
+import mediaToolDialog from "@super-agent-tv/node-shared/mediaToolDialog";
+import { useMediaToolResult, type MediaToolSelection } from "@super-agent-tv/node-shared/mediaTools";
+import { useToolProgress } from "@super-agent-tv/node-shared/useToolProgress";
 import { imageTools, runImageTool } from "./imageTools";
 import { fallbackImageFormat } from "./imageCanvas";
 import imageGridSplit from "./components/imageGridSplit.vue";
@@ -80,7 +81,7 @@ import imagePanorama from "./components/imagePanorama.vue";
 import imageMultiAngle from "./components/imageMultiAngle.vue";
 import imageEditComposer from "./components/imageEditComposer.vue";
 import imageVariationGenerator from "./components/imageVariationGenerator.vue";
-import promptInput from "@toonflow/node-shared/promptInput";
+import promptInput from "@super-agent-tv/node-shared/promptInput";
 
 defineOptions({
   inheritAttrs: false,

@@ -25,7 +25,7 @@
       <el-button v-if="comparison" size="small" @click="hideComparison">{{ videoFrame ? '重选细节' : '返回原图' }}</el-button>
       <el-button v-else size="small" :disabled="!ready || !!previewJob" :loading="!!previewJob" @click="compare">对比局部细节</el-button>
     </div>
-    <p v-if="comparisonError" class="errorText" role="alert">{{ comparisonError }}</p>
+    <p v-if="comparisonError" class="errorText" role="alert"><errorNotice :message="comparisonError" /></p>
     <div v-if="!videoFrame" class="scaleRow">
       <span :id="scaleLabel">放大倍数</span>
       <el-radio-group :modelValue="scale" :aria-labelledby="scaleLabel" @update:modelValue="chooseScale">
@@ -45,11 +45,12 @@
 </template>
 
 <script setup lang="ts">
+import errorNotice from "@super-agent-tv/node-shared/errorNotice";
 import { computed, onScopeDispose, ref, shallowRef, useId, watch, watchEffect } from "vue";
 import { ElButton, ElRadioButton, ElRadioGroup } from "element-plus";
 import { IconArrowRight } from "@tabler/icons-vue";
-import { useNodeModel } from "@toonflow/nodes-scaffold/nodeModel";
-import { useMediaPreview } from "@toonflow/node-shared/mediaPreview";
+import { useNodeModel } from "@super-agent-tv/nodes-scaffold/nodeModel";
+import { useMediaPreview } from "@super-agent-tv/node-shared/mediaPreview";
 import { fitsUpscaleSize, getUpscaleSample, predictUpscaleTile, upscaleScales } from "../upscaleTiles";
 import { previewUpscaleSample } from "../imageModels";
 

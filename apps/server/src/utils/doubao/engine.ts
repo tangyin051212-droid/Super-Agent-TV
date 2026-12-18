@@ -1,8 +1,14 @@
-﻿import { createHash, randomBytes, randomUUID } from "node:crypto";
+import { imageFingerprint, imageFingerprintPattern } from "@/utils/media/imageFingerprint";
+import { withTaskTab, withNativeDownload, withForeground, closeIdleTaskHosts } from "@/utils/media/taskTabs";
+import { accountPanelFromProfile, readAccountPanel } from "@/utils/media/loginIdentity";
+import { maskedLogin } from "@super-agent-tv/providers/loginAccount";
+import { downloadDoubaoImageCandidate, inspectDoubaoImageTurn, originalFromReply, resultControls, validateOriginal, type DoubaoImageTurn } from "./dolaImage";
+import { createHash, randomBytes, randomUUID } from "node:crypto";
 import net, { type AddressInfo } from "node:net";
 import { join } from "node:path";
-import { existsSync, mkdir, readdir, readFile, rm, stat, writeFile } from "@toonflow/file";
-import type { ProviderProgress } from "@toonflow/providers";
+import { existsSync, mkdir, rm, writeFile } from "@super-agent-tv/file";
+import { z } from "zod";
+import type { ProviderProgress, ProviderTaskData } from "@super-agent-tv/providers";
 import {
   detectDesktopVisibility,
   injectCdpCookies,
@@ -17,12 +23,13 @@ import {
   pickActiveLoginPage,
   type LoginPromptStepPayload,
 } from "@/utils/muse/loginPrompt";
-import { fetchWithProxy, MuseProxyRelay, normalizeProxy } from "@/utils/muse/proxyRelay";
+import { DirectIpv4Relay, fetchWithProxy, MuseProxyRelay, normalizeProxy, shouldPreferIpv4Relay } from "@/utils/muse/proxyRelay";
 import type { MuseProxyConfig } from "@/utils/muse/types";
 import {
   classifyDoubaoFailure,
   doubaoStore,
   getDoubaoDataDir,
+  getDoubaoProfileDir,
   hasEssentialDoubaoCookie,
   platformMeta,
 } from "./accountStore";
@@ -31,42 +38,29 @@ import {
   calcVideoQuotaPoints,
   getSubscriptionTierLabel,
   isCreativeVipTier,
-  isDoubaoVipModel,
-  mapSkuToSubscriptionTier,
+  resolveDoubaoSubscriptionTier,
   resolveModelPlatformRequirement,
 } from "./types";
 import type {
   DoubaoAccountEntitlement,
+  DoubaoAccountIdentity,
   DoubaoAccountRecord,
-  DoubaoFailureKind,
   DoubaoGeneratedAsset,
   DoubaoGenerateImageParams,
   DoubaoGenerateVideoParams,
   DoubaoInteractiveSessionState,
   DoubaoMediaInput,
   DoubaoPlatform,
-  DoubaoPoolKind,
 } from "./types";
-import {
-  captureLatestDoubaoVideoScript,
-  downloadCleanHdVideo,
-  type SharedDoubaoVideo,
-} from "./videoShare";
+import { beginVideoTurn, readVideoTurn, readVideoTurnState, downloadReplyVideo, downloadReplyUrl, tryConfirmVideoButton, sendVideoConfirmationReply, startReplyVideo, type VideoTurn, type VideoSpec } from "./videoReply";
 
 const defaultUserAgent =
   "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/145.0.0.0 Safari/537.36";
 
-const doubaoPcVersion = "3.36.0";
-const doubaoVersionCode = "20800";
-const doubaoDefaultBotId = "7338286299411103781";
-const doubaoCompletionPath = "/chat/completion";
-const doubaoSamanthaPath = "/samantha/chat/completion";
-const doubaoAsyncStreamPath = "/samantha/chat/async/stream";
-const doubaoRiskErrorCodes = [710022002, 710022004];
 const doubaoStorageKeys = ["__tea_cache_tokens_497858", "samantha_web_web_id"];
 
 const confirmAskPattern =
-  /确认后|是否确认|请确认|确认按|生成吗|建议先按|建议用|我就直接生成|按这个生成|需要我|是否开始|需要多长时间|分辨率是多少|请问.*(?:时长|比例|分辨率)/;
+  /确认后|是否确认|请(?:先)?确认|回复[「“"']?确认[」”"']?|确认无误|无误后|确认一下|确认按|按(?:以上|这个|此)(?:参数|方案|分镜)?(?:直接)?(?:开始)?(?:生成|制作)|没问题的话|如果没问题|生成吗|制作吗|建议先按|建议用|我就直接生成|需要我.*(?:生成|制作|开始)|是否(?:直接)?(?:开始|继续)|需要多长时间|分辨率是多少|请问.*(?:时长|比例|分辨率)/;
 const futureOrProgressClausePattern =
   /(?:视频)?(?:生成完成|生成好了|生成好|制作完成|做好)后(?:会|将|立即|马上|自动)?[^。！？\n]*|正在(?:为你|为您)?(?:生成|制作|渲染)[^。！？\n]*/g;
 // 严格区分「视频生成完成后会发给你」（未完成预告）与「你的视频生成好了。」（真实完成）
@@ -75,55 +69,17 @@ const strictVideoCompletionPattern =
 
 export function isVideoCompletedText(text: string): boolean {
   if (!text) return false;
-  const cleaned = text.replace(futureOrProgressClausePattern, " ");
+  const cleaned = text.replace(futureOrProgressClausePattern, " ").replace(/\b(?:when|once|until|if|not|isn.t|will|after)\b[^.!?\n]*?video (?:is ready|generated)/gi, " ");
   return strictVideoCompletionPattern.test(cleaned);
 }
 
-/**
- * 从豆包回复里解析「预计等待 N 分钟 / N 小时」，返回毫秒；解析不到返回 0。
- * 只认分钟与小时单位，避免把「30 秒」时长或「1080P」误当成等待时间。
- */
-export function parseDoubaoEtaMs(text: string): number {
-  if (!text) return 0;
-  const normalized = text.replace(/\s+/g, " ");
-  let best = 0;
-  const unitMs = (unit: string) => (/小时|hour|hr/i.test(unit) ? 3_600_000 : 60_000);
-  const consider = (low: string, high: string | undefined, unit: string) => {
-    const a = Number(low);
-    const b = high ? Number(high) : a;
-    if (!Number.isFinite(a) || a <= 0) return;
-    const value = Math.max(a, Number.isFinite(b) ? b : a) * unitMs(unit);
-    if (value > best) best = value;
-  };
-  // 「预计等待 20 分钟」「预计等待 5-10 分钟」「预计需要 1 小时」
-  for (const match of normalized.matchAll(/(?:预计|大概|大约|约|需要|还需|等待)[^。！？\n]{0,16}?(\d{1,3})\s*(?:[-~～至到]\s*(\d{1,3})\s*)?(个?小时|分钟|分|hours?|hr|minutes?|mins?)/gi)) {
-    consider(match[1]!, match[2], match[3] ?? "");
-  }
-  // 英文 "about 20 minutes" / "estimated 5-10 minutes"
-  for (const match of normalized.matchAll(/(?:about|around|approximately|eta|estimated)\s*(\d{1,3})\s*(?:[-~]\s*(\d{1,3})\s*)?(hours?|hr|minutes?|mins?)/gi)) {
-    consider(match[1]!, match[2], match[3] ?? "");
-  }
-  return best;
-}
-
-/**
- * 豆包并未返回失败提示、只是还在排队/渲染/暂未取回结果的状态。
- * 这类结果不是「生成失败」：不能标记账号异常、不能换号重提（会重复接单扣费），
- * 也不能套用「已提交但未取回结果」的失败措辞。
- */
-export type DoubaoPendingCode = "DOUBAO_STILL_GENERATING" | "DOUBAO_COMPLETED_UNDOWNLOADABLE" | "DOUBAO_NO_RESPONSE";
-
-export function doubaoPendingError(code: DoubaoPendingCode, message: string): Error {
-  return Object.assign(new Error(message), { code, doubaoPending: true });
-}
-
-export function isDoubaoPendingFailure(error: unknown): boolean {
-  return Boolean(error) && typeof error === "object" && (error as { doubaoPending?: unknown }).doubaoPending === true;
-}
 const quotaTextPattern =
-  /6110601(?:1[6-9]|2\d|3[0-3])|免费次数已?用完|今日.{0,12}次数已?用完|免费体验套餐不可用于创作|不可用于创作使用|额度不足|额度用完|额度已用完?|创作额度|每日上限|配额已?用完|out of credits|usage limit|daily limit/i;
-const rateLimitTextPattern = /访问频繁|稍后重试|请求过于频繁|rate\s*limit|too many requests|try again later/i;
+  /6110601(?:1[6-9]|2\d|3[0-3])|免费(?:次数|数量|额度|体验).{0,8}(?:已)?(?:用完|耗尽|用尽)|今日.{0,12}(?:免费|视频).{0,12}(?:数量|次数|额度).{0,6}(?:用完|耗尽|用尽)|免费体验套餐不可用于创作|不可用于创作使用|额度不足|额度用完|额度已用完|(?:达到|超过|已达)每日上限|配额已?用完|out of credits|(?:usage|daily) limit (?:reached|exceeded)|(?:reached|exceeded) (?:your )?(?:usage|daily) limit/i;
+const rateLimitTextPattern = /访问频繁|请求过于频繁|rate\s*limit|too many requests/i;
 const captchaTextPattern = /710022002|710022004|人机验证|安全验证|滑块验证|请完成验证|captcha|security verification/i;
+// Dola 明确拒绝生成或提示缺少参考图时属于终态，继续等待只会拖到超时。
+const dolaRefusalPattern = /(?:抱歉|对不起|很遗憾)[^。\n]{0,24}(?:无法|不能|没办法|暂不支持)[^。\n]{0,30}(?:生成|满足|完成|提供|创建|制作)|我(?:无法|不能)(?:为|帮)?(?:你|您)?(?:生成|创建|制作)|(?:无法|不能)(?:生成|满足)(?:你|您)(?:要求|指定)的|I (?:can't|cannot|am unable to) (?:generate|create|produce)|unable to (?:generate|create|produce)/i;
+const dolaReferenceRequiredPattern = /(?:请|先|需要)?(?:上传|提供|添加)(?:一张|一张图片|图片)?参考图|(?:请|先)?(?:上传|提供|添加)(?:一张)?(?:主体|人物|参考)(?:图片|图)|需要(?:先)?(?:看到|确认|上传|提供).{0,16}(?:主体|参考|人物)|没有(?:上传|提供).{0,12}(?:主体|人物|参考|图片)|参考图.{0,8}(?:未上传|缺少|缺失)|需要.{0,10}参考图|(?:请|先)上传.{0,8}图片|upload.{0,20}reference image|please (?:upload|provide) (?:a |an )?reference/i;
 
 const maxRefFiles = 12;
 const maxSingleRefBytes = 35 * 1024 * 1024;
@@ -224,21 +180,8 @@ async function waitForBrowserWsUrl(
   throw new Error("等待 Chromium 调试端口就绪超时");
 }
 
-/**
- * 关键修复（已实测）：`Bun.spawn` 在 Windows 上启动 GUI 子进程时不会创建可见窗口
- * （实测同一 Chrome 命令行：Start-Process → HWND=16650310 有窗口；Bun.spawn → HWND=0 无窗口）。
- * 因此交互式登录窗口必须经 PowerShell `Start-Process` 拉起，Bun 侧仅保存 PID 用于关窗与探活。
- */
-
-
-// ========================= Real Offscreen Chrome Worker Pool =========================
-// 关键根因（对齐参考项目 dbgzz/main.ts BackgroundPageHost）：
-// 1. 不能使用 --headless=new + 伪造 Chrome/136 UA + incognito context，
-//    这会导致 UA 与 Client Hints/TLS 指纹冲突并被 ByteDance 风控（710022004）直接拦截，
-//    同时无头渲染会阻滞新版豆包 composer 的动画与懒挂载。
-// 2. 每个账号运行独立的真实非无头离屏 Chrome（--window-position=-10000,-10000，不覆写 UA），
-//    并复用该账号的持久化 profile 目录（保留真实设备指纹、localStorage、IndexedDB 与缓存）。
-
+// 豆包和 Dola 的后台任务使用无头浏览器，每个账号保留独立的持久化 profile 和浏览器默认 UA。
+// 交互式登录和验证另走 openControlledBrowser，不复用任务进程。
 type WorkerChromeHandle = {
   accountId: string;
   proc: ReturnType<typeof Bun.spawn>;
@@ -295,6 +238,7 @@ async function gracefulCloseChrome(
 }
 
 export async function closeDoubaoHeadlessBrowser(): Promise<void> {
+  await closeIdleTaskHosts("doubao:").catch(() => {});
   const list = [...activeWorkers];
   activeWorkers.clear();
   for (const handle of list) {
@@ -311,23 +255,28 @@ async function navigateWithRetry(
   url: string,
   signal?: AbortSignal,
   maxAttempts = 4,
+  navigationMs = 25000,
 ): Promise<void> {
   let lastErr = "";
   for (let attempt = 0; attempt < maxAttempts; attempt++) {
     signal?.throwIfAborted();
     const res = (await page
-      .send("Page.navigate", { url }, 25000)
+      .send("Page.navigate", { url }, navigationMs)
       .catch(error => ({ errorText: error instanceof Error ? error.message : String(error) }))) as {
       errorText?: string;
     };
     if (!res?.errorText) {
       await sleep(300, signal);
       const currentHref = await page.js<string>("location.href || ''", { timeoutMs: 4000 }).catch(() => "");
-      if (!currentHref.startsWith("chrome-error://")) return;
+      if (currentHref && currentHref !== "about:blank" && !currentHref.startsWith("chrome-error://")) {
+        try { console.info("[平台导航] ok", new URL(currentHref).origin + new URL(currentHref).pathname); } catch { console.info("[平台导航] ok"); }
+        return;
+      }
       lastErr = "页面加载落入网络错误页（chrome-error）";
     } else {
       lastErr = res.errorText;
     }
+    console.warn("[平台导航]", lastErr.match(/ERR_[A-Z_]+/)?.[0] ?? "navigationFailed", attempt + 1);
     await sleep(800 + attempt * 600, signal);
   }
   throw new Error(`导航到目标页面失败（${lastErr || "网络连接中断"}），请检查网络或代理设置`);
@@ -401,6 +350,28 @@ async function withDoubaoAccountPage<T>(
   account: DoubaoAccountRecord,
   fn: (ctx: { page: MuseCdpClient; downloadDir: string }) => Promise<T>,
   signal?: AbortSignal,
+  initialUrl?: string,
+): Promise<T> {
+  return withTaskTab("doubao:" + account.id, hold => openAccountWindow(account, hold), async ctx => {
+    // 独立无头窗口可并行导航；回退到普通标签时仍先前置再导航。
+    await withForeground(ctx.page, () => navigateWithRetry(ctx.page, initialUrl || platformMeta(account.platform).chatUrl, signal, 2, 60000), signal);
+    if (!maskedLogin(account.loginAccount ?? "") || !account.nickname) {
+      const panel = await readAccountPanel(ctx.page, account.platform === "dola" ? "dola.com" : "doubao.com", false).catch(() => null);
+      if (panel) {
+        const patch: { loginAccount?: string; nickname?: string } = {};
+        if (!maskedLogin(account.loginAccount ?? "") && panel.identity) patch.loginAccount = panel.identity;
+        if (!account.nickname && panel.nickname) patch.nickname = panel.nickname;
+        if (patch.loginAccount || patch.nickname) await doubaoStore.updateAccount(account.id, patch);
+      }
+    }
+    return fn(ctx);
+  }, signal, { idleMs: 90_000, isolatedWindow: true });
+}
+
+async function openAccountWindow<T>(
+  account: DoubaoAccountRecord,
+  fn: (ctx: { port: number; browserWsUrl: string; browserContextId?: string; downloadDir: string }) => Promise<T>,
+  signal?: AbortSignal,
 ): Promise<T> {
   signal?.throwIfAborted();
   const chromium = await detectDoubaoChromium();
@@ -413,27 +384,22 @@ async function withDoubaoAccountPage<T>(
   const downloadDir = join(getDoubaoDataDir(), "downloads", `job_${randomHex(10)}`);
   await mkdir(downloadDir, { recursive: true });
 
-  // 关键根因（已实测验证）：同一账号 + 同一请求，在「全新临时 profile」里 0 验证码出图，
-  // 而在「账号持久化 profile」里稳定触发 710022004。因为持久化 profile 里缓存的
-  // device_id / msToken / 埋点状态会被 ByteDance 风控按设备拉黑，且越用越黑。
-  // 因此后台生成任务统一使用「每任务一次性全新 profile」，用完即删，不保留设备指纹。
-  // （登录态完全靠注入 Cookie 恢复，不依赖 profile 持久化。）
-  const profileDir = join(getDoubaoDataDir(), "profiles", `worker_${process.pid}_${randomHex(6)}`);
-  const isPersistentProfile = false;
+  // 账号使用固定工作目录；并行任务仅新增页面，不轮换浏览器身份。
+  const profileDir = getDoubaoProfileDir(createHash("sha256").update(account.id).digest("hex"));
+  const isPersistentProfile = true;
   await mkdir(profileDir, { recursive: true });
   lockedProfileDirs.add(profileDir);
 
   let proxyRelay: MuseProxyRelay | null = null;
+  let directIpv4Relay: DirectIpv4Relay | null = null;
   let handle: WorkerChromeHandle | null = null;
   let pageCdp: MuseCdpClient | null = null;
 
   try {
     const args = [
       chromium.path,
-      "--new-window",
-      "--window-position=-10000,-10000",
+      "--headless=new",
       "--window-size=1280,900",
-      "--disable-blink-features=AutomationControlled",
       "--no-first-run",
       "--no-default-browser-check",
       "--no-service-autorun",
@@ -443,13 +409,18 @@ async function withDoubaoAccountPage<T>(
       "--disable-renderer-backgrounding",
       "--disable-backgrounding-occluded-windows",
       `--remote-debugging-port=${port}`,
-      "--remote-allow-origins=*",
+      "--remote-debugging-address=127.0.0.1",
       `--user-data-dir=${profileDir}`,
     ];
     if (account.proxy?.server) {
       proxyRelay = new MuseProxyRelay(account.proxy);
       const localProxy = await proxyRelay.start();
       args.push(`--proxy-server=${localProxy}`, "--proxy-bypass-list=<-loopback>");
+    } else if (await shouldPreferIpv4Relay(new URL(meta.origin).hostname)) {
+      directIpv4Relay = new DirectIpv4Relay();
+      const localDirect = await directIpv4Relay.start();
+      console.info("[豆包网络] 检测到 IPv6 异常，已启用 IPv4 优先直连中继");
+      args.push(`--proxy-server=${localDirect}`, "--proxy-bypass-list=<-loopback>");
     }
     args.push("about:blank");
 
@@ -514,19 +485,9 @@ async function withDoubaoAccountPage<T>(
     }
 
     await injectCookiesToPage(pageCdp, account);
-    await navigateWithRetry(pageCdp, meta.chatUrl, signal);
+    // 维持一个空白宿主页，任务只操作各自的新标签页。
 
-    const result = await fn({ page: pageCdp, downloadDir });
-
-    // 回收刷新后的 Cookie 与 localStorage
-    const harvested = await harvestPageSession(pageCdp, account.platform);
-    if (hasEssentialDoubaoCookie(account.platform, harvested.cookies) && account.id) {
-      await doubaoStore.syncSessionData(account.id, {
-        cookies: harvested.cookies,
-        cookiesExp: harvested.cookiesExp,
-        localStorage: harvested.localStorage,
-      });
-    }
+    const result = await fn({ port, browserWsUrl, downloadDir });
 
     return result;
   } finally {
@@ -540,6 +501,7 @@ async function withDoubaoAccountPage<T>(
       await rm(profileDir, { recursive: true, force: true }).catch(() => {});
     }
     if (proxyRelay) await proxyRelay.stop().catch(() => {});
+    if (directIpv4Relay) await directIpv4Relay.stop().catch(() => {});
     await rm(downloadDir, { recursive: true, force: true }).catch(() => {});
   }
 }
@@ -550,7 +512,7 @@ type ActiveSessionRuntime = {
   state: DoubaoInteractiveSessionState;
   browser: ControlledBrowserSession;
   profileDir: string;
-  proxyRelay: MuseProxyRelay | null;
+  proxyRelay: MuseProxyRelay | DirectIpv4Relay | null;
   proxyConfig: MuseProxyConfig | null;
   pollTimer: ReturnType<typeof setInterval> | null;
   capturing: boolean;
@@ -878,7 +840,30 @@ async function finalizeInteractiveSession(runtime: ActiveSessionRuntime, force: 
         return false;
       }
       if (!force && runtime.state.targetAccountId && info.hasComposer && !info.hasLoginDialog && Date.now() - runtime.lastSyncedAt > 8000) {
+        const firstSync = !runtime.lastSyncedAt;
         runtime.lastSyncedAt = Date.now();
+        if (firstSync) {
+          const httpIdentity = await fetchDoubaoAccountIdentity({
+            platform: runtime.state.platform,
+            cookies: info.cookies,
+            proxy: runtime.proxyConfig,
+          }).catch(() => null);
+          let identity = httpIdentity?.loginAccount ?? "";
+          let nickname = httpIdentity?.nickname ?? "";
+          if (!identity || !nickname) {
+            const panel = await accountPanelFromProfile(
+              await runtime.browser.listPages().catch(() => []),
+              runtime.state.platform === "dola" ? "dola.com" : "doubao.com",
+            );
+            if (!identity && panel.identity) identity = panel.identity;
+            if (!nickname && panel.nickname) nickname = panel.nickname;
+          }
+          if (runtime.stopped) return false;
+          const patch: { loginAccount?: string; nickname?: string } = {};
+          if (identity) patch.loginAccount = identity;
+          if (nickname) patch.nickname = nickname;
+          if (patch.loginAccount || patch.nickname) await doubaoStore.updateAccount(runtime.state.targetAccountId, patch);
+        }
         await doubaoStore.syncSessionData(runtime.state.targetAccountId, {
           cookies: info.cookies,
           cookiesExp: info.cookiesExp,
@@ -917,6 +902,7 @@ async function finalizeInteractiveSession(runtime: ActiveSessionRuntime, force: 
         await doubaoStore.updateAccount(runtime.state.targetAccountId, { proxy: runtime.proxyConfig });
       }
       savedId = runtime.state.targetAccountId;
+      await closeIdleTaskHosts("doubao:" + savedId).catch(() => {});
     } else {
       const created = await doubaoStore.addAccount({
         label: runtime.state.label || undefined,
@@ -932,7 +918,35 @@ async function finalizeInteractiveSession(runtime: ActiveSessionRuntime, force: 
 
     let detectedTierSuffix = "";
     if (savedId) {
-      const entitlement = await refreshDoubaoAccountEntitlement(savedId).catch(() => null);
+      let entitlement = await refreshDoubaoAccountEntitlement(savedId).catch(() => null);
+      const afterHttp = await doubaoStore.getAccount(savedId);
+      const needDomIdentity = !maskedLogin(afterHttp?.loginAccount ?? "") || !afterHttp?.nickname;
+      const needDomTier = runtime.state.platform === "doubao" && !entitlement;
+      if (!info.hasLoginDialog && info.hasComposer && (needDomIdentity || needDomTier)) {
+        const panel = await accountPanelFromProfile(
+          await runtime.browser.listPages().catch(() => []),
+          runtime.state.platform === "dola" ? "dola.com" : "doubao.com",
+        );
+        const patch: { loginAccount?: string; nickname?: string } = {};
+        if (!maskedLogin(afterHttp?.loginAccount ?? "") && panel.identity) patch.loginAccount = panel.identity;
+        if (!afterHttp?.nickname && panel.nickname) patch.nickname = panel.nickname;
+        if (patch.loginAccount || patch.nickname) await doubaoStore.updateAccount(savedId, patch);
+        if (needDomTier && panel.subscriptionLabel) {
+          const resolved = resolveDoubaoSubscriptionTier({
+            displayName: panel.subscriptionLabel,
+            platform: runtime.state.platform,
+          });
+          entitlement = {
+            subscriptionTier: resolved.tier,
+            subscriptionSku: "",
+            subscriptionLabel: resolved.label,
+            officialQuotaRemaining: null,
+            officialQuotaTotal: null,
+            detectedAt: Date.now() / 1000,
+          };
+          await doubaoStore.updateEntitlement(savedId, entitlement);
+        }
+      }
       if (entitlement) {
         const bal = entitlement.officialQuotaRemaining !== null ? `，剩余 ${entitlement.officialQuotaRemaining} 点` : "";
         detectedTierSuffix = `（已自动识别：${entitlement.subscriptionLabel}${bal}）`;
@@ -1010,11 +1024,14 @@ export async function startDoubaoInteractiveSession(params: {
   await mkdir(profileDir, { recursive: true });
   lockedProfileDirs.add(profileDir);
 
-  let proxyRelay: MuseProxyRelay | null = null;
+  let proxyRelay: MuseProxyRelay | DirectIpv4Relay | null = null;
   try {
     let localProxy = "";
     if (proxyConfig?.server) {
       proxyRelay = new MuseProxyRelay(proxyConfig);
+      localProxy = await proxyRelay.start();
+    } else if (await shouldPreferIpv4Relay(new URL(meta.origin).hostname)) {
+      proxyRelay = new DirectIpv4Relay();
       localProxy = await proxyRelay.start();
     }
 
@@ -1258,7 +1275,12 @@ type MaterializedRef = {
   height: number;
   size: number;
   sha256: string;
+  fingerprint?: string;
 };
+
+function referenceFingerprints(refs: MaterializedRef[]) {
+  return refs.flatMap(ref => ref.fingerprint ? [ref.fingerprint] : []);
+}
 
 async function materializeReferenceImages(
   inputs: DoubaoMediaInput[] | undefined,
@@ -1267,7 +1289,8 @@ async function materializeReferenceImages(
   signal?: AbortSignal,
 ): Promise<MaterializedRef[]> {
   if (!inputs?.length) return [];
-  const slice = inputs.slice(0, maxRefFiles);
+  if (inputs.length > maxRefFiles) throw new Error(`参考图最多支持 ${maxRefFiles} 张`);
+  const slice = inputs;
   const refs: MaterializedRef[] = [];
   let totalBytes = 0;
 
@@ -1295,20 +1318,42 @@ async function materializeReferenceImages(
     totalBytes += bytes.byteLength;
     if (totalBytes > maxTotalRefBytes) throw new Error("参考图总体积超过 120MB 限制");
 
-    const ext = extFromMime(mimeType);
+    const origFingerprint = await imageFingerprint(bytes).catch(() => undefined);
+    // 优化大体积无透明通道参考图上传速度：常见 3~6MB 2K/3K 无损 PNG 转为高质量 JPEG（~500KB，画质无肉眼损失），
+    // 可将低上行带宽下的单张参考图上传耗时从 30~80 秒缩短到 3~5 秒。含透明通道的 PNG 保持原格式。
+    let uploadBytes = bytes;
+    let uploadMime = mimeType;
+    const isOpaquePng = uploadMime.toLowerCase().includes("png") && bytes.byteLength > 700_000
+      && bytes.byteLength > 26 && bytes[25] !== 4 && bytes[25] !== 6;
+    const isHugeJpeg = (uploadMime.toLowerCase().includes("jpeg") || uploadMime.toLowerCase().includes("jpg"))
+      && bytes.byteLength > 1_500_000;
+    if (isOpaquePng || isHugeJpeg) {
+      const optimized = await new Bun.Image(bytes, { maxPixels: 48_000_000 })
+        .resize(2048, 2048, { fit: "inside", withoutEnlargement: true })
+        .jpeg({ quality: 90 })
+        .bytes()
+        .catch(() => null);
+      if (optimized && optimized.byteLength > 0 && optimized.byteLength < bytes.byteLength * 0.8) {
+        uploadBytes = optimized;
+        uploadMime = "image/jpeg";
+      }
+    }
+
+    const ext = extFromMime(uploadMime);
     const name = item.name?.trim() || `ref_${i + 1}.${ext}`;
     const filePath = join(tempDir, `ref_${i + 1}_${randomHex(4)}.${ext}`);
-    await writeFile(filePath, bytes);
-    const dims = readImageDimensions(bytes);
-    const sha256 = createHash("sha256").update(bytes).digest("hex");
+    await writeFile(filePath, uploadBytes);
+    const dims = readImageDimensions(uploadBytes);
+    const sha256 = createHash("sha256").update(uploadBytes).digest("hex");
     refs.push({
       filePath,
       name,
-      mimeType,
+      mimeType: uploadMime,
       width: dims.width,
       height: dims.height,
-      size: bytes.byteLength,
+      size: uploadBytes.byteLength,
       sha256,
+      fingerprint: origFingerprint,
     });
   }
   return refs;
@@ -1466,10 +1511,15 @@ async function waitForPlatformReady(
   const deadline = Date.now() + timeoutMs;
   const meta = platformMeta(platform);
   let loginHits = 0;
-
+  let lastStage = "";
   while (Date.now() < deadline) {
     signal?.throwIfAborted();
-    const state = await checkPageStatus(page, platform).catch(() => null);
+    let lastProbeError = "";
+    const state = await checkPageStatus(page, platform).catch(error => {
+      lastProbeError = error instanceof Error ? error.message.slice(0, 80) : String(error).slice(0, 80);
+      return null;
+    });
+    if (!state && lastProbeError && lastProbeError !== lastStage) { console.warn("[平台页面]", platform, "probeFailed", lastProbeError); lastStage = lastProbeError; }
     if (state) {
       if (state.regionRestricted) {
         throw new Error(`${meta.label} 提示当前地区受限，请为该账号配置可用代理`);
@@ -1492,738 +1542,182 @@ async function waitForPlatformReady(
       //    readyState 长期停在 'interactive'，旧判定会一直等到超时（表现为
       //    「正在连接 Dola 页面…」卡死）；
       //  - 编辑器出现即视为可用。
-      const onOrigin = state.url.startsWith(meta.origin);
+      const onOrigin = URL.canParse(state.url) && new URL(state.url).origin === meta.origin;
+      const stage = state.url.startsWith("chrome-error:") ? "networkError" : !onOrigin ? "offOrigin" : !state.hasComposer ? "editorMissing" : "editorReady";
+      if (lastStage !== stage) { console.info("[平台页面]", platform, stage); lastStage = stage; }
       const ready =
         onOrigin
         && (state.readyState === "complete" || state.readyState === "interactive")
         && (requireBdms ? state.hasBdms : state.hasComposer);
       if (ready) return;
     }
-    await sleep(400, signal);
+    await sleep(200, signal);
   }
   throw new Error(`等待 ${meta.label} 页面加载就绪超时，请检查网络或代理设置`);
 }
 
-async function downloadMediaBytes(
-  page: MuseCdpClient,
-  url: string,
-  account: DoubaoAccountRecord,
-  expectedKind: "image" | "video",
-  signal?: AbortSignal,
-): Promise<{ data: Uint8Array; mimeType: string }> {
-  const meta = platformMeta(account.platform);
-  const fallbackMime = expectedKind === "video" ? "video/mp4" : "image/png";
+const usageReceipt = z.strictObject({ id: z.uuid(), createdAt: z.number().int().positive(), points: z.number().finite().nonnegative() });
+const doubaoImageReceipt = z.strictObject({
+  usage: usageReceipt.optional(),
+  browserResult: z.literal("doubaoImage"),
+  platform: z.enum(["dola", "doubao"]),
+  accountId: z.string().regex(/^[\w.:-]{1,128}$/),
+  thread: z.string().regex(/^[\w-]{1,128}$/),
+  anchor: z.string().regex(/^message:[\w-]{1,128}$/).optional(),
+  replyId: z.string().regex(/^message:[\w-]{1,128}$/).optional(),
+  promptHash: z.string().regex(/^[a-f0-9]{64}$/),
+  ratio: z.string().regex(/^(?:auto|\d+:\d+)$/),
+  size: z.enum(["1K", "2K", "4K"]).nullable(),
+  count: z.number().int().min(1).max(4),
+  referenceImages: z.array(z.string().regex(imageFingerprintPattern)).max(12).optional(),
+  referenceHashes: z.array(z.string().regex(/^[a-f0-9]{64}$/)).max(100).optional(),
+}).refine(value => Boolean(value.anchor || value.replyId), { message: "缺少稳定消息标识" });
 
-  // 1. 优先用带代理与 Cookie 的服务端 fetch 直接下载（避免大视频 base64 经过 CDP）
-  try {
-    const reqSignal = signal ? AbortSignal.any([AbortSignal.timeout(90000), signal]) : AbortSignal.timeout(90000);
-    const response = await fetchWithProxy(
-      url,
-      {
-        method: "GET",
-        headers: {
-          "User-Agent": defaultUserAgent,
-          Referer: `${meta.origin}/`,
-          Cookie: buildCookieHeader(account.cookies),
-        },
-        signal: reqSignal,
-      },
-      account.proxy,
-    );
-    if (response.ok) {
-      const mimeType = response.headers.get("content-type")?.split(";")[0]?.trim() || fallbackMime;
-      const bytes = new Uint8Array(await response.arrayBuffer());
-      const minSize = expectedKind === "video" ? 8192 : 1024;
-      if (bytes.byteLength >= minSize && !mimeType.startsWith("text/html")) {
-        return { data: bytes, mimeType };
-      }
-    }
-  } catch {
-    // 回退到页面内 fetch
-  }
+type DoubaoImageReceipt = z.infer<typeof doubaoImageReceipt>;
 
-  // 2. 回退：页面内带浏览器上下文下载并转 base64
-  const fetched = await page.js<{ ok: boolean; mimeType?: string; base64?: string; error?: string }>(
-    `(async () => {
-      try {
-        const res = await fetch(${JSON.stringify(url)}, { credentials: 'include' });
-        if (!res.ok) return { ok: false, error: 'HTTP ' + res.status };
-        const buf = await res.arrayBuffer();
-        const bytes = new Uint8Array(buf);
-        let binary = '';
-        const chunk = 0x8000;
-        for (let i = 0; i < bytes.length; i += chunk) {
-          binary += String.fromCharCode.apply(null, bytes.subarray(i, i + chunk));
-        }
-        return { ok: true, mimeType: res.headers.get('content-type') || '', base64: btoa(binary) };
-      } catch (e) {
-        return { ok: false, error: String(e && e.message || e) };
-      }
-    })()`,
-    { awaitPromise: true, timeoutMs: 90000 },
-  );
-  if (!fetched?.ok || !fetched.base64) {
-    throw new Error(`下载生成的${expectedKind === "video" ? "视频" : "图片"}失败：${fetched?.error || "未知原因"}`);
-  }
-  const bytes = new Uint8Array(Buffer.from(fetched.base64, "base64"));
-  const mimeType = fetched.mimeType?.split(";")[0]?.trim() || fallbackMime;
-  return { data: bytes, mimeType };
+function parseDoubaoImageReceipt(data: unknown): DoubaoImageReceipt {
+  const result = doubaoImageReceipt.safeParse(data);
+  if (!result.success) throw new Error("豆包 / Dola 图片任务回执无效，无法定位原会话");
+  return result.data;
 }
 
-// ========================= Doubao In-Page Signed API Helpers =========================
+function imagePromptHash(text: string): string {
+  return createHash("sha256").update(text.normalize("NFC").replace(/[\s​-‍﻿]+/g, "")).digest("hex");
+}
 
-function buildDoubaoStartScript(requestId: string, payload: unknown, path: string): string {
-  return `(() => {
-    const requestId = ${JSON.stringify(requestId)};
-    const requestPath = ${JSON.stringify(path)};
-    const payload = ${JSON.stringify(JSON.stringify(payload))};
-    window.__DSBUF = window.__DSBUF || {};
-    const buffer = { events: [], done: false, error: null };
-    window.__DSBUF[requestId] = buffer;
-    (async () => {
-      try {
-        const read = (key) => { try { return localStorage.getItem(key) || ''; } catch { return ''; } };
-        const tea = (() => { try { return JSON.parse(read('__tea_cache_tokens_497858') || '{}').web_id || ''; } catch { return ''; } })();
-        const samantha = (() => { try { return JSON.parse(read('samantha_web_web_id') || '{}').web_id || ''; } catch { return ''; } })();
-        const cookie = (name) => { const m = document.cookie.match(new RegExp('(?:^|; )' + name + '=([^;]*)')); return m ? decodeURIComponent(m[1]) : ''; };
-        const params = {
-          aid: '497858', real_aid: '497858',
-          device_id: samantha || tea, device_platform: 'web', doubao_device_platform: 'web',
-          web_platform: 'browser', fp: cookie('s_v_web_id'), language: 'zh',
-          pc_version: ${JSON.stringify(doubaoPcVersion)}, doubao_pc_version: ${JSON.stringify(doubaoPcVersion)},
-          pkg_type: 'release_version', region: cookie('flow_user_country') || 'CN', sys_region: cookie('flow_user_country') || 'CN',
-          samantha_web: '1', tea_uuid: tea, tz_name: 'Asia/Shanghai',
-          'use-olympus-account': '1', version_code: ${JSON.stringify(doubaoVersionCode)}, web_id: tea,
-          msToken: cookie('msToken'), web_tab_id: (crypto.randomUUID ? crypto.randomUUID() : String(Math.random()).slice(2)),
-        };
-        const query = Object.keys(params).sort()
-          .filter((k) => params[k] !== '' && params[k] != null)
-          .map((k) => k + '=' + encodeURIComponent(params[k])).join('&');
-        let bogus = '';
-        try {
-          const signed = await window.bdms.frontierSign(query);
-          bogus = (signed && (signed['X-Bogus'] || signed.a_bogus)) || (typeof signed === 'string' ? signed : '');
-        } catch (e) { buffer.error = '生成签名失败：' + (e && e.message || e); buffer.done = true; return; }
-        if (!bogus) { buffer.error = '页面未返回可用签名，请重试'; buffer.done = true; return; }
+function imageMessageIdKey(value: unknown): string {
+  const raw = typeof value === "number" && Number.isFinite(value) ? String(value) : typeof value === "string" ? value.trim() : "";
+  if (!raw || raw.startsWith("dom:") || /^(?:message:)?local_/.test(raw)) return "";
+  if (/^message:[\w-]{1,128}$/.test(raw)) return raw;
+  return /^[\w-]{1,128}$/.test(raw) ? `message:${raw}` : "";
+}
 
-        const headers = { 'Content-Type': 'application/json', 'agw-js-conv': 'str' };
-        const csrf = cookie('passport_csrf_token');
-        if (csrf) headers['x-tt-passport-csrf-token'] = csrf;
+function imageThreadFromUrl(url: string): string {
+  try {
+    return new URL(url).pathname.match(/^\/chat\/(?!create-image\/?$)([\w-]+)\/?$/)?.[1] ?? "";
+  } catch {
+    return "";
+  }
+}
 
-        const res = await fetch(requestPath + '?' + query + '&X-Bogus=' + encodeURIComponent(bogus), {
-          method: 'POST', headers, body: payload, credentials: 'include',
-        });
-        if (!res.ok) {
-          const detail = await res.text().catch(() => '');
-          buffer.error = 'HTTP ' + res.status + '：' + String(detail).slice(0, 300);
-          buffer.done = true;
-          return;
-        }
-        const reader = res.body.getReader();
-        const decoder = new TextDecoder();
-        let pending = '';
-        for (;;) {
-          const { done, value } = await reader.read();
-          if (done) break;
-          pending += decoder.decode(value, { stream: true });
-          const lines = pending.split('\\n');
-          pending = lines.pop() || '';
-          for (const line of lines) {
-            const trimmed = line.trim();
-            if (!trimmed.startsWith('data:')) continue;
-            const body = trimmed.slice(5).trim();
-            if (!body || body === '{}') continue;
-            buffer.events.push(body);
+function imageRequest(params: DoubaoGenerateImageParams) {
+  const count = Math.max(1, Math.min(4, params.n ?? 1));
+  const prompt = count === 1 ? params.prompt.trim() : `请生成 ${count} 张图片。\n${params.prompt.trim()}`;
+  return { prompt, count, ratio: params.ratio || "1:1" };
+}
+
+async function sendImageOnPage(page: MuseCdpClient, platform: DoubaoPlatform, params: DoubaoGenerateImageParams,
+  refs: MaterializedRef[], prompt: string, ratio: string) {
+  const { origin, label } = platformMeta(platform);
+  const { signal, onProgress, model } = params;
+  if (!["auto", "9:16", "2:3", "3:4", "1:1", "4:3", "3:2", "16:9"].includes(ratio)
+    && !(platform === "doubao" && ["21:9", "9:21"].includes(ratio))) throw new Error(`${label}图片比例不支持，未提交任务`);
+  await withForeground(page, async () => {
+    onProgress?.({ stage: "submitting", step: "selectImageModel", message: `正在核对${label}图片模型…` });
+    await selectComposerModel(page, model, signal, "image");
+    onProgress?.({ stage: "submitting", step: "imageRatio", message: `正在核对${label}图片比例…` });
+    if ((await readDoubaoComposerState(page, true)).ratio !== ratio) {
+      await trySelectDoubaoVideoRatioAndDuration(page, ratio, undefined, undefined, signal, true);
+    }
+    onProgress?.({ stage: "submitting", step: "imageDraft", message: `正在核对${label}图片提示词与附件…` });
+    await prepareComposerDraft(page, prompt, signal);
+    await checkComposerAttachments(page, refs, signal);
+    const state = await readDoubaoComposerState(page, true);
+    if (state.mode !== "image" || !state.model || videoModelKey(state.model) !== videoModelKey(model) || state.ratio !== ratio) {
+      throw new Error(`${label}图片模型或比例未确认，未提交任务`);
+    }
+    console.info("[图片发送前已核对]", platform, state.model, state.ratio);
+    signal?.throwIfAborted();
+    onProgress?.({ stage: "submitting", percent: 26, step: "sending", message: `正在发送${label}生图请求` });
+    if (params.attemptState) params.attemptState.sent = true;
+    const sent = await page.js<boolean>(String.raw`(() => {
+      const creation = location.pathname === '/chat/create-image';
+      if (location.origin !== ${JSON.stringify(origin)} || (!creation && (${platform === "dola"} || !/^\/chat\/?$/.test(location.pathname)))
+        || document.querySelector('[data-testid=send_message],[role=dialog],[aria-modal=true]')) return false;
+      const input = ${composerPickExpr};
+      const root = input?.closest('[data-testid=chat_input],form');
+      const button = root?.querySelector('[data-testid=chat_input_send_button]:not([disabled],[aria-disabled=true])');
+      if (creation && !root?.querySelector('[data-testid=creation-skill-switch-tab-image][aria-selected=true]')) return false;
+      if (!button || ${composerAttachments}(root,${JSON.stringify(attachmentNames(refs))},true) !== 'ready') return false;
+      const norm = text => text.replace(/\s+/g,'');
+      if (norm(${composerDraftText}(input)) !== norm(${JSON.stringify(prompt)})) return false;
+      const r = button.getBoundingClientRect();
+      if (!button.contains(document.elementFromPoint(r.x+r.width/2,r.y+r.height/2))) return false;
+      button.click();
+      return true;
+    })()`);
+    if (!sent) {
+      if (params.attemptState) params.attemptState.sent = false;
+      throw new Error(`${label}生图发送按钮或原会话未确认，未提交任务`);
+    }
+  }, signal);
+}
+
+// 旧的独立生图流可能没有可复查的对话，也不会走网页下载时的水印设置。
+// 从新会话提交一次，拿到正式消息锚点后，首次取回和复查走同一条网页原件下载路径。
+async function runDoubaoImageOnPage(
+  page: MuseCdpClient, account: DoubaoAccountRecord, params: DoubaoGenerateImageParams, refs: MaterializedRef[], downloadDir: string,
+): Promise<DoubaoGeneratedAsset[]> {
+  const { signal, onProgress } = params;
+  const { origin } = platformMeta("doubao");
+  const { prompt, count, ratio } = imageRequest(params);
+  onProgress?.({ stage: "submitting", percent: 12, message: "正在打开豆包图片生成页面…" });
+  // 首页有时只有技能标签，没有模型栏。仅在上传、输入前切换到官方 AI 创作页。
+  await waitForPlatformReady(page, "doubao", false, 180000, signal);
+  onProgress?.({ stage: "submitting", step: "imageMode", message: "正在确认豆包图片模式…" });
+  const ready = await withForeground(page, async () => {
+    await activateComposer(page, signal, 4000);
+    if (!await trySelectComposerSkill(page, "image", signal)) return false;
+    const deadline = Date.now() + 10000;
+    while (Date.now() < deadline) {
+      const state = await readDoubaoComposerState(page, true);
+      if (state.mode === "image" && state.model && state.ratio) return true;
+      await sleep(200, signal);
+    }
+    return false;
+  }, signal);
+  if (!ready) {
+    onProgress?.({ stage: "submitting", step: "retryImageMode", message: "正在打开豆包 AI 创作页…" });
+    if (!await enterCreationPage(page, "doubao", "image", signal)) throw new Error("豆包图片模型未确认，未提交任务");
+  }
+  if (refs.length) {
+    onProgress?.({ stage: "preparing", step: "upload", percent: 20, message: "正在上传豆包参考图…" });
+    await attachFilesToComposer(page, refs, signal);
+  }
+  await sendImageOnPage(page, "doubao", params, refs, prompt, ratio);
+  const turn: DoubaoImageTurn = { origin, thread: "", promptHash: imagePromptHash(prompt), prompt };
+  onProgress?.({ stage: "submitting", step: "awaitingReceipt", message: "正在核对豆包图片任务回执…" });
+  const sentAt = Date.now();
+  while (true) {
+    signal?.throwIfAborted();
+    if (!page.isOpen) throw new Error("豆包页面连接已断开，未取得完整生成结果");
+    await sleep(400, signal);
+    const snapshot = await inspectDoubaoImageTurn(page, turn);
+    if (snapshot) {
+      for (const reply of snapshot.replies) {
+        if (!reply.cards.length) {
+          if (quotaTextPattern.test(reply.text)) throw new Error("豆包账号图片额度不足");
+          if (rateLimitTextPattern.test(reply.text)) throw new Error("豆包提示访问频繁，请稍后再试");
+          if (captchaTextPattern.test(reply.text)) throw new Error("豆包要求人工验证");
+          if (/生成失败|无法生成|不能生成|暂不支持|涉及违规|违反.{0,8}(?:规定|政策)|failed to generate|cannot generate/i.test(reply.text)) {
+            throw new Error("豆包平台拒绝图片生成");
           }
         }
-        if (pending.trim().startsWith('data:')) {
-          const tail = pending.trim().slice(5).trim();
-          if (tail && tail !== '{}') buffer.events.push(tail);
-        }
-        buffer.done = true;
-      } catch (e) {
-        buffer.error = String(e && e.message || e);
-        buffer.done = true;
-      }
-    })();
-    return true;
-  })()`;
-}
-
-async function runDoubaoSignedStream(
-  page: MuseCdpClient,
-  payload: unknown,
-  path: string,
-  timeoutMs: number,
-  signal?: AbortSignal,
-  onChunk?: (totalEvents: number) => void,
-): Promise<string[]> {
-  const requestId = `db_${Date.now().toString(36)}_${randomHex(6)}`;
-  const events: string[] = [];
-  const deadline = Date.now() + timeoutMs;
-
-  try {
-    await page.js(buildDoubaoStartScript(requestId, payload, path));
-    while (Date.now() < deadline) {
-      signal?.throwIfAborted();
-      await sleep(180, signal);
-      const pulled = await page
-        .js<{ events: string[]; done: boolean; error: string | null } | null>(
-          `(() => {
-            const b = window.__DSBUF && window.__DSBUF[${JSON.stringify(requestId)}];
-            if (!b) return null;
-            const ev = b.events.splice(0, b.events.length);
-            return { events: ev, done: Boolean(b.done), error: b.error || null };
-          })()`,
-        )
-        .catch(() => null);
-      if (!pulled) continue;
-      if (pulled.events.length) {
-        events.push(...pulled.events);
-        onChunk?.(events.length);
-      }
-      if (pulled.error) throw new Error(pulled.error);
-      if (pulled.done) return events;
-    }
-    throw new Error("豆包接口流式响应超时");
-  } finally {
-    await page
-      .js(`(() => { try { delete window.__DSBUF?.[${JSON.stringify(requestId)}]; } catch {} return true; })()`)
-      .catch(() => {});
-  }
-}
-
-function unwrapDoubaoEvent(value: unknown): Record<string, unknown> | null {
-  let current: unknown = value;
-  for (let i = 0; i < 3 && typeof current === "string"; i++) {
-    try {
-      current = JSON.parse(current);
-    } catch {
-      return null;
-    }
-  }
-  return current && typeof current === "object" ? (current as Record<string, unknown>) : null;
-}
-
-function extractDoubaoEventText(event: Record<string, unknown>): string {
-  const data = unwrapDoubaoEvent(event.event_data ?? event);
-  const msg = unwrapDoubaoEvent(data?.message ?? data);
-  const content = msg?.content;
-  if (typeof content === "string") {
-    try {
-      const parsed = JSON.parse(content) as { text?: string };
-      if (typeof parsed?.text === "string") return parsed.text;
-    } catch {
-      return content;
-    }
-  } else if (content && typeof content === "object") {
-    const obj = content as Record<string, unknown>;
-    if (typeof obj.text === "string") return obj.text;
-    const blocks = obj.content_block;
-    if (Array.isArray(blocks)) {
-      let text = "";
-      for (const b of blocks as Array<Record<string, unknown>>) {
-        if (b?.block_type === 10000) {
-          const tb = (b.content as Record<string, unknown> | undefined)?.text_block as { text?: string } | undefined;
-          if (typeof tb?.text === "string") text += tb.text;
-        }
-      }
-      if (text) return text;
-    }
-  }
-  if (typeof event.text === "string") return event.text;
-  const fin = (event.msg_finish_attr ?? event.msgFinishAttr ?? event.answer_finish_attr ?? event.answerFinishAttr) as
-    | { brief?: string }
-    | undefined;
-  if (typeof fin?.brief === "string" && fin.brief) return fin.brief;
-  return "";
-}
-
-function extractDoubaoImageUrlsFromEvent(event: Record<string, unknown>): string[] {
-  const found = new Map<string, string>();
-  const addUrl = (id: string, rawUrl: unknown) => {
-    if (typeof rawUrl !== "string" || !/^https?:\/\//i.test(rawUrl)) return;
-    const clean = rawUrl.replace(/\\u0026/g, "&").replace(/&amp;/g, "&");
-    found.set(id || clean, clean);
-  };
-
-  // 1. /samantha/chat/completion content_type === 2010
-  const data = unwrapDoubaoEvent(event.event_data ?? event);
-  const msg = unwrapDoubaoEvent(data?.message ?? data);
-  if (msg && msg.content_type === 2010) {
-    const content = unwrapDoubaoEvent(msg.content);
-    const items = Array.isArray(content?.data) ? (content.data as Array<Record<string, unknown>>) : [];
-    for (const item of items) {
-      const url =
-        (item.image_ori as { url?: string } | undefined)?.url
-        || (item.image_raw as { url?: string } | undefined)?.url
-        || (item.image_thumb as { url?: string } | undefined)?.url
-        || item.url;
-      addUrl(String(item.key ?? item.id ?? ""), url);
-    }
-  }
-
-  // 2. /chat/completion creation_block (block_type === 2074)
-  const readBlocks = (blocks: unknown) => {
-    if (!Array.isArray(blocks)) return;
-    for (const block of blocks as Array<Record<string, unknown>>) {
-      if (block?.block_type !== 2074) continue;
-      const content = block.content as Record<string, unknown> | undefined;
-      const contentObj = block.content_obj as Record<string, unknown> | undefined;
-      const creations =
-        ((content?.creation_block as Record<string, unknown> | undefined)?.creations
-          ?? contentObj?.creations
-          ?? content?.creations) as Array<Record<string, unknown>> | undefined;
-      if (!Array.isArray(creations)) continue;
-      for (const creation of creations) {
-        if (creation?.type !== 1) continue;
-        const image = creation.image as Record<string, unknown> | undefined;
-        const url = [
-          (image?.image_ori as { url?: string } | undefined)?.url,
-          (image?.image_ori_raw as { url?: string } | undefined)?.url,
-          (image?.image_raw as { url?: string } | undefined)?.url,
-          (image?.image_preview as { url?: string } | undefined)?.url,
-          (image?.image_thumb as { url?: string } | undefined)?.url,
-        ].find(v => typeof v === "string" && /^https?:\/\//i.test(v));
-        addUrl(String(image?.key ?? creation.id ?? ""), url);
       }
     }
-  };
-
-  const readContainer = (val: unknown) => {
-    const container = unwrapDoubaoEvent(val);
-    if (!container || container.user_type === 1 || container.role === "user") return;
-    readBlocks(container.content_block);
-    readBlocks(container.content_blocks);
-    readBlocks(container.content_blocks_v2);
-    readBlocks(unwrapDoubaoEvent(container.content)?.content_block);
-    const packets = unwrapDoubaoEvent((container.ext as Record<string, unknown> | undefined)?.creation_full_content);
-    if (Array.isArray(packets)) {
-      readBlocks((packets as Array<{ BlockInfo?: { BlockContent?: unknown } }>).map(p => p?.BlockInfo?.BlockContent));
-    }
-  };
-
-  readContainer(event);
-  readContainer(event.message);
-  if (Array.isArray(event.patch_op)) {
-    for (const op of event.patch_op as Array<{ patch_object?: number; patch_value?: unknown }>) {
-      if (op?.patch_object === 1 || op?.patch_object === 50) readContainer(op.patch_value);
-    }
-  }
-
-  return [...found.values()];
-}
-
-type UploadedTosAttachment = {
-  uri: string;
-  name: string;
-  width: number;
-  height: number;
-  format: string;
-  size: number;
-};
-
-async function uploadDoubaoRefFilesToTos(
-  page: MuseCdpClient,
-  refs: MaterializedRef[],
-  signal?: AbortSignal,
-): Promise<UploadedTosAttachment[]> {
-  if (!refs.length) return [];
-
-  await installDoubaoUploadWatchdog(page);
-
-  // 安装 TOS 上传拦截器
-  await page.js(`(() => {
-    window.__DS_UPLOADS__ = window.__DS_UPLOADS__ || [];
-    window.__DS_UPLOAD_FAILED__ = '';
-    if (window.__DS_UPLOAD_PATCHED__) return true;
-    window.__DS_UPLOAD_PATCHED__ = true;
-    const record = (u, ok) => {
-      // Dola 与豆包使用不同的 TOS 上传域名：
-      //   豆包 tos-lq-x.bytedancevod.com
-      //   Dola  tos-*-x.bytedancevod.com / *.byteintlapi.com 等
-      // 因此不能只匹配固定域名，改为匹配任意 /upload/v1/tos- 路径。
-      if (typeof u === 'string' && u.indexOf('/upload/v1/tos-') >= 0) {
-        const key = u.split('/upload/v1/')[1].split('?')[0];
-        if (!key) return;
-        if (ok === false) { window.__DS_UPLOAD_FAILED__ = key; return; }
-        if (ok === true && window.__DS_UPLOADS__.indexOf(key) < 0) window.__DS_UPLOADS__.push(key);
-      }
-    };
-    // 判定规则（关键）：
-    // TOS 上传常以 no-cors / opaque 方式发出，响应 status 为 0、res.ok 恒为 false，
-    // 但字节实际已经写入成功。旧实现把 opaque 响应当失败，导致「参考图上传到豆包失败」
-    // 误报。这里改为：只有真正的网络异常（catch）才判失败；HTTP 2xx 与 opaque(0) 都算成功。
-    const classify = res => {
-      if (!res) return true;
-      const status = Number(res.status || 0);
-      if (status === 0) return true;          // opaque / no-cors：无法读取，视为成功
-      return status >= 200 && status < 400;   // 3xx 由浏览器自动跟随，也算成功
-    };
-    const of = window.fetch;
-    window.fetch = function() {
-      const a = arguments;
-      const u = typeof a[0] === 'string' ? a[0] : (a[0] && a[0].url) || '';
-      return of.apply(this, a).then(function(res) { record(u, classify(res)); return res; })
-        .catch(function(err) { record(u, false); throw err; });
-    };
-    const oo = XMLHttpRequest.prototype.open;
-    XMLHttpRequest.prototype.open = function(m, u) { this.__u = String(u); return oo.apply(this, arguments); };
-    const os = XMLHttpRequest.prototype.send;
-    XMLHttpRequest.prototype.send = function() {
-      const xhr = this;
-      xhr.addEventListener('load', function() {
-        const status = Number(xhr.status || 0);
-        record(xhr.__u, status === 0 || (status >= 200 && status < 400));
-      });
-      xhr.addEventListener('error', function() { record(xhr.__u, false); });
-      return os.apply(this, arguments);
-    };
-    return true;
-  })()`);
-
-  const uploaded: UploadedTosAttachment[] = [];
-  for (const ref of refs) {
-    signal?.throwIfAborted();
-    const before = await page.js<number>("(window.__DS_UPLOADS__ || []).length").catch(() => 0);
-    await page.js(`(() => { document.querySelectorAll('input[type=file]').forEach(i => { try { i.value = ''; } catch {} }); return true; })()`).catch(() => {});
-
-    // 同样需要先激活 composer：新版页面首屏不渲染 file input
-    const nodeIds = await waitForComposerFileInput(page, signal);
-    if (!nodeIds.length) {
-      throw new Error("未检测到豆包页面的图片上传入口，请确认账号页面输入框可用后重试");
-    }
-
-    await page.send("DOM.setFileInputFiles", { files: [ref.filePath], nodeId: nodeIds[0] });
-
-    const deadline = Date.now() + 60000;
-    let uri = "";
-    while (Date.now() < deadline) {
-      signal?.throwIfAborted();
-      await sleep(450, signal);
-      const list = await page.js<string[]>("window.__DS_UPLOADS__ || []").catch(() => []);
-      const fresh = list.slice(before);
-      if (fresh.length) {
-        uri = fresh[fresh.length - 1]!;
-        break;
-      }
-      const failed = await page.js<string>("window.__DS_UPLOAD_FAILED__ || ''").catch(() => "");
-      if (failed) throw new Error(`参考图上传到豆包失败 (${failed})`);
-    }
-    if (!uri) throw new Error("参考图上传到豆包超时");    const format = (uri.split(".").pop() || extFromMime(ref.mimeType)).toLowerCase();
-    uploaded.push({
-      uri,
-      name: ref.name,
-      width: ref.width,
-      height: ref.height,
-      format,
-      size: ref.size,
-    });
-  }
-  return uploaded;
-}
-
-function buildDoubaoAttachmentMessage(attachments: UploadedTosAttachment[]) {
-  return {
-    local_message_id: randomUUID(),
-    content_block: [
-      {
-        block_type: 10052,
-        content: {
-          attachment_block: {
-            attachments: attachments.map(item => ({
-              type: 1,
-              identifier: randomUUID(),
-              image: {
-                name: item.name,
-                uri: item.uri,
-                image_ori: { url: "", width: item.width, height: item.height, format: item.format, url_formats: {} },
-              },
-              parse_state: 0,
-              review_state: 1,
-              upload_status: 1,
-              progress: 100,
-              src: "",
-            })),
-          },
-          pc_event_block: "",
-        },
-        block_id: randomUUID(),
-        parent_id: "",
-        meta_info: [],
-        extra_info: {},
-        append_fields: [],
-      },
-    ],
-    message_status: 0,
-  };
-}
-
-function parseDoubaoStreamErrors(events: string[]): { error: Error | null; text: string; imageUrls: string[] } {
-  const urls: string[] = [];
-  const seen = new Set<string>();
-  let text = "";
-
-  for (const raw of events) {
-    let event: Record<string, unknown>;
-    try {
-      event = JSON.parse(raw) as Record<string, unknown>;
-    } catch {
+    if (!snapshot?.thread || !snapshot.anchor.startsWith("message:") || snapshot.thread.startsWith("local_") || snapshot.anchor.startsWith("message:local_")) {
+      if (Date.now() - sentAt >= 90000) throw new Error("豆包未确认本轮消息，未重复提交");
       continue;
     }
-
-    const nested = unwrapDoubaoEvent(event.event_data);
-    const nestedCode = Number(nested?.error_code ?? nested?.code ?? nested?.err_code ?? 0);
-    if (nestedCode) {
-      const msg = String(nested?.error_msg ?? nested?.message ?? nested?.msg ?? "未知错误");
-      if (doubaoRiskErrorCodes.includes(nestedCode)) {
-        return { error: new Error(`豆包触发人机验证（${nestedCode}），请在设置中点击过验证后重试`), text, imageUrls: urls };
-      }
-      return { error: new Error(`豆包返回错误 ${nestedCode}：${msg}`), text, imageUrls: urls };
-    }
-
-    const code = Number(event.error_code ?? event.code ?? event.err_code ?? 0);
-    if (code) {
-      const msg = String(event.error_msg ?? event.message ?? event.msg ?? "未知错误");
-      if (doubaoRiskErrorCodes.includes(code)) {
-        return { error: new Error(`豆包触发人机验证（${code}），请在设置中点击过验证后重试`), text, imageUrls: urls };
-      }
-      return { error: new Error(`豆包返回错误 ${code}：${msg}`), text, imageUrls: urls };
-    }
-    const streamErr = (event.STREAM_ERROR ?? event.stream_error) as Record<string, unknown> | undefined;
-    if (streamErr) {
-      const ec = Number(streamErr.error_code ?? streamErr.code ?? 0);
-      const em = String(streamErr.error_msg ?? streamErr.message ?? "流式错误");
-      if (doubaoRiskErrorCodes.includes(ec)) {
-        return { error: new Error(`豆包触发人机验证（${ec}），请在设置中点击过验证后重试`), text, imageUrls: urls };
-      }
-      return { error: new Error(`豆包流式错误 ${ec}：${em}`), text, imageUrls: urls };
-    }
-
-    const delta = extractDoubaoEventText(event);
-    if (delta) text += delta;
-
-    for (const u of extractDoubaoImageUrlsFromEvent(event)) {
-      if (!seen.has(u)) {
-        seen.add(u);
-        urls.push(u);
-      }
-    }
-  }
-
-  if (captchaTextPattern.test(text)) {
-    return { error: new Error("豆包要求完成人机验证，请在设置中点击过验证后重试"), text, imageUrls: urls };
-  }
-  if (quotaTextPattern.test(text)) {
-    return { error: new Error(`豆包账号今日创作额度不足：${text.slice(0, 80)}`), text, imageUrls: urls };
-  }
-  if (!urls.length && rateLimitTextPattern.test(text)) {
-    return { error: new Error("豆包提示当前访问频繁，请稍后重试"), text, imageUrls: urls };
-  }
-  return { error: null, text, imageUrls: urls };
-}
-
-async function runDoubaoImageOnPage(
-  page: MuseCdpClient,
-  account: DoubaoAccountRecord,
-  params: DoubaoGenerateImageParams,
-  refs: MaterializedRef[],
-  timeoutMs: number,
-): Promise<DoubaoGeneratedAsset[]> {
-  params.onProgress?.({ stage: "submitting", percent: 12, message: "正在连接豆包页面…" });
-  await waitForPlatformReady(page, account.platform, account.platform === "doubao", 45000, params.signal);
-  if (account.platform === "doubao") {
-    // 等编辑器水合 + 埋点 device_id 写入后再发签名请求，否则会触发风控 710022004
-    params.onProgress?.({ stage: "submitting", percent: 15, message: "正在等待豆包页面完成初始化…" });
-    await waitForDoubaoSessionWarm(page, params.signal);
-  }
-
-  const model = params.model || "Seedream 4.5";
-  const ratio = params.ratio || "1:1";
-  const count = Math.max(1, Math.min(4, params.n ?? 1));
-  if (refs.length) {
-    params.onProgress?.({ stage: "submitting", percent: 18, message: `正在上传 ${refs.length} 张参考图…` });
-  }
-  const attachments = refs.length ? await uploadDoubaoRefFilesToTos(page, refs, params.signal) : [];
-  params.onProgress?.({ stage: "submitting", percent: 26, message: "正在提交豆包生图请求…" });
-
-  const buildChatRefPayload = () => {
-    const nowMs = Date.now();
-    const textPrompt = ratio
-      ? `请参考上传的图片，使用 ${model} 模型生成 ${ratio} 比例的图片：${params.prompt}`
-      : `请参考上传的图片，使用 ${model} 模型生成图片：${params.prompt}`;
-    return {
-      client_meta: {
-        local_conversation_id: `local_${randomHex(16)}`,
-        conversation_id: "",
-        bot_id: doubaoDefaultBotId,
-        last_section_id: "",
-        last_message_index: null,
-      },
-      messages: [
-        buildDoubaoAttachmentMessage(attachments),
-        {
-          local_message_id: randomUUID(),
-          content_block: [
-            {
-              block_type: 10000,
-              content: { text_block: { text: textPrompt, icon_url: "", icon_url_dark: "", summary: "" }, pc_event_block: "" },
-              block_id: randomUUID(),
-              parent_id: "",
-              meta_info: [],
-              append_fields: [],
-            },
-          ],
-          message_status: 0,
-        },
-      ],
-      option: {
-        send_message_scene: "",
-        create_time_ms: nowMs,
-        collect_id: "",
-        is_audio: false,
-        answer_with_suggest: false,
-        agent_mode: 2,
-        tts_switch: false,
-        need_deep_think: 0,
-        click_clear_context: false,
-        from_suggest: false,
-        is_regen: false,
-        is_replace: false,
-        is_from_click_option: false,
-        is_from_click_softlink: false,
-        disable_sse_cache: false,
-        select_text_action: "",
-        is_select_text: false,
-        resend_for_regen: false,
-        scene_type: 0,
-        unique_key: randomUUID(),
-        start_seq: 0,
-        need_create_conversation: true,
-        conversation_init_option: { need_ack_conversation: true },
-        conversation_init_ext: { model_item_key: "0", reasoning_effort: "0", mode_id: "1" },
-        regen_query_id: [],
-        edit_query_id: [],
-        regen_instruction: "",
-        no_replace_for_regen: false,
-        message_from: 0,
-        shared_app_name: "",
-        shared_app_id: "",
-        sse_recv_event_options: { support_chunk_delta: true },
-        is_ai_playground: false,
-        is_old_user: true,
-        recovery_option: { is_recovery: false, req_create_time_sec: Math.floor(nowMs / 1000), append_sse_event_scene: 0 },
-        message_storage_type: 0,
-        related_deleted_message_ids: {},
-        connector_info_list: [],
-        model_config: { model_item_key: "0", model_extra_params: {}, reasoning_effort: 0 },
-        aggregate_params: {
-          conversation_mode: "1",
-          mode_id: "1",
-          model_item_key: "0",
-          agent_mode: "2",
-          reasoning_effort: "0",
-          provider_id: "",
-        },
-        conversation_mode: 1,
-      },
-      user_context: [],
-      ext: {
-        agent_mode: "2",
-        use_deep_think: "0",
-        sub_conv_firstmet_type: "1",
-        collection_id: "",
-        is_finish: "1",
-        conversation_init_option: JSON.stringify({ need_ack_conversation: true }),
-        commerce_credit_config_enable: "0",
-      },
-    };
-  };
-
-  const buildSamanthaPayload = () => ({
-    messages: [
-      {
-        content: JSON.stringify({ text: params.prompt, model: mapImageSkillModel(model), ratio }),
-        content_type: 2009,
-        attachments: attachments.map(item => ({
-          type: "image",
-          key: item.uri,
-          extra: { refer_types: "overall" },
-        })),
-        references: [],
-        skill: {
-          skill_type: 3,
-          skill_type_no_default: 3,
-          skill_id: "3",
-          skill_id_no_default: "3",
-        },
-      },
-    ],
-    completion_option: {
-      is_regen: false,
-      with_suggest: true,
-      need_create_conversation: true,
-      launch_stage: 1,
-      is_replace: false,
-      is_delete: false,
-      is_ai_playground: false,
-      memory_type: 2,
-      message_from: 0,
-      use_deep_think: false,
-      use_auto_cot: false,
-      resend_for_regen: false,
-      enable_commerce_credit: false,
-      action_bar_skill_id: 3,
-    },
-    evaluate_option: { web_ab_params: "" },
-    local_conversation_id: `local_${randomHex(16)}`,
-    local_message_id: `msg_${randomHex(16)}`,
-  });
-
-  // 对齐参考项目 dbgzz/gateway.ts：
-  // - 有参考图时优先走 /chat/completion + block_type 10052 附件消息，从 creation_block (2074) 拿高清原图；
-  // - 无参考图时直接走 /samantha/chat/completion（skill_id=3, content_type=2009 → 2010）。
-  let events: string[] = [];
-  let parsed: { error: Error | null; text: string; imageUrls: string[] } = { error: null, text: "", imageUrls: [] };
-
-  if (attachments.length > 0) {
-    events = await runDoubaoSignedStream(page, buildChatRefPayload(), doubaoCompletionPath, timeoutMs, params.signal, n => {
-      params.onProgress?.({ stage: "generating", percent: Math.min(86, 30 + n * 3), message: "豆包参考生图生成中" });
+    const receipt = doubaoImageReceipt.parse({
+      browserResult: "doubaoImage", platform: "doubao", accountId: account.id, thread: snapshot.thread,
+      anchor: snapshot.anchor, promptHash: turn.promptHash, ratio, size: null, count,
+      referenceHashes: refs.map(ref => ref.sha256), referenceImages: referenceFingerprints(refs),
     });
-    parsed = parseDoubaoStreamErrors(events);
-    if (parsed.error) throw parsed.error;
-
-    if (!parsed.imageUrls.length) {
-      events = await runDoubaoSignedStream(page, buildSamanthaPayload(), doubaoSamanthaPath, timeoutMs, params.signal, n => {
-        params.onProgress?.({ stage: "generating", percent: Math.min(86, 34 + n * 4), message: "豆包生图重试中" });
-      });
-      parsed = parseDoubaoStreamErrors(events);
-      if (parsed.error) throw parsed.error;
-    }
-  } else {
-    events = await runDoubaoSignedStream(page, buildSamanthaPayload(), doubaoSamanthaPath, timeoutMs, params.signal, n => {
-      params.onProgress?.({ stage: "generating", percent: Math.min(86, 30 + n * 4), message: "豆包生图生成中" });
-    });
-    parsed = parseDoubaoStreamErrors(events);
-    if (parsed.error) throw parsed.error;
+    await params.saveReceipt?.(receipt);
+    onProgress?.({ stage: "generating", step: "sent", message: "豆包已接收本轮生图请求" });
+    return recoverDoubaoImageTask(page, receipt, downloadDir, signal, onProgress);
   }
-
-  if (!parsed.imageUrls.length) {
-    throw new Error(`豆包未返回生成图片（收到 ${events.length} 个事件${parsed.text ? `，回复：${parsed.text.slice(0, 100)}` : ""}）`);
-  }
-
-  params.onProgress?.({ stage: "downloading", percent: 94, exact: true, message: "正在下载高清原图…" });
-  const assets: DoubaoGeneratedAsset[] = [];
-  for (const url of parsed.imageUrls.slice(0, count)) {
-    const dl = await downloadMediaBytes(page, url, account, "image", params.signal);
-    assets.push({
-      mediaType: "image",
-      type: "binary",
-      data: dl.data,
-      mimeType: dl.mimeType,
-    });
-  }
-  return assets;
 }
 
 // ========================= Doubao DOM Video Composer Automation =========================
@@ -2247,7 +1741,7 @@ const composerPickExpr = `(() => {
   return ce.length ? ce[ce.length - 1] : all[all.length - 1];
 })()`;
 
-async function readDoubaoComposerState(page: MuseCdpClient): Promise<{
+async function readDoubaoComposerState(page: MuseCdpClient, imageMode = false): Promise<{
   mode: string;
   model?: string;
   ratio?: string;
@@ -2267,23 +1761,23 @@ async function readDoubaoComposerState(page: MuseCdpClient): Promise<{
           const modeBtn = [...document.querySelectorAll('#chat_input_action_mode,[data-testid=chat_input_action_mode]')].find(visible);
           const modeBtnText = modeBtn ? norm(modeBtn.innerText || modeBtn.textContent) : '';
           const placeholder = input.getAttribute('placeholder') || input.getAttribute('data-placeholder') || '';
-          const comp = document.querySelector('[data-testid="chat_input"]') || input.closest('form') || document;
-          const chipRect = chip ? chip.getBoundingClientRect() : null;
-          const toolbarBtns = [...comp.querySelectorAll('button,[role=button]')].filter(visible);
-          const near = chipRect
-            ? [...document.querySelectorAll('button,[role=button]')].filter(n => visible(n) && Math.abs(n.getBoundingClientRect().bottom - chipRect.bottom) < 60)
-            : [];
-          const allBtns = [...new Set([...toolbarBtns, ...near])];
-          const nearTexts = allBtns.map(n => norm(n.innerText || n.textContent)).filter(Boolean);
-          const modelRaw = nearTexts.find(s => /^模型\\s*\\S/.test(s) || /Seedance/i.test(s)) || '';
-          const model = modelRaw ? modelRaw.replace(/^模型\\s*/, '').trim() : undefined;
+          const comp = input.closest('[data-testid=chat_input],form');
+          if (!comp) return { mode: 'chat' };
+          const tab = [...comp.querySelectorAll('[data-testid^=creation-skill-switch-tab-][aria-selected=true]')].find(visible);
+          const activeTab = tab?.getAttribute('data-testid');
+          const buttons = [...comp.querySelectorAll('button,[role=button]')].filter(n => visible(n) && !n.closest('[contenteditable=true],[data-testid=attachment_area]'));
+          const settings = buttons.filter(n => n.hasAttribute('data-creation-params-panel-id'));
+          const nearTexts = buttons.filter(n => n.getAttribute('aria-haspopup') === 'menu' || n.hasAttribute('data-creation-params-panel-id'))
+            .map(n => norm(n.innerText || n.getAttribute('aria-label')));
+          const modelRaw = nearTexts.map(s => s.match(/(?:Dreamina\\s*)?${imageMode ? "Seedream" : "Seedance"}\\s*\\d+(?:\\.\\d+)?(?:\\s*(?:Mini|Fast|Flash|Pro|Lite))?/i)?.[0]).find(Boolean) || '';
+          const model = modelRaw ? modelRaw.replace(/^(?:模型|Model)[:：]?\\s*/, '').trim() : undefined;
           let ratio;
           let resolution;
           let duration;
-          for (const raw of nearTexts) {
-            const compact = raw.replace(/\\s+/g, '').replace(/：/g, ':');
+          for (const raw of settings.map(n => norm(n.innerText))) {
+            if (!ratio && /自动|auto/i.test(raw)) ratio = 'auto';
             if (!ratio) {
-              const rm = compact.match(/(?:^|[·.,|/])(\\d+:\\d+)(?:$|[·.,|/])/);
+              const rm = raw.replace(/\uFF1A/g, ':').replace(/\\s*:\\s*/g, ':').match(/(?:^|[^0-9])(\\d+:\\d+)(?:$|[^0-9])/);
               if (rm) ratio = rm[1];
             }
             if (!resolution) {
@@ -2297,6 +1791,10 @@ async function readDoubaoComposerState(page: MuseCdpClient): Promise<{
                 if (sec >= 3 && sec <= 60) duration = sec;
               }
             }
+          }
+          if (location.pathname === '/chat/create-image' || location.hostname === 'www.dola.com') {
+            const mode = activeTab === 'creation-skill-switch-tab-video' ? 'video' : activeTab === 'creation-skill-switch-tab-image' ? 'image' : 'chat';
+            return { mode, model, ratio, resolution, duration };
           }
           const video = /视频生成|生成视频|video/i.test(chipText)
             || /视频生成|生成视频/i.test(modeBtnText)
@@ -2315,50 +1813,40 @@ async function readDoubaoComposerState(page: MuseCdpClient): Promise<{
 
 async function enterDoubaoVideoMode(page: MuseCdpClient, signal?: AbortSignal): Promise<boolean> {
   // 新版页面的技能栏（视频生成 / 图片生成）只在编辑器与用户配置就绪后挂载
-  await activateComposer(page, signal).catch(() => false);
+  await activateComposer(page, signal, 5000).catch(() => false);
 
-  const waitVideoControlsMounted = async (ms = 6000) => {
-    const deadline = Date.now() + ms;
+  // 技能标签先于模型及参数栏出现，尤其是首次打开的账号。仅标签就绪不代表可选参。
+  const waitVideoControlsMounted = async () => {
+    const deadline = Date.now() + 10000;
     while (Date.now() < deadline) {
       signal?.throwIfAborted();
-      const ready = await page
-        .js<{ mode: boolean; hasParams: boolean }>(
-          `(() => {
-            const vis = n => { try { const r = n.getBoundingClientRect(); return r.width > 0 && r.height > 0; } catch { return false; } };
-            const chip = [...document.querySelectorAll('[data-testid=skill_input_exit_button]')].find(vis);
-            const barText = (document.querySelector('[data-testid="chat_input"]')?.innerText || '').replace(/\\s+/g, ' ').trim();
-            const mode = Boolean((chip && /视频生成|生成视频|video/i.test(chip.innerText || '')) || /视频生成/.test(barText) && /模型/.test(barText));
-            const hasParams = /模型/.test(barText) && /\\d+s/.test(barText);
-            return { mode, hasParams };
-          })()`,
-        )
-        .catch(() => ({ mode: false, hasParams: false }));
-      if (ready.mode && ready.hasParams) return true;
-      await sleep(350, signal);
+      const state = await readDoubaoComposerState(page);
+      if (state.mode === "video" && state.model && state.ratio && state.duration) return true;
+      await sleep(200, signal);
     }
-    return (await readDoubaoComposerState(page)).mode === "video";
+    return false;
   };
 
-  let state = await readDoubaoComposerState(page);
-  if (state.mode === "video") {
-    await waitVideoControlsMounted(4000);
-    return true;
-  }
+  if ((await readDoubaoComposerState(page)).mode === "video") return waitVideoControlsMounted();
 
-  for (let attempt = 0; attempt < 5; attempt++) {
+  for (let attempt = 0; attempt < 3; attempt++) {
     signal?.throwIfAborted();
-    // 优先直接 DOM 点击精确的 skill_bar_button_17（派发完整 pointer/mouse 事件，兼容离屏无焦点窗口）
-    const directClicked = await page
-      .js<boolean>(
+    // 优先直接 DOM 点击精确的 skill_bar_button_17（排除工作台 work-home-scene-suggestions 推荐 tab，该按钮不会拉起视频模型栏）
+    const probe = await page
+      .js<{ clicked: boolean; workbenchOnly: boolean }>(
         `(() => {
           const visible = n => { try { const r = n.getBoundingClientRect(); return r.width > 0 && r.height > 0; } catch { return false; } };
           const norm = s => (s || '').replace(/\\s+/g, ' ').trim();
           const exact = [...document.querySelectorAll('[data-testid=skill_bar_button_17]')].find(visible);
-          const fallback = [...document.querySelectorAll('[data-testid^=skill_bar_button_],button,[role=button],[role=menuitem]')].find(n =>
-            visible(n) && /^(?:AI\\s*)?(?:视频生成|生成视频)$/i.test(norm(n.innerText || n.getAttribute('aria-label'))),
+          const fallback = [...document.querySelectorAll('[data-testid^=skill_bar_button_],[data-testid=chat_input] button,[data-testid=chat_input] [role=button],[role=menuitem]')].find(n =>
+            visible(n) && !n.closest('[data-testid=work-home-scene-suggestions]') && /^(?:AI\\s*)?(?:视频生成|生成视频)$/i.test(norm(n.innerText || n.getAttribute('aria-label'))),
           );
           const target = exact || fallback;
-          if (!target) return false;
+          if (!target) {
+            const hasWorkbench = Boolean(document.querySelector('[data-testid=work-home-scene-suggestions]'))
+              && Boolean([...document.querySelectorAll('[data-testid=skill-item-create_action_node_task]')].find(visible));
+            return { clicked: false, workbenchOnly: hasWorkbench };
+          }
           try { target.scrollIntoView({ block: 'center', inline: 'center', behavior: 'instant' }); } catch {}
           const r = target.getBoundingClientRect();
           const opts = { bubbles: true, cancelable: true, button: 0, pointerType: 'mouse', clientX: Math.round(r.left + r.width / 2), clientY: Math.round(r.top + r.height / 2) };
@@ -2369,14 +1857,14 @@ async function enterDoubaoVideoMode(page: MuseCdpClient, signal?: AbortSignal): 
             target.dispatchEvent(new MouseEvent('mouseup', opts));
           } catch {}
           target.click();
-          return true;
+          return { clicked: true, workbenchOnly: false };
         })()`,
       )
-      .catch(() => false);
+      .catch(() => ({ clicked: false, workbenchOnly: false }));
 
-    if (directClicked) {
-      if (await waitVideoControlsMounted(6000)) return true;
-    }
+    if (probe.clicked) return waitVideoControlsMounted();
+    // 新版工作台首页仅有场景推荐按钮与侧栏「AI 创作」入口，立即退出转由 enterCreationPage 通过 SPA 进入创作页。
+    if (probe.workbenchOnly) return false;
 
     // 若按钮被折叠在「更多技能」菜单中，先展开菜单再点
     const openedMore = await page
@@ -2397,13 +1885,13 @@ async function enterDoubaoVideoMode(page: MuseCdpClient, signal?: AbortSignal): 
       )
       .catch(() => false);
     if (openedMore) {
-      await sleep(600, signal);
+      await sleep(300, signal);
       const clickedItem = await page
         .js<boolean>(
           `(() => {
             const visible = n => { try { const r = n.getBoundingClientRect(); return r.width > 0 && r.height > 0; } catch { return false; } };
             const item = [...document.querySelectorAll('[role=menuitem],[role=option],button,[role=button]')].find(n =>
-              visible(n) && /^(?:AI\\s*)?(?:视频生成|生成视频)$/i.test((n.innerText || '').replace(/\\s+/g, ' ').trim()),
+              visible(n) && !n.closest('[data-testid=work-home-scene-suggestions]') && /^(?:AI\\s*)?(?:视频生成|生成视频)$/i.test((n.innerText || '').replace(/\\s+/g, ' ').trim()),
             );
             if (!item) return false;
             item.click();
@@ -2411,17 +1899,18 @@ async function enterDoubaoVideoMode(page: MuseCdpClient, signal?: AbortSignal): 
           })()`,
         )
         .catch(() => false);
-      if (clickedItem && (await waitVideoControlsMounted(6000))) return true;
+      if (clickedItem) return waitVideoControlsMounted();
     }
-    await sleep(600, signal);
+    await sleep(300, signal);
   }
   return false;
 }
 
-async function trySelectDoubaoVideoModel(page: MuseCdpClient, model: string, account: DoubaoAccountRecord, signal?: AbortSignal): Promise<string> {
-  const current = await readDoubaoComposerState(page);
-  const normName = (s: string) => s.replace(/\s+/g, "").toLowerCase();
-  if (current.model && normName(current.model) === normName(model)) return current.model;
+async function selectComposerModel(page: MuseCdpClient, model: string, signal?: AbortSignal, kind: "image" | "video" = "video"): Promise<void> {
+  const family = kind === "image" ? "Seedream" : "Seedance";
+  const label = kind === "image" ? "图片" : "视频";
+  const current = await readDoubaoComposerState(page, kind === "image");
+  if (current.model && videoModelKey(current.model) === videoModelKey(model)) return;
 
   // 等待「模型」按钮挂载完成
   const openModelMenu = async (): Promise<boolean> => {
@@ -2430,7 +1919,7 @@ async function trySelectDoubaoVideoModel(page: MuseCdpClient, model: string, acc
       const alreadyOpen = await page
         .js<boolean>(
           `(() => [...document.querySelectorAll('[role=menu],[role=listbox]')].some(m => {
-            try { return m.getBoundingClientRect().width > 0 && /Seedance/i.test(m.innerText || ''); } catch { return false; }
+            try { return m.getBoundingClientRect().width > 0 && /${family}/i.test(m.innerText || ''); } catch { return false; }
           }))()`,
         )
         .catch(() => false);
@@ -2440,9 +1929,10 @@ async function trySelectDoubaoVideoModel(page: MuseCdpClient, model: string, acc
         .js<boolean>(
           `(() => {
             const visible = n => { try { const r = n.getBoundingClientRect(); return r.width > 0 && r.height > 0; } catch { return false; } };
-            const comp = document.querySelector('[data-testid="chat_input"]') || document;
-            const target = [...comp.querySelectorAll('button,[role=button]')].find(n =>
-              visible(n) && /模型|Seedance|即梦/i.test((n.innerText || n.getAttribute('aria-label') || '').trim()),
+            const comp = ${composerPickExpr}?.closest('[data-testid=chat_input],form');
+            if (!comp) return false;
+            const target = [...comp.querySelectorAll('button[aria-haspopup=menu],[role=button][aria-haspopup=menu]')].find(n =>
+              visible(n) && /${family}/i.test((n.innerText || n.getAttribute('aria-label') || '').trim()),
             );
             if (!target) return false;
             target.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, cancelable: true, button: 0, pointerType: 'mouse' }));
@@ -2452,21 +1942,25 @@ async function trySelectDoubaoVideoModel(page: MuseCdpClient, model: string, acc
           })()`,
         )
         .catch(() => false);
-      await sleep(650, signal);
+      for (let w = 0; w < 7; w++) {
+        await sleep(100, signal);
+        const opened = await page.js<boolean>(
+          `(() => [...document.querySelectorAll('[role=menu],[role=listbox]')].some(m => {
+            try { return m.getBoundingClientRect().width > 0 && /${family}/i.test(m.innerText || ''); } catch { return false; }
+          }))()`,
+        ).catch(() => false);
+        if (opened) return true;
+      }
     }
     return false;
   };
 
-  if (!(await openModelMenu())) {
-    return current.model || model;
-  }
-
-  const wanted = normName(model);
+  if (!(await openModelMenu())) throw new Error(`${label}模型菜单未确认`);
   const picked = await page
-    .js<{ picked: string; fallback: boolean; available: string[] } | null>(
+    .js<string>(
       `(() => {
         const vis = n => { try { const r = n.getBoundingClientRect(); return r.width > 0 && r.height > 0; } catch { return false; } };
-        const menu = [...document.querySelectorAll('[role=menu],[role=listbox]')].find(m => vis(m) && /Seedance/i.test(m.innerText || ''));
+        const menu = [...document.querySelectorAll('[role=menu],[role=listbox]')].find(m => vis(m) && /${family}/i.test(m.innerText || ''));
         if (!menu) return null;
         const rawItems = [...menu.querySelectorAll('[role=menuitem],[role=option],[data-radix-collection-item]')].filter(vis);
         const parsed = rawItems.map(el => {
@@ -2476,54 +1970,38 @@ async function trySelectDoubaoVideoModel(page: MuseCdpClient, model: string, acc
           return { el, name: firstLine, norm: firstLine.replace(/\\s+/g, '').toLowerCase(), locked };
         }).filter(x => x.name);
 
-        const wanted = ${JSON.stringify(wanted)};
-        const unlocked = parsed.filter(x => !x.locked);
-        // 1. 优先精准命中且未锁定（非 VIP 升级项）
-        let chosen = unlocked.find(x => x.norm === wanted);
-        let fallback = false;
-        // 2. 普通免费模型被锁时才降级；订阅模型的账号池已按 VIP 分层，不能把 2.5 偷换成 Fast。
-        if (!chosen && unlocked.length > 0 && !${isDoubaoVipModel(model)}) {
-          fallback = true;
-          chosen = unlocked.find(x => x.norm === 'seedance2.0fast')
-            || unlocked.find(x => x.norm.includes('fast'))
-            || unlocked[0];
-        }
-        if (!chosen) return { picked: '', fallback: false, available: unlocked.map(x => x.name) };
-        chosen.el.click();
-        return { picked: chosen.name, fallback, available: unlocked.map(x => x.name) };
+        const item = parsed.find(x => x.norm.replace(/^dreamina/, '') === ${JSON.stringify(videoModelKey(model))});
+        if (!item) return 'missing';
+        if (item.locked) return 'locked';
+        item.el.click();
+        return 'picked';
       })()`,
-    )
-    .catch(() => null);
+    );
+  if (picked === "locked") throw new Error(`${label}模型需要开通订阅`);
+  if (picked !== "picked") throw new Error(`${label}模型未确认`);
+  // 切换模型会异步重建参数按钮，不能拿上一模型的摘要作核验。
+  for (let i = 0; i < 80; i++) {
+    await sleep(150, signal);
+    const state = await readDoubaoComposerState(page, kind === "image");
+    if (state.mode === kind && videoModelKey(state.model ?? "") === videoModelKey(model)
+      && state.ratio && (kind === "image" || state.duration)) return;
+  }
+  throw new Error(`${label}模型或参数未确认，未提交任务`);
+}
 
-  await sleep(400, signal);
-  if (!picked?.picked) {
-    await pressCdpKey(page, "Escape");
-    await sleep(200, signal);
-  }
-  const after = await readDoubaoComposerState(page);
-  const actual = after.model || picked?.picked || current.model || model;
-  const normalize = (name: string) => name.replace(/\s+/g, "").toLowerCase();
-  if (isDoubaoVipModel(model, account.platform) && normalize(actual) !== normalize(model)) {
-    throw new Error(`当前账号未解锁 ${model}（需要开通订阅/升级套餐，页面当前为 ${actual}），将自动切换其他订阅账号。`);
-  }
-  // 仅在「请求会员模型但出现升级标记」时确认免费；其余情况交给专门的订阅探测读取完整菜单，避免误判 VIP。
-  if (picked?.fallback && isDoubaoVipModel(model, account.platform)) {
-    await doubaoStore.markSubscription(account.id, "free", "auto").catch(() => {});
-  }
-  if (picked?.fallback) {
-    console.log(`[Doubao] 账号未开通 ${model}（需升级 VIP），已自动切换至可用模型: ${actual}`);
-  }
-  return actual;
+function videoModelKey(model: string) {
+  return model.replace(/\s+/g, "").toLowerCase().replace(/^dreamina/, "");
 }
 
 /** 探测当前账号的视频模型菜单：同时返回模型解锁状态与是否出现会员「升级」标记。 */
 async function inspectDoubaoVideoModels(page: MuseCdpClient, signal?: AbortSignal): Promise<{ known: boolean; subscribed: boolean; models: { name: string; locked: boolean }[] } | null> {
   const result = await page.js<{ known: boolean; subscribed: boolean; models: { name: string; locked: boolean }[] } | null>(`(() => {
     const vis = n => { try { const r = n.getBoundingClientRect(); return r.width > 0 && r.height > 0; } catch { return false; } };
-    const open = [...document.querySelectorAll('[role=menu],[role=listbox]')].some(m => vis(m) && /Seedance/i.test(m.innerText || ''));
+    const open = [...document.querySelectorAll('[role=menu],[role=listbox],[data-testid="model-menu-v4"]')].some(m => vis(m) && /Seedance/i.test(m.innerText || ''));
     if (!open) {
       const comp = document.querySelector('[data-testid="chat_input"]') || document;
-      const target = [...comp.querySelectorAll('button,[role=button]')].find(n => vis(n) && /模型|Seedance|即梦/i.test((n.innerText || n.getAttribute('aria-label') || '').trim()));
+      const target =
+        [...comp.querySelectorAll('[data-testid="chat_input_action_model"], button, [role=button]')].find(n => vis(n) && (n.matches('[data-testid="chat_input_action_model"]') || /模型|Seedance|即梦/i.test((n.innerText || n.getAttribute('aria-label') || '').trim())));
       if (!target) return null;
       target.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, cancelable: true, button: 0, pointerType: 'mouse' }));
       target.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true, button: 0 }));
@@ -2535,9 +2013,9 @@ async function inspectDoubaoVideoModels(page: MuseCdpClient, signal?: AbortSigna
   await sleep(800, signal);
   const inspected = await page.js<{ known: boolean; subscribed: boolean; models: { name: string; locked: boolean }[] } | null>(`(() => {
     const vis = n => { try { const r = n.getBoundingClientRect(); return r.width > 0 && r.height > 0; } catch { return false; } };
-    const menu = [...document.querySelectorAll('[role=menu],[role=listbox]')].find(m => vis(m) && /Seedance/i.test(m.innerText || ''));
+    const menu = [...document.querySelectorAll('[role=menu],[role=listbox],[data-testid="model-menu-v4"]')].find(m => vis(m) && /Seedance/i.test(m.innerText || ''));
     if (!menu) return null;
-    const models = [...menu.querySelectorAll('[role=menuitem],[role=option],[data-radix-collection-item]')].filter(vis).map(el => {
+    const models = [...menu.querySelectorAll('[role=menuitem],[role=option],[data-radix-collection-item],[class*="model-item"]')].filter(vis).map(el => {
       const text = el.innerText || '';
       return { name: text.split(/\\r?\\n/).map(s => s.trim()).filter(Boolean)[0] || '', locked: Boolean(el.disabled || el.getAttribute('aria-disabled') === 'true' || /升级|开通会员|VIP/.test(text)) };
     }).filter(item => /Seedance/i.test(item.name));
@@ -2553,6 +2031,7 @@ async function trySelectDoubaoVideoRatioAndDuration(
   duration: number | undefined,
   resolution?: string | undefined,
   signal?: AbortSignal,
+  imageMode = false,
 ): Promise<void> {
   const normRatio = ratio?.replace(/\s+/g, "").replace("：", ":") || undefined;
   const normResolution = resolution?.trim().toLowerCase() || undefined;
@@ -2591,8 +2070,8 @@ async function trySelectDoubaoVideoRatioAndDuration(
           if (!slider) {
             return { minSec: 0, maxSec: 0, minIndex: 0, maxIndex: 0, currentSec: 0, hasSlider: false, hasResolution, hasRatio };
           }
-          const section = slider.closest('section, [class*="duration"], [class*="slider"]') || slider.parentElement?.parentElement || panel;
-          const sectionText = (section && section.innerText) || panelText;
+          // 滑块的 aria 数值是从 0 开始的索引，实际秒数上下限位于轨道的兄弟节点。
+          const sectionText = panelText;
           const secValues = [...sectionText.matchAll(/(\\d{1,2})\\s*(?:s|秒)(?![a-z0-9])/gi)]
             .map(m => Number(m[1]))
             .filter(n => Number.isFinite(n) && n >= 3 && n <= 60);
@@ -2714,8 +2193,8 @@ async function trySelectDoubaoVideoRatioAndDuration(
       if (!clicked && kind !== "combined") {
         await clickDomTarget("combined");
       }
-      for (let i = 0; i < 8; i++) {
-        await sleep(150, signal);
+      for (let i = 0; i < 12; i++) {
+        await sleep(80, signal);
         if (await readPanel()) return true;
       }
     }
@@ -2727,7 +2206,7 @@ async function trySelectDoubaoVideoRatioAndDuration(
       .js(`document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', code: 'Escape', keyCode: 27, bubbles: true }))`)
       .catch(() => {});
     await pressCdpKey(page, "Escape").catch(() => {});
-    await sleep(220, signal);
+    await sleep(100, signal);
   };
 
   const selectInVisiblePanel = async (exprCheck: string, interactiveOnly = false): Promise<boolean> => {
@@ -2774,7 +2253,7 @@ async function trySelectDoubaoVideoRatioAndDuration(
         })()`,
       )
       .catch(() => false);
-    if (res) await sleep(260, signal);
+    if (res) await sleep(120, signal);
     return res;
   };
 
@@ -2784,7 +2263,7 @@ async function trySelectDoubaoVideoRatioAndDuration(
       if (normRatio) {
         if (await openPanelFor("ratio")) {
           await selectInVisiblePanel(
-            `(txt) => txt.replace(/\\s+/g, '').replace(/：/g, ':') === ${JSON.stringify(normRatio)}`,
+            `(txt) => txt.replace(/\\s+/g, '').replace(/：/g, ':') === ${JSON.stringify(normRatio === "auto" ? "自动" : normRatio)}`,
           );
         }
       }
@@ -2888,8 +2367,10 @@ async function trySelectDoubaoVideoRatioAndDuration(
                 signal?.throwIfAborted();
                 const state = await readPanel();
                 if (!state || state.currentSec === clamped) break;
+                const diff = Math.abs(state.currentSec - clamped);
                 const key = state.currentSec > clamped ? "ArrowLeft" : "ArrowRight";
                 const vk = key === "ArrowLeft" ? 37 : 39;
+                const burst = diff > 3 ? Math.min(4, diff - 1) : 1;
                 await page
                   .js<boolean>(
                     `(() => {
@@ -2897,19 +2378,21 @@ async function trySelectDoubaoVideoRatioAndDuration(
                       const s = [...document.querySelectorAll('[data-creation-params-panel-id][role=menu] [role=slider],[role=menu] [role=slider],[role=slider]')].find(visible);
                       if (!s) return false;
                       s.focus();
-                      s.dispatchEvent(new KeyboardEvent('keydown', { key: ${JSON.stringify(key)}, code: ${JSON.stringify(key)}, keyCode: ${vk}, which: ${vk}, bubbles: true, cancelable: true }));
+                      for (let k = 0; k < ${burst}; k++) {
+                        s.dispatchEvent(new KeyboardEvent('keydown', { key: ${JSON.stringify(key)}, code: ${JSON.stringify(key)}, keyCode: ${vk}, which: ${vk}, bubbles: true, cancelable: true }));
+                      }
                       return true;
                     })()`,
                   )
                   .catch(() => false);
-                await sleep(50, signal);
+                await sleep(30, signal);
                 const afterJs = await readPanel();
                 if (afterJs && afterJs.currentSec !== state.currentSec) {
                   if (afterJs.currentSec === clamped) break;
                   continue;
                 }
                 await pressCdpKey(page, key).catch(() => {});
-                await sleep(60, signal);
+                await sleep(40, signal);
               }
             }
           }
@@ -2922,13 +2405,14 @@ async function trySelectDoubaoVideoRatioAndDuration(
 
   for (let round = 0; round < 2; round++) {
     await applyAllOnce();
-    const ui = await readDoubaoComposerState(page);
-    const ratioOk = !normRatio || !ui.ratio || ui.ratio === normRatio;
-    const resOk = !normResolution || !ui.resolution || ui.resolution === normResolution;
-    const durOk = !targetDuration || !ui.duration || ui.duration === targetDuration;
+    const ui = await readDoubaoComposerState(page, imageMode);
+    const ratioOk = !normRatio || ui.ratio === normRatio;
+    const resOk = !normResolution || ui.resolution === normResolution;
+    const durOk = !targetDuration || ui.duration === targetDuration;
     if (ratioOk && resOk && durOk) return;
     await sleep(500, signal);
   }
+  throw new Error(imageMode ? "图片比例未确认，未提交任务" : "视频参数未确认");
 }
 
 /**
@@ -2958,7 +2442,7 @@ async function activateComposer(page: MuseCdpClient, signal?: AbortSignal, timeo
           const chip = [...document.querySelectorAll('[data-testid=skill_input_exit_button]')].find(visible);
           return {
             editors: [...document.querySelectorAll('[contenteditable=true],textarea')].filter(n => visible(n) && !n.disabled).length,
-            skillBar: [...document.querySelectorAll('[data-testid^=skill_bar_button_]')].filter(visible).length,
+            skillBar: [...document.querySelectorAll('[data-testid^=skill_bar_button_],[data-testid=work-home-scene-suggestions] button')].filter(visible).length,
             fileInputs: document.querySelectorAll('input[type=file]').length,
             chip: chip ? norm(chip.innerText) : '',
           };
@@ -3002,10 +2486,35 @@ async function activateComposer(page: MuseCdpClient, signal?: AbortSignal, timeo
       if (point) await clickCdpPoint(page, point, signal).catch(() => {});
     }
 
-    await sleep(400, signal);
+    await sleep(200, signal);
   }
   const finalState = await readState();
   return finalState.skillBar > 0 || Boolean(finalState.chip) || finalState.fileInputs > 0;
+}
+
+let composerScopeSeq = 0;
+
+/** 标记当前活动 composer 根节点，供上传入口与附件状态检查绑定到同一个 composer。 */
+async function markActiveComposer(page: MuseCdpClient): Promise<{ scope: string; ok: boolean }> {
+  const scope = `vc${++composerScopeSeq}`;
+  const result = await page.js<{ anchored: boolean }>(`(() => {
+    document.querySelectorAll('[data-db-video-composer]').forEach(n => { try { n.removeAttribute('data-db-video-composer'); } catch {} });
+    const editor = ${composerPickExpr};
+    if (!editor || !editor.isConnected) return { anchored: false };
+    let root = editor.closest('[data-testid=chat_input],form');
+    if (!root) {
+      let node = editor.parentElement;
+      for (let i = 0; i < 6 && node; i++) {
+        if (node.querySelector('input[type=file],[data-testid=upload_file_button]') || /chat_input|input_box|composer/i.test(node.getAttribute('data-testid') || '')) { root = node; break; }
+        node = node.parentElement;
+      }
+    }
+    if (!root) root = editor.parentElement;
+    if (!root) return { anchored: false };
+    root.setAttribute('data-db-video-composer', ${JSON.stringify(scope)});
+    return { anchored: true };
+  })()`).catch(() => ({ anchored: false }));
+  return { scope, ok: Boolean(result?.anchored) };
 }
 
 /**
@@ -3013,13 +2522,67 @@ async function activateComposer(page: MuseCdpClient, signal?: AbortSignal, timeo
  *
  * 视频/图片技能模式下页面会渲染 `input[data-testid=upload-file-input]`（accept 含图片与视频），
  * 优先用它；否则退回任意 `input[type=file]`。返回前会先激活 composer。
+ * bindToComposer 为 true 时（视频任务）只接受当前活动 composer 内的入口，或页面根部唯一且不属于其它表单/弹窗的入口。
  */
 async function waitForComposerFileInput(
   page: MuseCdpClient,
   signal?: AbortSignal,
   timeoutMs = 20000,
+  options: { bindToComposer?: boolean; onStage?: (stage: string) => void } = {},
 ): Promise<number[]> {
+  let stage = "inputMissing";
+  const report = (next: string) => {
+    if (next === stage) return;
+    stage = next;
+    options.onStage?.(next);
+  };
+  const queryBoundInputs = async (): Promise<number[]> => {
+    const marked = await markActiveComposer(page);
+    if (!marked.ok) {
+      report("editorMissing");
+      return [];
+    }
+    const doc = (await page.send("DOM.getDocument")) as { root?: { nodeId?: number } };
+    const rootId = doc.root?.nodeId;
+    if (!rootId) return [];
+    const scopeSel = `[data-db-video-composer="${marked.scope}"]`;
+    for (const selector of [
+      `${scopeSel} input[type=file][data-testid=upload-file-input]`,
+      `${scopeSel} input[type=file]`,
+    ]) {
+      const queried = (await page.send("DOM.querySelectorAll", { nodeId: rootId, selector }).catch(() => ({}))) as { nodeIds?: number[] };
+      if (queried.nodeIds?.length) {
+        report("inputLocated");
+        return queried.nodeIds;
+      }
+    }
+    // 上传入口可能挂在 composer 外的页面根部；仅接受唯一且不属于其它表单/弹窗/侧栏的候选，避免绑到别的上传控件。
+    const token = `fi${++composerScopeSeq}`;
+    const tagged = await page.js<{ count: number; token: string }>(`(() => {
+      document.querySelectorAll('[data-db-video-file-input]').forEach(n => { try { n.removeAttribute('data-db-video-file-input'); } catch {} });
+      const safe = [...document.querySelectorAll('input[type=file]')].filter(i => {
+        if (i.disabled) return false;
+        if (i.closest('aside,nav,header,[role=dialog],[aria-modal=true],dialog[open],[data-testid*=attachment i]')) return false;
+        const area = i.closest('form,[data-testid=chat_input]');
+        if (area && area.getAttribute('data-db-video-composer') !== ${JSON.stringify(marked.scope)}) return false;
+        return true;
+      });
+      if (safe.length !== 1) return { count: safe.length, token: '' };
+      safe[0].setAttribute('data-db-video-file-input', ${JSON.stringify(token)});
+      return { count: 1, token: ${JSON.stringify(token)} };
+    })()`).catch(() => ({ count: 0, token: "" }));
+    if (tagged?.count === 1 && tagged.token) {
+      const queried = (await page.send("DOM.querySelectorAll", { nodeId: rootId, selector: `[data-db-video-file-input="${tagged.token}"]` }).catch(() => ({}))) as { nodeIds?: number[] };
+      if (queried.nodeIds?.length) {
+        report("inputLocated");
+        return queried.nodeIds;
+      }
+    }
+    report(tagged && tagged.count > 1 ? "inputAmbiguous" : "inputMissing");
+    return [];
+  };
   const queryInputs = async (): Promise<number[]> => {
+    if (options.bindToComposer) return queryBoundInputs();
     const doc = (await page.send("DOM.getDocument")) as { root?: { nodeId?: number } };
     const rootId = doc.root?.nodeId;
     if (!rootId) return [];
@@ -3061,7 +2624,9 @@ async function waitForComposerFileInput(
         .js<{ x: number; y: number } | null>(
           `(() => {
             const visible = n => { try { const r = n.getBoundingClientRect(); return r.width > 0 && r.height > 0; } catch { return false; } };
-            const btn = [...document.querySelectorAll('[data-testid=upload_file_button]')].find(visible);
+            const search = ${options.bindToComposer ? "document.querySelector('[data-db-video-composer]')" : "document"};
+            if (!search) return null;
+            const btn = [...search.querySelectorAll('[data-testid=upload_file_button],button[aria-label*="upload" i],button[aria-label*="attach" i],button[aria-label*="上传"],[role=menuitem]')].find(n => visible(n) && (n.getAttribute('role') !== 'menuitem' || /upload|attach|上传/i.test(n.innerText)));
             if (!btn) return null;
             try { btn.scrollIntoView({ block: 'center', behavior: 'instant' }); } catch {}
             const r = btn.getBoundingClientRect();
@@ -3071,18 +2636,7 @@ async function waitForComposerFileInput(
         .catch(() => null);
       if (pt) {
         await clickCdpPoint(page, pt, signal).catch(() => {});
-        // DOM 点击兜底（无头窗口坐标可能落在视口外）
-        await page
-          .js(
-            `(() => {
-              const visible = n => { try { const r = n.getBoundingClientRect(); return r.width > 0 && r.height > 0; } catch { return false; } };
-              const btn = [...document.querySelectorAll('[data-testid=upload_file_button]')].find(visible);
-              if (!btn) return false;
-              btn.click();
-              return true;
-            })()`,
-          )
-          .catch(() => {});
+
       }
     }
 
@@ -3193,10 +2747,28 @@ async function installDoubaoUploadWatchdog(page: MuseCdpClient): Promise<void> {
 
         const origFetch = window.fetch;
         window.fetch = function(input, init) {
-          const rawUrl = typeof input === 'string' ? input : (input && input.url) || '';
+          const rawUrl = typeof input === 'string' ? input : (input instanceof URL ? input.href : (input && input.url) || '');
           const u = rewriteIfDeadVod(rawUrl);
+          if (/ApplyImageUpload/i.test(u)) {
+            const p = origFetch.apply(this, arguments);
+            p.then(res => res.clone().json().then(j => {
+              const hosts = [
+                ...(j?.Result?.UploadAddress?.UploadHosts || []),
+                ...(j?.Result?.FallbackUploadAddress?.UploadHosts || []),
+              ].filter(h => typeof h === 'string' && /snssdk\\.com$/i.test(h));
+              for (const h of hosts) {
+                if (!wd.healthyHosts.includes(h)) wd.healthyHosts.push(h);
+              }
+            }).catch(() => {})).catch(() => {});
+            return p;
+          }
+          if (/CommitImageUpload/i.test(u)) {
+            const p = origFetch.apply(this, arguments);
+            p.then(res => { if (res.ok) wd.commits += 1; }).catch(() => {});
+            return p;
+          }
           if (!isTosUpload(u)) return origFetch.apply(this, arguments);
-          const nextInput = (typeof input === 'string' && u !== rawUrl) ? u : input;
+          const nextInput = u !== rawUrl ? (typeof input === 'string' ? u : new Request(u, input)) : input;
           const isVod = /bytedancevod\\.com\\/upload\\//i.test(u);
           const ctrl = new AbortController();
           const t = setTimeout(() => {
@@ -3218,335 +2790,111 @@ async function installDoubaoUploadWatchdog(page: MuseCdpClient): Promise<void> {
     .catch(() => {});
 }
 
-async function attachFilesToComposer(page: MuseCdpClient, refs: MaterializedRef[], signal?: AbortSignal): Promise<void> {
-  if (!refs.length) return;
-  await installDoubaoUploadWatchdog(page);
+const videoAttachmentAreaSelector = '[data-testid=attachment_area],[class*="attachment-list"],[class*="attachmentList"],[data-testid*="attachment-area"],[class*="attachment_area"],[class*="attachment-preview"],[class*="attachmentPreview"],[class*="upload-list"],[class*="uploadList"]';
+const videoAttachmentCardSelector = '[data-testid=attachment-image-card],[data-kind=image],[data-kind=video],[data-kind=file],[data-kind=attachment],[class*="attachment-card"],[class*="attachmentCard"],[class*="attachment-item"],[class*="attachmentItem"],[class*="file-item"],[class*="fileItem"],[class*="image-preview"],[class*="imagePreview"]';
 
-  // 新版 composer 的上传入口是懒挂载的：必须先激活编辑器再取 input。
-  // 首次失败时先整页刷新（尚未提交任何生成，重试安全），再重新定位上传入口，
-  // 解决「登录态正常但页面停在占位输入框」导致的整条任务报废。
-  const locate = (timeoutMs: number) => waitForComposerFileInput(page, signal, timeoutMs);
-  let nodeIds = await locate(20000);
-  if (!nodeIds.length) {
-    // 页面可能卡在占位输入框：读取当前地址整页重载（尚未提交生成，重试安全）。
-    const currentUrl = await page.js<string>("location.href || ''", { timeoutMs: 4000 }).catch(() => "");
-    if (currentUrl && /^https?:\/\//i.test(currentUrl)) await navigateWithRetry(page, currentUrl, signal, 2).catch(() => {});
-    await waitForPlatformReady(page, "doubao", false, 30000, signal).catch(() => {});
-    await installDoubaoUploadWatchdog(page);
-    nodeIds = await locate(20000);
+// 上传、重试判断和点击前复核使用同一个输入区范围。新版图片卡本身就是 role=button。
+const composerAttachments = String.raw`((root, expected, final) => {
+  if (!root?.isConnected) return 'editorMissing';
+  const visible = n => n.getClientRects().length && getComputedStyle(n).visibility !== 'hidden' && !n.closest('[hidden],[aria-hidden=true]');
+  const area = [...root.querySelectorAll('[data-testid=attachment_area]')].find(visible)
+    || [...root.querySelectorAll(${JSON.stringify(videoAttachmentAreaSelector)})].find(visible) || root;
+  const specific = [...area.querySelectorAll('[data-testid=attachment-image-card],[data-kind=image],[data-kind=video],[data-kind=file]')].filter(visible);
+  const found = specific.length ? specific : [...area.querySelectorAll(${JSON.stringify(videoAttachmentCardSelector)})].filter(visible);
+  const cards = found.filter(c => !c.closest('aside,nav,header,[role=dialog]') && !found.some(parent => parent !== c && parent.contains(c)));
+  const alerts = [...root.querySelectorAll('[role=alert],[data-testid*=error]')].filter(visible).map(n => n.innerText).join(' ');
+  if (/上传失败|不支持.*格式|超出限制|文件过大|upload failed|unsupported file/i.test(alerts)) return 'uploadRejected';
+  if (cards.length !== expected.length) return 'uploadCount';
+  const busy = '[role=progressbar],[aria-busy=true],[class*=uploading],[class*=loading-mask],[class*=thumb-loading]';
+  const send = root.querySelector('[data-testid=chat_input_send_button]');
+  for (const [index, card] of cards.entries()) {
+    if (/失败|重试|上传错误|不支持|过大|failed|unsupported/i.test(card.innerText || '') ||
+        [...card.querySelectorAll('[data-testid*=retry],[data-testid*=error],[class*=error],[class*=fail]')].some(visible)) return 'uploadRejected';
+    const name = [card.getAttribute('aria-label'),card.title,card.querySelector('img')?.alt,card.innerText].join(' ').match(/ref_\d+_[a-f0-9]+\.\w+/i)?.[0];
+    if (name && name !== expected[index]) return 'uploadOrder';
+    if (card.matches(busy) || [...card.querySelectorAll(busy)].some(visible) || /上传中|处理中|uploading/i.test(card.innerText || '')) return 'uploadPending';
+    const image = card.querySelector('img');
+    const decoded = image?.complete && image.naturalWidth > 0 && !/^data:image\/svg/i.test(image.currentSrc || image.src);
+    // Dola 的 SVG 也可解码。必须另外看到对应文件名，并在草稿完成后验证发送控件。
+    if (!decoded && !(name && (card.dataset.status === 'success' || (!final || (send && !send.disabled && send.getAttribute('aria-disabled') !== 'true'))))) return 'uploadPending';
   }
-  if (!nodeIds.length) {
-    // 失败前先区分登录态：整页跳登录/无编辑器时应标 logged_out，而不是当 transient 反复冷却重试。
-    const status = await checkPageStatus(page, "doubao").catch(() => null);
-    const currentUrl = status?.url ?? "";
-    const offOrigin = currentUrl && !/^https?:\/\/(?:www\.)?(?:doubao|dola)\.com/i.test(currentUrl);
-    if (status?.hasLoginDialog || offOrigin || /login|passport|sign[-_]?in/i.test(currentUrl)) {
-      throw new Error("豆包 / Dola 登录态已失效（页面跳转到登录页），请重新登录后重试");
-    }
-    throw new Error(
-      "未检测到豆包 / Dola 页面的附件上传入口（页面可能仍停留在占位输入框）。请先在「设置 → 豆包 / Dola 账号」点「打开账号会话」确认输入框可正常聚焦后重试。",
-    );
-  }
+  return 'ready';
+})`;
 
-  const pushFilesToInput = async (filePaths: string[]) => {
-    const ids = await locate(10000);
-    if (!ids.length) throw new Error("重新定位附件上传输入框失败");
-    await page
-      .js(`(() => { document.querySelectorAll('input[type=file]').forEach(i => { try { i.value = ''; } catch {} }); return true; })()`)
-      .catch(() => {});
-    await page.send("DOM.setFileInputFiles", { files: filePaths, nodeId: ids[0]! });
-  };
+function attachmentNames(refs: MaterializedRef[]) {
+  return refs.map(ref => ref.filePath.split(/[\\/]/).pop()!);
+}
 
-  // 维护当前 DOM 卡片顺序对应的 refs 列表，以便单个卡片卡死 0% 时精准删除并重传对应文件。
-  const attachedRefs = [...refs];
-  await pushFilesToInput(attachedRefs.map(r => r.filePath));
-  await sleep(900, signal);
-
-  type UploadProbe = {
-    cards: number;
-    decoded: number;
-    uploading: boolean;
-    uploadingCount: number;
-    stuckIndices: number[];
-    failedIndices: number[];
-    failed: string;
-    wdStats: { timeouts: number; stalled: number; rewritten: number; commits: number };
-  };
-
-  const probeUploadState = () =>
-    page
-      .js<UploadProbe>(
-        `(() => {
-          const visible = n => { try { const r = n.getBoundingClientRect(); return r.width > 0 && r.height > 0 && getComputedStyle(n).visibility !== 'hidden' && getComputedStyle(n).opacity !== '0'; } catch { return false; } };
-          const area = document.querySelector('[data-testid=attachment_area]');
-          let cardEls = [...document.querySelectorAll('[data-testid=attachment-image-card]')];
-          if (!cardEls.length && area) {
-            cardEls = [...area.querySelectorAll('[data-kind=image],[class*="attachment-image"],[class*="image-preview"]')];
-            if (!cardEls.length) {
-              cardEls = [...area.querySelectorAll('img')].map(img => img.closest('[class*="card"],[class*="item"],[class*="thumb"]') || img.parentElement || img);
-              cardEls = [...new Set(cardEls)];
-            }
-          }
-          if (!cardEls.length) {
-            cardEls = [...document.querySelectorAll('[class*="attachment-image"],[class*="image-preview"]')];
-          }
-
-          const stuckIndices = [];
-          const failedIndices = [];
-          let decoded = 0;
-          cardEls.forEach((c, idx) => {
-            const img = c.tagName === 'IMG' ? c : c.querySelector('img');
-            const isDecoded = Boolean(img && img.complete && img.naturalWidth > 0);
-            if (isDecoded) decoded += 1;
-            const hasBusy = Boolean(
-              [...c.querySelectorAll('[role=progressbar],[aria-busy=true],[class*="uploading"],[class*="loading-mask"],[class*="thumb-loading"]')].find(visible)
-            );
-            // 豆包上传成功后的卡片内只包含 <img> 与删除按钮 [data-testid=attachment-delete-btn]；
-            // 任何其他可见遮罩子元素（包括 0% 进度遮罩或 (!) 感叹号失败遮罩）都说明未就绪或上传失败。
-            const hasExtraOverlay = c.getAttribute('data-testid') === 'attachment-image-card'
-              && [...c.children].some(ch => ch.tagName !== 'IMG' && ch.getAttribute('data-testid') !== 'attachment-delete-btn' && visible(ch));
-            const txt = (c.innerText || '').trim();
-            const hasErr = /失败|重试|error|failed/i.test(txt)
-              || Boolean([...c.querySelectorAll('[class*="error"],[class*="fail"],[data-testid*="retry"]')].find(visible))
-              || (hasExtraOverlay && !hasBusy);
-            if (hasErr) failedIndices.push(idx);
-            else if (hasBusy || !isDecoded) stuckIndices.push(idx);
-          });
-
-          const scope = area || document;
-          const globalUploadingEls = [...scope.querySelectorAll('[role=progressbar],[aria-busy=true],[class*="uploading"],[class*="loading-mask"],[class*="thumb-loading"]')].filter(n => {
-            if (!visible(n)) return false;
-            // 若在全局扫描，只计入附件区/输入框附近的上传遮罩
-            if (!area && !n.closest('[data-testid=chat_input],[data-testid=attachment_area],[data-testid=attachment-image-card],form')) return false;
-            return true;
-          });
-          const uploadingCount = Math.max(stuckIndices.length, globalUploadingEls.length);
-          const uploading = uploadingCount > 0;
-          const bodyText = (document.body.innerText || '');
-          const failedMatch = bodyText.match(/(上传失败|图片过大|不支持.*?(?:图片|格式)|最多.*?(?:张|个).*?(?:图片|文件))/);
-          const failed = failedMatch ? failedMatch[0] : '';
-          const wd = window.__DB_UPLOAD_WD__ || { timeouts: 0, stalled: 0 };
-          return {
-            cards: cardEls.length,
-            decoded,
-            uploading,
-            uploadingCount,
-            stuckIndices,
-            failedIndices,
-            failed,
-            wdStats: { timeouts: Number(wd.timeouts || 0), stalled: Number(wd.stalled || 0), rewritten: Number(wd.rewritten || 0), commits: Number(wd.commits || 0) },
-          };
-        })()`,
-      )
-      .catch((): UploadProbe => ({
-        cards: 0,
-        decoded: 0,
-        uploading: false,
-        uploadingCount: 0,
-        stuckIndices: [],
-        failedIndices: [],
-        failed: "",
-        wdStats: { timeouts: 0, stalled: 0, rewritten: 0, commits: 0 },
-      }));
-
-  const removeCardAtIndex = async (idx: number): Promise<boolean> => {
-    return page
-      .js<boolean>(
-        `(() => {
-          const area = document.querySelector('[data-testid=attachment_area]');
-          let cardEls = [...document.querySelectorAll('[data-testid=attachment-image-card]')];
-          if (!cardEls.length && area) {
-            cardEls = [...area.querySelectorAll('[data-kind=image],[class*="attachment-image"],[class*="image-preview"]')];
-          }
-          const card = cardEls[${idx}];
-          if (!card) return false;
-          try {
-            card.dispatchEvent(new MouseEvent('mouseenter', { bubbles: true }));
-            card.dispatchEvent(new MouseEvent('mouseover', { bubbles: true }));
-          } catch {}
-          const btn = card.querySelector('[data-testid=attachment-delete-btn],[data-testid*="delete"],[data-testid*="remove"],[data-testid*="close"],button[aria-label*="删"],button[aria-label*="移除"],button[aria-label*="关闭"],[class*="delete"],[class*="remove"],[class*="close"]');
-          if (!btn) return false;
-          try { btn.click(); return true; } catch { return false; }
-        })()`,
-      )
-      .catch(() => false);
-  };
-
-  // 等待参考图卡片完成解码与上传，并对卡在 0% 或上传失败的单个卡片执行删除+单张重传恢复。
-  const maxRetries = Math.max(4, refs.length);
-  let retriesUsed = 0;
-  let lastProgressAt = Date.now();
-  let lastReadyCount = 0;
-  let stablePolls = 0;
-  const deadline = Date.now() + Math.max(60000, refs.length * 16000);
-  let lastState: UploadProbe | null = null;
-
-  while (Date.now() < deadline) {
+async function checkComposerAttachments(page: MuseCdpClient, refs: MaterializedRef[], signal?: AbortSignal, final = true) {
+  const started = Date.now();
+  const deadline = started + (final ? 6000 : 60000);
+  // 已识别到正确数量的附件仍在上传时允许继续等待，不重传或重复提交。
+  const pendingDeadline = !final ? started + 180000 : deadline;
+  let stable = 0;
+  let status = "editorMissing";
+  do {
     signal?.throwIfAborted();
-    const state = await probeUploadState();
-    lastState = state;
-    const readyCount = Math.max(0, state.cards - state.stuckIndices.length - state.failedIndices.length);
-    if (readyCount > lastReadyCount) {
-      lastReadyCount = readyCount;
-      lastProgressAt = Date.now();
-    }
+    const marked = await markActiveComposer(page);
+    status = marked.ok ? await page.js<string>(`${composerAttachments}(document.querySelector('[data-db-video-composer="${marked.scope}"]'),${JSON.stringify(attachmentNames(refs))},${final})`, { timeoutMs: 5000 }) : "editorMissing";
+    if (status === "ready") {
+      if (++stable >= (final ? 1 : 2)) return;
+    } else stable = 0;
+    if (status === "uploadRejected" || status === "uploadOrder") break;
+    await sleep(200, signal);
+  } while (Date.now() < (status === "uploadPending" || stable > 0 ? pendingDeadline : deadline));
+  console.warn("[参考图上传]", status, refs.length, Date.now() - started);
+  if (status === "uploadCount") throw new Error("参考图附件数量不符，未提交任务");
+  if (status === "uploadOrder") throw new Error("参考图附件顺序未确认，未提交任务");
+  if (status === "uploadRejected") throw new Error("参考图上传失败，未提交任务");
+  if (status === "editorMissing") throw new Error("附件上传输入框未找到，未提交任务");
+  throw new Error("仍有附件上传中，未提交任务");
+}
 
-    if (state.cards >= refs.length && !state.uploading && state.failedIndices.length === 0 && state.decoded >= refs.length) {
-      stablePolls++;
-      if (stablePolls >= 3) {
-        console.log(
-          `[Doubao] 参考图上传完成: ${state.decoded}/${refs.length} (retries=${retriesUsed}, rewritten=${state.wdStats.rewritten}, commits=${state.wdStats.commits}, wdTimeouts=${state.wdStats.timeouts}, wdStalled=${state.wdStats.stalled})`,
-        );
-        await sleep(800, signal);
-        return;
-      }
-    } else if (state.cards === 0 && state.decoded >= refs.length && !state.uploading && !state.failed) {
-      // 某些精简页面不渲染 attachment-image-card，只渲染 img 且无上传遮罩
-      stablePolls++;
-      if (stablePolls >= 4) {
-        await sleep(800, signal);
-        return;
-      }
-    } else {
-      stablePolls = 0;
-    }
-
-    // 针对明确失败的卡片，或卡死超过 15 秒的 0% 卡片，自动删掉该卡片并单独重传对应参考图
-    const problematic = state.failedIndices.length > 0
-      ? state.failedIndices
-      : (Date.now() - lastProgressAt >= 15000 && state.stuckIndices.length > 0 ? state.stuckIndices : []);
-
-    if (problematic.length > 0 && retriesUsed < maxRetries) {
-      const targetIdx = problematic[0]!;
-      const targetRef = attachedRefs[targetIdx];
-      if (targetRef) {
-        const beforeCards = state.cards;
-        const removed = await removeCardAtIndex(targetIdx);
-        if (removed) {
-          retriesUsed += 1;
-          attachedRefs.splice(targetIdx, 1);
-          // 等待 DOM 卡片移除
-          for (let w = 0; w < 10; w++) {
-            await sleep(250, signal);
-            const afterRm = await probeUploadState();
-            if (afterRm.cards < beforeCards) break;
-          }
-          console.warn(
-            `[Doubao] 检测到参考图 #${targetIdx + 1} (${targetRef.name}) 上传卡死或失败，自动删除并单张重传 (第 ${retriesUsed}/${maxRetries} 次)`,
-          );
-          await pushFilesToInput([targetRef.filePath]);
-          attachedRefs.push(targetRef);
-          lastProgressAt = Date.now();
-          await sleep(1000, signal);
-          continue;
-        }
-      }
-    }
-
-    if (state.failed && state.failedIndices.length === 0 && !state.uploading) {
-      throw new Error(`参考图上传失败：${state.failed}`);
-    }
-
-    await sleep(600, signal);
-  }
-
-  // 硬门禁：若超时后仍有卡片处于上传中（0% 遮罩/进度环）或失败，绝不放行去点发送，
-  // 避免豆包静默忽略发送点击并误报「已提交豆包生成但未取回结果」。
-  const finalState = lastState ?? (await probeUploadState());
-  if (finalState.uploading || finalState.failedIndices.length > 0 || finalState.failed) {
-    throw new Error(
-      `参考图上传未完成（就绪 ${finalState.decoded}/${refs.length}，卡住 ${finalState.uploadingCount} 张，失败 ${finalState.failedIndices.length} 张${finalState.failed ? `：${finalState.failed}` : ""}），已中止提交，未产生豆包任务，请重试`,
-    );
-  }
-  if (finalState.cards > 0 && finalState.cards < refs.length) {
-    throw new Error(`参考图仅上传成功 ${finalState.cards}/${refs.length} 张，已中止提交，请检查图片体积或网络后重试`);
+async function attachFilesToComposer(page: MuseCdpClient, refs: MaterializedRef[], signal?: AbortSignal) {
+  if (!refs.length) return;
+  // 关键：挂载 TOS 上传加速看门狗，把黑洞节点 tos-*.bytedancevod.com 改写至健康的 *.snssdk.com，避免上传卡死 2~3 分钟。
+  await installDoubaoUploadWatchdog(page);
+  // 按输入顺序一次只追加一张。移除并追加会改变首尾帧含义，失败时保留原顺序并停止。
+  await checkComposerAttachments(page, [], signal);
+  for (let i = 0; i < refs.length; i++) {
+    await withForeground(page, async () => {
+      const ids = await waitForComposerFileInput(page, signal, 12000, { bindToComposer: true });
+      if (ids.length !== 1) throw new Error("参考图上传入口不唯一或未找到，未提交任务");
+      signal?.throwIfAborted();
+      await page.send("DOM.setFileInputFiles", { files: [refs[i]!.filePath], nodeId: ids[0]! });
+    }, signal);
+    await checkComposerAttachments(page, refs.slice(0, i + 1), signal, false);
   }
 }
 
-async function typeAndSendInComposer(page: MuseCdpClient, text: string, signal?: AbortSignal, attemptState?: { sent: boolean }): Promise<void> {
-  const trimmed = text.trim();
-  if (!trimmed) return;
+// Dola 技能是编辑器里的不可编辑标签，不属于用户草稿。只在克隆上剔除，保留页面编辑器状态。
+const composerDraftText = String.raw`(input => {
+  if (typeof input.value === 'string') return input.value;
+  const copy = input.cloneNode(true);
+  copy.querySelectorAll('[contenteditable=false]').forEach(el => {
+    if (/^(创意视频|创意图片|创意设计|图片生成|图像生成|生成图片|生成图像|创意图像|图片创作|图片设计|图像创作|create images?|generate images?|creative video|creative image|image generation)$/i.test(el.textContent.trim())) el.remove();
+  });
+  return (copy.textContent || '').replace(/[\u200B-\u200D\uFEFF]/g,'');
+})`;
 
-  // 安装轻量的发送请求计数器，用于通过真实 /chat/completion 网络请求确认消息是否真正发出
-  await page
-    .js(
-      `(() => {
-        if (window.__DB_SEND_TRACKER__) return true;
-        window.__DB_SEND_TRACKER__ = true;
-        window.__DB_SEND_POSTS__ = Number(window.__DB_SEND_POSTS__ || 0);
-        const isSendUrl = (u) => typeof u === 'string' && /\\/(?:samantha\\/)?chat\\/(?:completion|async\\/stream|async\\/chunk_stream)/i.test(u);
-        const origFetch = window.fetch;
-        window.fetch = function(input) {
-          const u = typeof input === 'string' ? input : (input && input.url) || '';
-          if (isSendUrl(u)) window.__DB_SEND_POSTS__ = Number(window.__DB_SEND_POSTS__ || 0) + 1;
-          return origFetch.apply(this, arguments);
-        };
-        const origOpen = XMLHttpRequest.prototype.open;
-        XMLHttpRequest.prototype.open = function(m, u) { this.__dbSendUrl = String(u || ''); return origOpen.apply(this, arguments); };
-        const origSend = XMLHttpRequest.prototype.send;
-        XMLHttpRequest.prototype.send = function() {
-          if (isSendUrl(this.__dbSendUrl || '')) window.__DB_SEND_POSTS__ = Number(window.__DB_SEND_POSTS__ || 0) + 1;
-          return origSend.apply(this, arguments);
-        };
-        return true;
-      })()`,
-    )
-    .catch(() => {});
-
-  // 发送前再次确认没有任何附件卡在上传中（0% 遮罩会导致发送点击被豆包静默吞掉）
-  {
-    const uploadCheckDeadline = Date.now() + 8000;
-    while (Date.now() < uploadCheckDeadline) {
-      signal?.throwIfAborted();
-      const stillUploading = await page
-        .js<number>(
-          `(() => {
-            const vis = n => { try { const r = n.getBoundingClientRect(); return r.width > 0 && r.height > 0 && getComputedStyle(n).visibility !== 'hidden' && getComputedStyle(n).opacity !== '0'; } catch { return false; } };
-            const scope = document.querySelector('[data-testid=attachment_area]');
-            if (!scope) return 0;
-            const busyCount = [...scope.querySelectorAll('[role=progressbar],[aria-busy=true],[class*="uploading"],[class*="loading-mask"],[class*="thumb-loading"]')].filter(vis).length;
-            const overlayCards = [...scope.querySelectorAll('[data-testid=attachment-image-card]')].filter(c =>
-              [...c.children].some(ch => ch.tagName !== 'IMG' && ch.getAttribute('data-testid') !== 'attachment-delete-btn' && vis(ch))
-            ).length;
-            return Math.max(busyCount, overlayCards);
-          })()`,
-          { timeoutMs: 4000 },
-        )
-        .catch(() => 0);
-      if (stillUploading === 0) break;
-      await sleep(500, signal);
-    }
-    const finalUploading = await page
-      .js<number>(
-        `(() => {
-          const vis = n => { try { const r = n.getBoundingClientRect(); return r.width > 0 && r.height > 0 && getComputedStyle(n).visibility !== 'hidden' && getComputedStyle(n).opacity !== '0'; } catch { return false; } };
-          const scope = document.querySelector('[data-testid=attachment_area]');
-          if (!scope) return 0;
-          return [...scope.querySelectorAll('[role=progressbar],[aria-busy=true],[class*="uploading"],[class*="loading-mask"],[class*="thumb-loading"]')].filter(vis).length;
-        })()`,
-        { timeoutMs: 4000 },
-      )
-      .catch(() => 0);
-    if (finalUploading > 0) {
-      throw new Error(`仍有 ${finalUploading} 张参考图处于上传中，无法提交到豆包，请重试`);
-    }
-  }
-
-  const focused = await page.js<boolean>(
+async function prepareComposerDraft(page: MuseCdpClient, trimmed: string, signal?: AbortSignal): Promise<number> {
+  const focusInfo = await page.js<{ ok: boolean; hasFocus: boolean }>(
     `(() => {
       const n = ${composerPickExpr};
-      if (!n) return false;
+      if (!n || ${composerDraftText}(n).trim()) return { ok: false, hasFocus: false };
       n.focus();
-      return true;
+      if (n.isContentEditable) {
+        const range = document.createRange();
+        range.selectNodeContents(n);
+        range.collapse(false);
+        const selection = window.getSelection();
+        selection.removeAllRanges();
+        selection.addRange(range);
+      }
+      return { ok: true, hasFocus: document.hasFocus() };
     })()`,
   );
-  if (!focused) throw new Error("未找到页面输入框");
-
-  // 与参考项目一致：使用浏览器原生输入，让 tiptap / ProseMirror 自己同步状态。
-  // 注意：新版 tiptap 编辑器对 Input.insertText 不一定响应，这里用 execCommand('insertText')
-  // 走浏览器原生编辑命令（会正确触发 ProseMirror 的 beforeinput / input 事件链）。
-  await page.send("Input.insertText", { text: trimmed });
-  await sleep(220, signal);
+  if (!focusInfo?.ok) throw new Error("未找到页面输入框");
 
   const readDraft = () =>
     page
@@ -3554,388 +2902,68 @@ async function typeAndSendInComposer(page: MuseCdpClient, text: string, signal?:
         `(() => {
           const n = ${composerPickExpr};
           if (!n) return '';
-          const raw = n.value ?? n.innerText ?? n.textContent ?? '';
+          const raw = ${composerDraftText}(n);
           return String(raw).replace(/\\u00a0/g, ' ').trim();
         })()`,
       )
       .catch(() => "");
 
   const normDraft = (s: string) => s.replace(/\s+/g, "");
-  const draftMatches = async () => normDraft(await readDraft()) === normDraft(trimmed);
-
-  if (!(await draftMatches())) {
-    await page
-      .js(
-        `(() => {
-          const n = ${composerPickExpr};
-          if (!n) return false;
-          n.focus();
-          try {
-            const sel = window.getSelection();
-            if (sel) {
-              const range = document.createRange();
-              range.selectNodeContents(n);
-              range.collapse(false);
-              sel.removeAllRanges();
-              sel.addRange(range);
-            }
-            if (document.execCommand('insertText', false, ${JSON.stringify(trimmed)})) return true;
-          } catch {}
-          if (n instanceof HTMLTextAreaElement || n instanceof HTMLInputElement) {
-            const proto = n instanceof HTMLTextAreaElement ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype;
-            Object.getOwnPropertyDescriptor(proto, 'value')?.set.call(n, ${JSON.stringify(trimmed)});
-          } else {
-            n.textContent = ${JSON.stringify(trimmed)};
-          }
-          n.dispatchEvent(new InputEvent('input', { bubbles: true, cancelable: true, inputType: 'insertText', data: ${JSON.stringify(trimmed)} }));
-          n.dispatchEvent(new Event('change', { bubbles: true }));
-          return true;
-        })()`,
-      )
-      .catch(() => {});
-    await sleep(350, signal);
-  }
-
-  // tiptap 的 innerText 在部分版本读不到草稿内容：此时不阻断，交给
-  // 「真实发送网络请求 / 聊天区新用户消息 / URL 跳转」作为最终判据。
-  const beforeDraftLen = normDraft(await readDraft()).length;
-  if (beforeDraftLen > 0 && !(await draftMatches())) {
-    throw new Error("文字未成功进入目标输入框，已停止同步，请检查目标页面");
-  }
-
-  // 发送前采集基线（必须在输入文字之后、点击发送之前），彻底杜绝「输入框草稿误判为已发送」
-  const beforeSendBaseline = await page
-    .js<{ url: string; sendPosts: number; userMsgCount: number }>(
-      `(() => {
-        const inComposer = (el) => Boolean(el.closest('[data-testid="chat_input"],[data-testid*="input_box"],form,[contenteditable="true"],textarea,nav,aside'));
-        const userMsgs = [...document.querySelectorAll('[data-testid="send_message"],[data-message-role="user"],[data-role="user"],[data-testid*="user-message"],[class*="user-message"],[class*="message-user"]')]
-          .filter(el => !inComposer(el));
-        return {
-          url: location.href || '',
-          sendPosts: Number(window.__DB_SEND_POSTS__ || 0),
-          userMsgCount: userMsgs.length,
-        };
-      })()`,
-      { timeoutMs: 5000 },
-    )
-    .catch(() => ({ url: "", sendPosts: 0, userMsgCount: 0 }));
-
-  // 发送按钮在「带附件」场景下会先短暂 aria-disabled（附件仍在后台处理），
-  // 因此必须显式轮询等待它真正可用，且优先命中 chat_input_send_button，
-  // 不能用「编辑器右侧最近按钮」兜底 —— 那很容易点到「更多/设置」导致发送落空。
-  const waitSendButtonReady = async (timeoutMs: number) => {
-    const deadline = Date.now() + timeoutMs;
-    while (Date.now() < deadline) {
-      signal?.throwIfAborted();
-      const state = await page
-        .js<{ ready: boolean; point?: { x: number; y: number }; hasExplicit?: boolean }>(
-          `(() => {
-            const send = document.querySelector('[data-testid=chat_input_send_button]');
-            const usable = (n) => Boolean(n) && !n.disabled && n.getAttribute('aria-disabled') !== 'true'
-              && n.getBoundingClientRect().width > 0 && n.getBoundingClientRect().height > 0
-              && getComputedStyle(n).pointerEvents !== 'none';
-            if (usable(send)) {
-              const r = send.getBoundingClientRect();
-              return { ready: true, hasExplicit: true, point: { x: Math.round(r.left + r.width / 2), y: Math.round(r.top + r.height / 2) } };
-            }
-            if (send) return { ready: false, hasExplicit: true };
-            // 没有显式 testid 的旧版页面：按文案找
-            const nodes = [...document.querySelectorAll('button,[role=button],div[role=button],span[role=button]')].filter(n =>
-              !n.disabled && n.getAttribute('aria-disabled') !== 'true'
-              && n.getBoundingClientRect().width > 0 && n.getBoundingClientRect().height > 0
-            );
-            const named = nodes.find(n => /^(发送|Send|开始生成|立即生成|生成视频)$/i.test((n.innerText || n.getAttribute('aria-label') || '').trim())
-              || /发送|send/i.test([n.getAttribute('aria-label'), n.getAttribute('title')].join(' ')));
-            if (named) {
-              const r = named.getBoundingClientRect();
-              return { ready: true, point: { x: Math.round(r.left + r.width / 2), y: Math.round(r.top + r.height / 2) } };
-            }
-            return { ready: false };
-          })()`,
-          { timeoutMs: 8000 },
-        )
-        .catch((): { ready: boolean; point?: { x: number; y: number }; hasExplicit?: boolean } => ({ ready: false }));
-      if (state?.ready && state.point) return state.point;
-      await sleep(600, signal);
+  const waitDraftMatch = async (maxMs: number) => {
+    const end = Date.now() + maxMs;
+    while (true) {
+      const text = await readDraft();
+      if (normDraft(text) === normDraft(trimmed)) return normDraft(text).length;
+      if (Date.now() >= end) return 0;
+      await sleep(60, signal);
     }
-    return null;
   };
 
-  // 直接对发送按钮派发可靠点击（优先精确命中 [data-testid=chat_input_send_button]，避免离屏 elementFromPoint 点偏）
-  const clickSendButtonDirectly = async (fallbackPoint?: { x: number; y: number } | null): Promise<boolean> => {
-    const hasFocus = await page.js<boolean>("document.hasFocus()").catch(() => false);
-    if (hasFocus && fallbackPoint) {
-      await clickCdpPoint(page, fallbackPoint, signal);
-      return true;
-    }
-    const domClicked = await page
-      .js<boolean>(
-        `(() => {
-          const usable = (n) => Boolean(n) && !n.disabled && n.getAttribute('aria-disabled') !== 'true'
-            && n.getBoundingClientRect().width > 0 && n.getBoundingClientRect().height > 0
-            && getComputedStyle(n).pointerEvents !== 'none';
-          let btn = document.querySelector('[data-testid=chat_input_send_button]');
-          if (!usable(btn)) {
-            const nodes = [...document.querySelectorAll('button,[role=button],div[role=button],span[role=button]')].filter(usable);
-            btn = nodes.find(n => /^(发送|Send|开始生成|立即生成|生成视频)$/i.test((n.innerText || n.getAttribute('aria-label') || '').trim())
-              || /发送|send/i.test([n.getAttribute('aria-label'), n.getAttribute('title')].join(' '))) || null;
-          }
-          if (!usable(btn)) return false;
-          try { btn.scrollIntoView({ block: 'center', inline: 'center', behavior: 'instant' }); } catch {}
-          const r = btn.getBoundingClientRect();
-          const opts = { bubbles: true, cancelable: true, button: 0, pointerType: 'mouse', clientX: Math.round(r.left + r.width / 2), clientY: Math.round(r.top + r.height / 2) };
-          try {
-            btn.dispatchEvent(new PointerEvent('pointerdown', opts));
-            btn.dispatchEvent(new MouseEvent('mousedown', opts));
-            btn.dispatchEvent(new PointerEvent('pointerup', opts));
-            btn.dispatchEvent(new MouseEvent('mouseup', opts));
-          } catch {}
-          btn.click();
-          return true;
-        })()`,
-        { timeoutMs: 6000 },
-      )
-      .catch(() => false);
-    if (!domClicked && fallbackPoint) {
-      await clickCdpPoint(page, fallbackPoint, signal);
-      return true;
-    }
-    await sleep(180, signal);
-    return domClicked;
-  };
-
-  // 严格真实发送判定：绝不使用 document.body.innerText（输入框草稿就在 body 里）或 raw !== trimmed（空格差异会误报）。
-  const checkSendConfirmed = async (): Promise<{ sent: boolean; reason: string }> => {
-    const probe = await page
-      .js<{
-        networkPost: boolean;
-        urlThread: boolean;
-        userMsgAppeared: boolean;
-        draftNowLen: number;
-        genStarted: boolean;
-      }>(
-        `(() => {
-          const norm = s => (s || '').replace(/\\s+/g, '');
-          const target = norm(${JSON.stringify(trimmed)});
-          const snippet = target.slice(0, Math.min(24, target.length));
-          const inComposer = (el) => Boolean(el.closest('[data-testid="chat_input"],[data-testid*="input_box"],form,[contenteditable="true"],textarea,nav,aside'));
-
-          const networkPost = Number(window.__DB_SEND_POSTS__ || 0) > ${beforeSendBaseline.sendPosts};
-
-          const beforeUrl = ${JSON.stringify(beforeSendBaseline.url)};
-          const nowUrl = location.href || '';
-          const beforeHasId = /\\/chat\\/\\d+/.test(beforeUrl);
-          const nowHasId = /\\/chat\\/\\d+/.test(nowUrl);
-          const urlThread = !beforeHasId && nowHasId;
-
-          const userNodes = [...document.querySelectorAll('[data-testid="send_message"],[data-message-role="user"],[data-role="user"],[data-testid*="user-message"],[class*="user-message"],[class*="message-user"]')]
-            .filter(el => !inComposer(el));
-          const userMsgByCount = userNodes.length > ${beforeSendBaseline.userMsgCount};
-          const userMsgByText = snippet.length >= 6 && userNodes.slice(${beforeSendBaseline.userMsgCount}).some(n => norm(n.innerText || n.textContent || '').includes(snippet));
-          const userMsgAppeared = userMsgByCount || userMsgByText;
-
-          const input = ${composerPickExpr};
-          const draftRaw = input ? (input.value ?? input.innerText ?? input.textContent ?? '') : '';
-          const draftNowLen = norm(String(draftRaw).replace(/\\u00a0/g, ' ')).length;
-
-          const visible = n => { try { const r = n.getBoundingClientRect(); return r.width > 0 && r.height > 0; } catch { return false; } };
-          const stop = [...document.querySelectorAll('[data-testid*="stop"],button,[role=button]')].some(n => visible(n) && /停止生成|stop generating/i.test((n.innerText || n.getAttribute('aria-label') || '').trim()));
-          const progress = Boolean([...document.querySelectorAll('[class*="video-generating"],[class*="video_generating"],[data-testid*="video_card"],[data-testid*="video-card"]')].find(el => !inComposer(el) && visible(el)));
-          return { networkPost, urlThread, userMsgAppeared, draftNowLen, genStarted: stop || progress };
-        })()`,
-        { timeoutMs: 6000 },
-      )
-      .catch(() => ({ networkPost: false, urlThread: false, userMsgAppeared: false, draftNowLen: beforeDraftLen, genStarted: false }));
-
-    if (probe.networkPost) return { sent: true, reason: "network-post" };
-    if (probe.urlThread) return { sent: true, reason: "url-thread" };
-    if (probe.userMsgAppeared) return { sent: true, reason: "user-message" };
-    if (probe.genStarted) return { sent: true, reason: "generation-started" };
-    // 只有发送前确实读到了完整草稿，且现在草稿真正被清空（变为 0 字符或长度骤降 >85% 且 <4 字），才算草稿清空
-    if (beforeDraftLen >= 6 && (probe.draftNowLen === 0 || (probe.draftNowLen < 4 && probe.draftNowLen <= Math.floor(beforeDraftLen * 0.15)))) {
-      return { sent: true, reason: "draft-cleared" };
-    }
-    return { sent: false, reason: "" };
-  };
-
-  // 参考图/素材上传后，豆包会弹出「安全确认」素材授权弹窗（取消 / 确认），
-  // 未点「确认」时发送按钮保持 aria-disabled=true 或点发送后被拦截。
-  // 这里在提交前与提交后都主动检测并点击「确认」（纯同意素材授权声明，不涉及任何验证码）。
-  const confirmSafetyDialogIfPresent = async (): Promise<boolean> => {
-    const clicked = await page
-      .js<boolean>(
-        `(() => {
-          const vis = n => { try { const r = n.getBoundingClientRect(); return r.width > 0 && r.height > 0; } catch { return false; } };
-          const dialog = document.querySelector('[data-testid=safety_authorization_dialog]');
-          if (dialog && vis(dialog)) {
-            const btn = dialog.querySelector('[data-testid=safety_authorization_confirm_btn]')
-              || [...dialog.querySelectorAll('button,[role=button]')].find(b => /^(确认|确定|同意)$/i.test((b.innerText || '').trim()));
-            if (btn) { btn.click(); return true; }
-          }
-          const bodyText = document.body.innerText || '';
-          if (!/安全确认|充分授权|无侵权违法风险/.test(bodyText)) return false;
-          const fallback = [...document.querySelectorAll('[role=alertdialog],[role=dialog]')].find(vis);
-          if (fallback) {
-            const btn = [...fallback.querySelectorAll('button,[role=button],div[role=button],span[role=button]')]
-              .find(b => /^(确认|确定|同意|继续)$/i.test((b.innerText || '').trim()));
-            if (btn) { btn.click(); return true; }
-          }
-          return false;
-        })()`,
-        { timeoutMs: 6000 },
-      )
-      .catch(() => false);
-    if (clicked) await sleep(1200, signal);
-    return clicked;
-  };
-
-  const pollUntilSent = async (rounds: number): Promise<string | null> => {
-    for (let i = 0; i < rounds; i++) {
-      signal?.throwIfAborted();
-      const confirmed = await checkSendConfirmed();
-      if (confirmed.sent) {
-        if (attemptState) attemptState.sent = true;
-        return confirmed.reason;
-      }
-      // 豆包经常在点击发送之后才弹出「安全确认」素材授权弹窗；点掉后再等待确认
-      const dismissedSafety = await confirmSafetyDialogIfPresent();
-      if (dismissedSafety) {
-        const afterDialog = await checkSendConfirmed();
-        if (afterDialog.sent) {
-          if (attemptState) attemptState.sent = true;
-          return afterDialog.reason;
-        }
-        // 点完安全确认后若未自动发出，补点一次发送按钮
-        const nextPt = await waitSendButtonReady(4000);
-        await clickSendButtonDirectly(nextPt);
-      }
-      await sleep(500, signal);
-    }
-    return null;
-  };
-
-  // 显式预热：上传完素材后弹窗可能延迟出现，先轮询 8 秒专门等它并点掉。
-  {
-    const preDeadline = Date.now() + 8000;
-    while (Date.now() < preDeadline) {
-      signal?.throwIfAborted();
-      const state = await page
-        .js<{ hasDialog: boolean; sendOk: boolean }>(
-          `(() => {
-            const vis = n => { try { const r = n.getBoundingClientRect(); return r.width > 0 && r.height > 0; } catch { return false; } };
-            const d = document.querySelector('[data-testid=safety_authorization_dialog]');
-            const s = document.querySelector('[data-testid=chat_input_send_button]');
-            return { hasDialog: Boolean(d && vis(d)), sendOk: Boolean(s) && !s.disabled && s.getAttribute('aria-disabled') !== 'true' };
-          })()`,
-          { timeoutMs: 5000 },
-        )
-        .catch(() => ({ hasDialog: false, sendOk: false }));
-      if (state?.hasDialog) {
-        await confirmSafetyDialogIfPresent();
-        continue;
-      }
-      if (state?.sendOk) break;
-      await sleep(400, signal);
-    }
-    await confirmSafetyDialogIfPresent();
+  // 离屏无焦点窗口下（hasFocus=false）Input.insertText 常被 ProseMirror 忽略，直接走 execCommand('insertText') 省去无效等待。
+  if (focusInfo.hasFocus) {
+    await page.send("Input.insertText", { text: trimmed });
+    const matchedLen = await waitDraftMatch(300);
+    if (matchedLen) return matchedLen;
   }
 
-  // 等待发送按钮可用（若被安全确认弹窗阻塞，先点确认）
-  let sendPoint: { x: number; y: number } | null = null;
-  for (let round = 0; round < 10; round++) {
-    signal?.throwIfAborted();
-    sendPoint = await waitSendButtonReady(3500);
-    if (sendPoint) break;
-    const confirmed = await confirmSafetyDialogIfPresent();
-    if (!confirmed) await sleep(600, signal);
-  }
-  if (!sendPoint) {
-    await confirmSafetyDialogIfPresent();
-    sendPoint = await waitSendButtonReady(6000);
-  }
-  if (sendPoint) {
-    await clickSendButtonDirectly(sendPoint);
-  }
-
-  // 确认阶段 1：等待真实发送信号（网络 POST / URL 进入会话 / 用户消息气泡 / 草稿清空 / 生成中状态）
-  const sentBy1 = await pollUntilSent(20);
-  if (sentBy1) {
-    console.log(`[Doubao] 消息发送已确认 (${sentBy1})`);
-    return;
-  }
-
-  // 兜底 1：强制对发送按钮执行纯 DOM 事件序列（解决焦点态下 CDP 坐标偏移问题）
-  await clickSendButtonDirectly(null);
-  const sentBy2 = await pollUntilSent(14);
-  if (sentBy2) {
-    console.log(`[Doubao] 消息发送已确认 (dom-click -> ${sentBy2})`);
-    return;
-  }
-
-  // 兜底 2：真实回车发送
   await page
-    .js(`(() => { const n = ${composerPickExpr}; if (n) n.focus(); return true; })()`)
-    .catch(() => {});
-  await page.send("Input.dispatchKeyEvent", {
-    type: "keyDown",
-    windowsVirtualKeyCode: 13,
-    nativeVirtualKeyCode: 13,
-    key: "Enter",
-    code: "Enter",
-  });
-  await page.send("Input.dispatchKeyEvent", {
-    type: "keyUp",
-    windowsVirtualKeyCode: 13,
-    nativeVirtualKeyCode: 13,
-    key: "Enter",
-    code: "Enter",
-  });
-  const sentBy3 = await pollUntilSent(16);
-  if (sentBy3) {
-    console.log(`[Doubao] 消息发送已确认 (enter -> ${sentBy3})`);
-    return;
-  }
-
-  // 兜底 3：再次定位发送按钮并点击
-  sendPoint = await waitSendButtonReady(8000);
-  if (sendPoint) {
-    await clickCdpPoint(page, sendPoint, signal);
-    await clickSendButtonDirectly(null);
-  }
-  const sentBy4 = await pollUntilSent(12);
-  if (sentBy4) {
-    console.log(`[Doubao] 消息发送已确认 (retry-click -> ${sentBy4})`);
-    return;
-  }
-
-  // 仍未确认发送：保持 attemptState.sent === false（绝不误报已提交），并收集现场诊断
-  const diag = await page
-    .js<string>(
+    .js(
       `(() => {
-        const s = document.querySelector('[data-testid=chat_input_send_button]');
-        const sendInfo = s ? ('disabled=' + Boolean(s.disabled) + ',aria=' + s.getAttribute('aria-disabled')) : 'no-send-btn';
-        const vis = n => { try { const r = n.getBoundingClientRect(); return r.width > 0 && r.height > 0; } catch { return false; } };
-        const area = document.querySelector('[data-testid=attachment_area]');
-        const uploading = area ? [...area.querySelectorAll('[role=progressbar],[class*="loading-mask"],[class*="uploading"]')].filter(vis).length : 0;
-        const toast = [...document.querySelectorAll('[role=alert],[role=dialog],[class*="toast"]')].filter(vis).map(n => (n.innerText || '').trim().slice(0, 80)).filter(Boolean).join(' | ');
-        return sendInfo + ',uploading=' + uploading + (toast ? (',popup=' + toast) : '');
+        const n = ${composerPickExpr};
+        if (!n || ${composerDraftText}(n).trim()) return false;
+        n.focus();
+        try {
+          const sel = window.getSelection();
+          if (sel) {
+            const range = document.createRange();
+            range.selectNodeContents(n);
+            range.collapse(false);
+            sel.removeAllRanges();
+            sel.addRange(range);
+          }
+          if (document.execCommand('insertText', false, ${JSON.stringify(trimmed)})) return true;
+        } catch {}
+        if (n instanceof HTMLTextAreaElement || n instanceof HTMLInputElement) {
+          const proto = n instanceof HTMLTextAreaElement ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype;
+          Object.getOwnPropertyDescriptor(proto, 'value')?.set.call(n, ${JSON.stringify(trimmed)});
+        } else {
+          if (n.querySelector('[contenteditable=false]')) return false;
+          n.textContent = ${JSON.stringify(trimmed)};
+        }
+        n.dispatchEvent(new InputEvent('input', { bubbles: true, cancelable: true, inputType: 'insertText', data: ${JSON.stringify(trimmed)} }));
+        n.dispatchEvent(new Event('change', { bubbles: true }));
+        return true;
       })()`,
-      { timeoutMs: 4000 },
     )
-    .catch(() => "unknown");
-  throw new Error(`目标账号未能提交消息，内容仍保留在输入框（${diag}），未产生生成任务`);
+    .catch(() => {});
+
+  const beforeDraftLen = await waitDraftMatch(600);
+  if (!beforeDraftLen) throw new Error("输入框草稿未确认，未提交任务");
+  return beforeDraftLen;
 }
 
-type PageReplyMessage = { id: string; role: "user" | "assistant" | "unknown"; text: string };
+type PageReplyMessage = { downloads?: number; id: string; role: "user" | "assistant" | "unknown"; text: string };
 type PageReplySnapshot = { url: string; messages: PageReplyMessage[]; error?: string };
-type PageReplyBaseline = {
-  url: string;
-  messages: PageReplyMessage[];
-  prompt: string;
-  anchorId: string;
-  emitted: Record<string, string>;
-};
-
 function normalizePageReplyText(text: string): string {
   return text
     .replace(/\u00a0/g, " ")
@@ -3946,62 +2974,17 @@ function normalizePageReplyText(text: string): string {
     .join("\n");
 }
 
-function sameTurn(rendered: string, prompt: string): boolean {
-  const left = normalizePageReplyText(rendered).replace(/\s+/g, "");
-  const right = normalizePageReplyText(prompt)
+function sameTurn(rendered: string, prompt: string, ratio: string): boolean {
+  const clean = (text: string) => normalizePageReplyText(text)
     .replace(/\s+/g, "")
     .replace(/[。！？!?.,，]+$/, "");
+  const left = clean(rendered);
+  const right = clean(prompt);
   if (!left || !right) return false;
   if (left === right) return true;
-  const shorter = Math.min(left.length, right.length);
-  const longer = Math.max(left.length, right.length);
-  return shorter >= 8 && shorter / longer >= 0.6 && (left.includes(right) || right.includes(left));
-}
-
-function createPageReplyBaseline(snapshot: PageReplySnapshot, prompt = ""): PageReplyBaseline {
-  return {
-    url: snapshot.url,
-    messages: snapshot.messages.map(m => ({ ...m, text: normalizePageReplyText(m.text) })),
-    prompt: normalizePageReplyText(prompt),
-    anchorId: "",
-    emitted: Object.create(null) as Record<string, string>,
-  };
-}
-
-function collectPageReplies(
-  baseline: PageReplyBaseline,
-  snapshot: PageReplySnapshot,
-): { baseline: PageReplyBaseline; replies: PageReplyMessage[]; latestText: string; allAssistantText: string } {
-  const state = { ...baseline, emitted: { ...baseline.emitted } };
-  const messages = snapshot.messages.map(m => ({ ...m, text: normalizePageReplyText(m.text) }));
-  const oldIds = new Set(baseline.messages.map(m => m.id));
-  let anchor = state.anchorId ? messages.findIndex(m => m.id === state.anchorId && m.role === "user") : -1;
-  if (anchor < 0) {
-    const fresh = messages
-      .map((message, index) => ({ message, index }))
-      .filter(entry => entry.message.role === "user" && !oldIds.has(entry.message.id));
-    if (state.prompt) {
-      const matched = fresh.filter(entry => sameTurn(entry.message.text, state.prompt));
-      if (matched.length) anchor = matched[matched.length - 1]!.index;
-      else if (fresh.length) anchor = fresh[fresh.length - 1]!.index;
-    } else if (fresh.length) {
-      anchor = fresh[fresh.length - 1]!.index;
-    }
-    if (anchor >= 0 && anchor < messages.length) state.anchorId = messages[anchor]!.id;
-  }
-  const replies: PageReplyMessage[] = [];
-  const allAfter: string[] = [];
-  if (anchor >= 0 && !snapshot.error) {
-    for (const message of messages.slice(anchor + 1)) {
-      if (message.role !== "assistant" || !message.text || oldIds.has(message.id)) continue;
-      allAfter.push(message.text);
-      if (state.emitted[message.id] === message.text) continue;
-      state.emitted[message.id] = message.text;
-      replies.push(message);
-    }
-  }
-  const latestText = replies.length ? replies[replies.length - 1]!.text : allAfter.length ? allAfter[allAfter.length - 1]! : "";
-  return { baseline: state, replies, latestText, allAssistantText: allAfter.join("\n") };
+  // Dola 技能模式会把已选技能标签作为前缀渲染到用户消息正文里（可能带冒号或空格）。
+  const body = left.replace(/^(?:创意图片|创意设计|图片生成|图像生成|生成图片|生成图像|创意图像|图片创作|图片设计|图像创作|createimages?|generateimages?|创意视频|视频生成|生成视频|creativevideo|creativeimage|imagegeneration)(?:：|:)?/i, "");
+  return body === right || (ratio !== "auto" && (body === `${right}，${ratio}` || body === `${right},${ratio}`));
 }
 
 const pageReplySnapshotScript = `(() => {
@@ -4062,1544 +3045,1139 @@ const pageReplySnapshotScript = `(() => {
       clone.querySelectorAll('p,li,pre,h1,h2,h3,tr').forEach(n => n.appendChild(document.createTextNode('\\n')));
       const text = (clone.textContent || '').replace(/\\u00a0/g, ' ').split(/\\r?\\n/).map(line => line.trim()).filter(line => line && !/^(复制|朗读|赞|踩|重新生成|分享|转发)$/.test(line)).join('\\n');
       seen.add(entry.id);
-      result.messages.push({ id: entry.id, role: entry.role, text });
+      let downloads = 0;
+      if (location.hostname.endsWith('dola.com') && entry.role === 'assistant') {
+        const nodes = window.__dolaResultNodes ||= new Map();
+        nodes.set(entry.id, entry.node);
+        downloads = ${resultControls}(entry.node).length;
+      }
+      result.messages.push({ id: entry.id, role: entry.role, text, downloads });
     }
   } catch { result.error = 'message-snapshot-unavailable'; }
   return result;
 })()`;
 
-function formatDoubaoVideoPrompt(
-  prompt: string,
-  ratio: string,
-  duration: number,
-  effectiveModel: string,
-  hasRef: boolean,
-  extra?: string,
-  resolution?: string,
-): string {
-  const base = [prompt.trim(), extra?.trim()].filter(Boolean).join("。");
-  const specs = [
-    effectiveModel ? `使用 ${effectiveModel} 模型` : "",
-    ratio && /^\d+:\d+$/.test(ratio) ? `按比例 ${ratio}` : "",
-    resolution?.trim() ? `分辨率 ${resolution.trim().toUpperCase()}` : "",
-    duration > 0 ? `时长 ${duration} 秒` : "",
-  ]
-    .filter(Boolean)
-    .join("、");
-  const specInstruction = specs ? `请${specs}生成，直接开始，无需确认。` : "直接开始生成，无需确认。";
-  if (hasRef) {
-    if (/参考图|垫图|图生视频|以图生视频/.test(base)) {
-      return /[。！]$/.test(base) ? `${base}${specInstruction}` : `${base}。${specInstruction}`;
-    }
-    return `请根据参考图生成视频：${base}。${specInstruction}`;
-  }
-  if (/生成视频|视频生成/.test(base)) {
-    return /[。！]$/.test(base) ? `${base}${specInstruction}` : `${base}。${specInstruction}`;
-  }
-  return `生成视频：${base}。${specInstruction}`;
-}
-
-/**
- * 在豆包视频页安装轻量网络拦截器，实时捕获：
- * 1. 视频异步任务信号（task_id / async_task / creation_block / video_model）；
- * 2. 服务端下发的 vid + fallback_api / video_list 及 MP4/VOD 直链，解决 MSE blob: 播放器无法在 DOM 里找到 mp4 地址的问题。
- */
-async function installDoubaoVideoNetworkCapture(page: MuseCdpClient): Promise<void> {
-  await page
-    .js(
-      `(() => {
-        window.__DB_VID_CAP__ = window.__DB_VID_CAP__ || { hasTask: false, completionPostCount: 0, shared: [], urls: [], urlTimes: {}, taskAt: 0 };
-        if (window.__DB_VID_CAP_PATCHED__) return true;
-        window.__DB_VID_CAP_PATCHED__ = true;
-        const cap = window.__DB_VID_CAP__;
-        cap.urlTimes = cap.urlTimes || {};
-        cap.taskAt = Number(cap.taskAt || 0);
-        const isCompletionPost = (u) => typeof u === 'string' && /\\/(?:samantha\\/)?chat\\/(?:completion|async\\/stream|async\\/chunk_stream)/i.test(u);
-
-        const cleanUrl = (u) => String(u || '').replace(/\\\\\\//g, '/').replace(/\\\\u0026/g, '&').replace(/&amp;/g, '&').trim();
-        const pushUrl = (raw) => {
-          const u = cleanUrl(raw);
-          if (!/^https?:\\/\\//i.test(u)) return;
-          if (/\\.(?:png|jpe?g|webp|gif|svg|ico|css|js)(?:\\?|$)/i.test(u)) return;
-          if (/(?:\\.(?:mp4|webm|mov)(?:\\?|$)|douyinvod|bytevcloud|vlabvod|bytedancevod|toutiaovod|volcvideo|365yg|mime_type=video|\\/video\\/tos\\/)/i.test(u)) {
-            if (!cap.urls.includes(u)) { cap.urls.push(u); cap.urlTimes[u] = Date.now(); }
-          }
-        };
-        const pushShared = (entry) => {
-          if (!entry || !entry.model) return;
-          const key = entry.vid || entry.model.fallback_api || '';
-          if (!key) return;
-          const idx = cap.shared.findIndex(item => (item.vid || item.model?.fallback_api) === key);
-          if (idx >= 0) { entry.__ts = cap.shared[idx].__ts || Date.now(); cap.shared[idx] = entry; }
-          else { entry.__ts = Date.now(); cap.shared.push(entry); }
-        };
-        const scanText = (text) => {
-          if (!text || typeof text !== 'string') return;
-          if (/async_task|asyncTaskId|creation_block|video_model|fallback_api|seedance_v|video_generation/i.test(text)) {
-            cap.hasTask = true;
-            if (!cap.taskAt) cap.taskAt = Date.now();
-          }
-          for (const m of text.matchAll(/https?:\\\\?\\/\\\\?\\/[^\\s"'\\\\<>]+/g)) {
-            pushUrl(m[0]);
-          }
-          // 捕获内嵌 JSON 里的 fallback_api / video_id
-          for (const m of text.matchAll(/"fallback_api"\\s*:\\s*"([^"]+)"/g)) {
-            const api = cleanUrl(m[1]);
-            const slice = text.slice(Math.max(0, m.index - 400), m.index + 400);
-            const vm = /"(?:video_id|vid)"\\s*:\\s*"([\\w-]{1,100})"/.exec(slice);
-            if (api.startsWith('https://')) {
-              cap.hasTask = true;
-              if (!cap.taskAt) cap.taskAt = Date.now();
-              pushShared({ vid: vm ? vm[1] : '', model: { video_id: vm ? vm[1] : undefined, fallback_api: api } });
-            }
-          }
-          // 若是完整 JSON（如 get_play_info / video_info），递归提 video_list
-          if (text.length < 2 * 1024 * 1024 && /^\\s*\\{/.test(text) && /video_list|video_model|fallback_api/.test(text)) {
-            try {
-              const obj = JSON.parse(text);
-              const walk = (v, d) => {
-                if (!v || typeof v !== 'object' || d > 8) return;
-                if (typeof v.fallback_api === 'string' || (v.video_list && typeof v.video_list === 'object')) {
-                  const vid = String(v.video_id || v.vid || '');
-                  pushShared({
-                    vid: /^[\\w-]{1,100}$/.test(vid) ? vid : '',
-                    model: {
-                      video_id: vid || undefined,
-                      fallback_api: typeof v.fallback_api === 'string' ? cleanUrl(v.fallback_api) : undefined,
-                      key_seed: typeof v.key_seed === 'string' ? v.key_seed : undefined,
-                      video_list: v.video_list && typeof v.video_list === 'object' ? v.video_list : undefined,
-                    },
-                  });
-                }
-                for (const child of Object.values(v)) walk(child, d + 1);
-              };
-              walk(obj, 0);
-            } catch {}
-          }
-        };
-
-        const shouldInspect = (u) => typeof u === 'string' && /\\/chat\\/|\\/samantha\\/|\\/im\\/|play|video|creation|async/i.test(u);
-        const origFetch = window.fetch;
-        window.fetch = function() {
-          const a = arguments;
-          const u = typeof a[0] === 'string' ? a[0] : (a[0] && a[0].url) || '';
-          if (isCompletionPost(u)) cap.completionPostCount = Number(cap.completionPostCount || 0) + 1;
-          pushUrl(u);
-          const p = origFetch.apply(this, a);
-          if (!shouldInspect(u)) return p;
-          return p.then(res => {
-            try {
-              const copy = res.clone();
-              (async () => {
-                try {
-                  if (!copy.body) { scanText(await copy.text()); return; }
-                  const reader = copy.body.getReader();
-                  const decoder = new TextDecoder();
-                  for (;;) {
-                    const { done, value } = await reader.read();
-                    if (done) break;
-                    scanText(decoder.decode(value, { stream: true }));
-                  }
-                } catch {}
-              })();
-            } catch {}
-            return res;
-          });
-        };
-        const origOpen = XMLHttpRequest.prototype.open;
-        XMLHttpRequest.prototype.open = function(m, u) { this.__dbu = String(u || ''); return origOpen.apply(this, arguments); };
-        const origSend = XMLHttpRequest.prototype.send;
-        XMLHttpRequest.prototype.send = function() {
-          const xhr = this;
-          if (isCompletionPost(xhr.__dbu)) cap.completionPostCount = Number(cap.completionPostCount || 0) + 1;
-          pushUrl(xhr.__dbu);
-          if (shouldInspect(xhr.__dbu)) {
-            xhr.addEventListener('load', function() {
-              try { scanText(xhr.responseText || ''); } catch {}
-            });
-          }
-          return origSend.apply(this, arguments);
-        };
-        return true;
-      })()`,
-    )
-    .catch(() => {});
-}
-
-async function readCapturedDoubaoNetwork(page: MuseCdpClient, since = 0): Promise<{
-  hasTask: boolean;
-  hasTaskFresh: boolean;
-  completionPostCount: number;
-  shared: SharedDoubaoVideo[];
-  urls: string[];
-}> {
-  return page
-    .js<{ hasTask: boolean; hasTaskFresh: boolean; completionPostCount: number; shared: SharedDoubaoVideo[]; urls: string[] }>(
-      `(() => {
-        const since = ${Number(since) || 0};
-        const cap = window.__DB_VID_CAP__ || { hasTask: false, completionPostCount: 0, shared: [], urls: [], urlTimes: {}, taskAt: 0 };
-        const times = cap.urlTimes || {};
-        const perfUrls = [];
-        try {
-          for (const entry of performance.getEntriesByType('resource') || []) {
-            const u = String(entry.name || '');
-            if (!/^https?:\\/\\//i.test(u)) continue;
-            if (/\\.(?:png|jpe?g|webp|gif|svg|ico|css|js)(?:\\?|$)/i.test(u)) continue;
-            if (/(?:\\.(?:mp4|webm|mov)(?:\\?|$)|douyinvod|bytevcloud|vlabvod|bytedancevod|toutiaovod|volcvideo|365yg|mime_type=video|\\/video\\/tos\\/)/i.test(u)) {
-              if (since > 0) {
-                const startedAt = (Number(performance.timeOrigin) || 0) + (Number(entry.startTime) || 0);
-                if (!startedAt || startedAt < since) continue;
-              }
-              if (!perfUrls.includes(u)) perfUrls.push(u);
-            }
-          }
-        } catch {}
-        const capUrls = Array.isArray(cap.urls) ? cap.urls : [];
-        const urls = [...new Set([...capUrls, ...perfUrls])].filter(u => {
-          if (!(since > 0)) return true;
-          const seenAt = Number(times[u] || 0);
-          // 只认本次提交之后捕获到的地址；时间未知的一律排除，杜绝历史会话视频误判
-          return seenAt > 0 && seenAt >= since;
-        });
-        const shared = (Array.isArray(cap.shared) ? cap.shared : []).filter(item => {
-          if (!(since > 0)) return true;
-          const seenAt = Number(item && item.__ts || 0);
-          return seenAt > 0 && seenAt >= since;
-        });
-        const taskAt = Number(cap.taskAt || 0);
-        return {
-          hasTask: Boolean(cap.hasTask),
-          hasTaskFresh: since > 0 ? (taskAt > 0 && taskAt >= since) : Boolean(cap.hasTask),
-          completionPostCount: Number(cap.completionPostCount || 0),
-          shared: shared.slice(-10),
-          urls,
-        };
-      })()`,
-    )
-    .catch(() => ({ hasTask: false, hasTaskFresh: false, completionPostCount: 0, shared: [], urls: [] }));
-}
-
-async function tryDownloadViaPageButton(
-  page: MuseCdpClient,
-  downloadDir: string | undefined,
-  signal?: AbortSignal,
-): Promise<DoubaoGeneratedAsset | null> {
-  if (!downloadDir) return null;
-  const beforeFiles = new Set(await readdir(downloadDir).catch(() => [] as string[]));
-  const clicked = await page
-    .js<boolean>(
-      `(() => {
+// Dola 2.1 的普通聊天技能不提供模型和参数；AI 创作工作台的两个标签共用同一路径。
+async function enterCreationPage(page: MuseCdpClient, platform: DoubaoPlatform, kind: "image" | "video", signal?: AbortSignal) {
+  const { origin } = platformMeta(platform);
+  // 若当前已在同源页面且不在创作页，先尝试点击侧栏「AI 创作」入口做 SPA 路由切换，避免整页重载损失 10s+。
+  const currentLoc = await page.js<{ origin: string; pathname: string }>("({ origin: location.origin, pathname: location.pathname })", { timeoutMs: 4000 }).catch(() => null);
+  let onCreatePage = currentLoc?.origin === origin && currentLoc?.pathname === "/chat/create-image";
+  let usedSpa = false;
+  if (!onCreatePage && currentLoc?.origin === origin) {
+    // 侧栏「AI 创作」外层是 DIV，真实路由链接在内部的 <A href="/chat/create-image">，须点击内部链接才能触发无刷新 SPA 切换。
+    let clickedSpa = false;
+    const findEntryDeadline = Date.now() + 2500;
+    while (Date.now() < findEntryDeadline) {
+      clickedSpa = await page.js<boolean>(`(() => {
         const vis = n => { try { const r = n.getBoundingClientRect(); return r.width > 0 && r.height > 0 && getComputedStyle(n).visibility !== 'hidden'; } catch { return false; } };
-        const scope = [...document.querySelectorAll('[role=dialog],[aria-modal=true],[class*="video-modal"],[class*="player-modal"],[data-testid="receive_message"],[data-message-role="assistant"]')].filter(vis).at(-1) || document;
-        const btns = [...scope.querySelectorAll('a[download],button,[role=button]')].filter(vis);
-        const dlBtn = btns.find(b => {
-          const text = [b.innerText, b.getAttribute('aria-label'), b.getAttribute('title'), b.getAttribute('data-testid')].filter(Boolean).join(' ').trim();
-          return b.hasAttribute('download') || /(?:下载视频|下载原视频|保存视频|download)/i.test(text) || /^下载$/i.test((b.innerText || '').trim());
-        });
-        if (!dlBtn) return false;
-        dlBtn.click();
+        const entry = [...document.querySelectorAll('[data-testid=skill-item-create_action_node_task]')].find(vis);
+        if (!entry) return false;
+        const target = entry.querySelector('a,button,[role=button]') || entry;
+        target.click();
         return true;
-      })()`,
-    )
-    .catch(() => false);
-  if (!clicked) return null;
-
-  const deadline = Date.now() + 12000;
-  while (Date.now() < deadline) {
-    signal?.throwIfAborted();
-    await sleep(600, signal);
-    const files = await readdir(downloadDir).catch(() => [] as string[]);
-    const fresh = files.filter(name => !beforeFiles.has(name) && !/\.(crdownload|tmp|part)$/i.test(name));
-    for (const name of fresh) {
-      const fullPath = join(downloadDir, name);
-      const info = await stat(fullPath).catch(() => null);
-      if (!info?.isFile() || info.size < 8192) continue;
-      if (/\.(mp4|webm|mov)$/i.test(name)) {
-        const bytes = new Uint8Array(await readFile(fullPath));
-        const mimeType = /\.webm$/i.test(name) ? "video/webm" : /\.mov$/i.test(name) ? "video/quicktime" : "video/mp4";
-        return { mediaType: "video", type: "binary", data: bytes, mimeType };
+      })()`, { timeoutMs: 3000 }).catch(() => false);
+      if (clickedSpa) break;
+      await sleep(200, signal);
+    }
+    if (clickedSpa) {
+      const spaDeadline = Date.now() + 4000;
+      while (Date.now() < spaDeadline) {
+        await sleep(150, signal);
+        const path = await page.js<string>("location.pathname", { timeoutMs: 3000 }).catch(() => "");
+        if (path === "/chat/create-image") {
+          onCreatePage = true;
+          usedSpa = true;
+          break;
+        }
       }
     }
   }
-  return null;
-}
-
-/**
- * 豆包视频生成完成时，页面默认渲染的是带播放按钮的封面预览卡片而非直接挂载 <video>。
- * 点击完成提示附近的卡片以唤醒播放器与 React fiber。
- */
-async function clickCompletedVideoCard(page: MuseCdpClient, signal?: AbortSignal): Promise<boolean> {
-  const clicked = await page
-    .js<boolean>(
-      `(() => {
-        const vis = n => { try { const r = n.getBoundingClientRect(); return r.width > 0 && r.height > 0 && getComputedStyle(n).visibility !== 'hidden'; } catch { return false; } };
-        const clickEl = (el) => {
-          try { el.scrollIntoView({ block: 'center', inline: 'center', behavior: 'instant' }); } catch {}
-          const r = el.getBoundingClientRect();
-          const opts = { bubbles: true, cancelable: true, button: 0, pointerType: 'mouse', clientX: Math.round(r.left + r.width / 2), clientY: Math.round(r.top + r.height / 2) };
-          try {
-            el.dispatchEvent(new PointerEvent('pointerdown', opts));
-            el.dispatchEvent(new MouseEvent('mousedown', opts));
-            el.dispatchEvent(new PointerEvent('pointerup', opts));
-            el.dispatchEvent(new MouseEvent('mouseup', opts));
-          } catch {}
+  if (!onCreatePage) {
+    await withForeground(page, () => navigateWithRetry(page, origin + "/chat/create-image", signal, 2, 60000), signal);
+  }
+  await waitForPlatformReady(page, platform, false, 180000, signal);
+  return withForeground(page, async () => {
+    const startedAt = Date.now();
+    const deadline = startedAt + 60000;
+    let lastSwitchAt = 0;
+    let lastFocusAt = 0;
+    let retriedReload = false;
+    let lastTab = "missing";
+    while (Date.now() < deadline) {
+      signal?.throwIfAborted();
+      // 若 SPA 切换后 15 秒仍未挂载创作页标签与模型栏（常见于冷启动异步 chunk 卡住），执行一次整页加载兜底。
+      if (usedSpa && !retriedReload && Date.now() - startedAt >= 15000) {
+        retriedReload = true;
+        console.warn("[创作页] SPA 切换未就绪，执行整页重载兜底", platform, kind, lastTab);
+        await navigateWithRetry(page, origin + "/chat/create-image", signal, 2, 60000).catch(() => {});
+        await waitForPlatformReady(page, platform, false, 30000, signal).catch(() => {});
+        lastFocusAt = 0;
+        lastSwitchAt = 0;
+      }
+      const canClickSwitch = Date.now() - lastSwitchAt >= 1200;
+      const canFocusEditor = Date.now() - lastFocusAt >= 2000;
+      const tab = await page.js<string>(`(() => {
+        if (location.origin !== ${JSON.stringify(origin)} || location.pathname !== '/chat/create-image') return 'missing';
+        const el = document.querySelector('[data-testid=chat_input] [data-testid=creation-skill-switch-tab-${kind}]');
+        if (!el?.getClientRects().length || el.disabled || el.getAttribute('aria-disabled') === 'true') {
+          if (${canFocusEditor}) {
+            const ed = document.querySelector('[data-testid=chat_input] [contenteditable=true],[data-testid=chat_input] textarea');
+            if (ed && ed.getClientRects().length) { try { ed.focus(); ed.click(); } catch {} return 'focused'; }
+          }
+          return 'missing';
+        }
+        if (el.getAttribute('aria-selected') === 'true') return 'active';
+        if (${canClickSwitch} && el.getAttribute('aria-selected') === 'false') {
+          el.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, button: 0 }));
           el.click();
-        };
-        const complete = Array.from(document.querySelectorAll('*'))
-          .filter(node => /你的视频生成好了|视频已生成|视频生成完成/.test((node.textContent || '').trim()) && node.children.length === 0)
-          .at(-1);
-        if (complete) {
-          let scope = complete.parentElement;
-          for (let level = 0; scope && level < 8; level += 1, scope = scope.parentElement) {
-            const media = Array.from(scope.querySelectorAll('video,img,[role=button],button,a')).reverse().find(node => {
-              if (!vis(node)) return false;
-              const rect = node.getBoundingClientRect();
-              return rect.width > 80 && rect.height > 40;
-            });
-            if (media) {
-              const target = media.closest('button,a,[role=button]') || media;
-              clickEl(target);
-              return true;
-            }
-          }
+          return 'switched';
         }
-        // 兜底：点击助手消息里最后一个尺寸较大的视频/卡片元素
-        const msgScopes = [...document.querySelectorAll('[data-testid="receive_message"],[data-message-role="assistant"],[class*="message-assistant"]')].filter(vis);
-        const searchRoot = msgScopes.at(-1) || document;
-        const fallback = Array.from(searchRoot.querySelectorAll('video,[class*="video-card"],[class*="video_card"],[class*="creation"] img,[data-testid*="video"] img,img')).reverse().find(node => {
-          if (!vis(node) || node.closest('[data-testid=send_message],[data-message-role=user],[data-testid=attachment_area]')) return false;
-          const rect = node.getBoundingClientRect();
-          return rect.width > 120 && rect.height > 70;
-        });
-        if (fallback) {
-          clickEl(fallback.closest('button,a,[role=button]') || fallback);
-          return true;
-        }
-        return false;
-      })()`,
-    )
-    .catch(() => false);
-  if (clicked) await sleep(2200, signal);
-  return clicked;
+        return 'waiting';
+      })()`).catch(() => "missing");
+      lastTab = tab;
+      if (tab === "focused") lastFocusAt = Date.now();
+      if (tab === "switched") lastSwitchAt = Date.now();
+      if (tab === "active") {
+        const state = await readDoubaoComposerState(page, kind === "image");
+        if (state.mode === kind && state.model && state.ratio && (kind === "image" || state.duration)) return true;
+      }
+      await sleep(200, signal);
+    }
+    const diagState = await readDoubaoComposerState(page, kind === "image").catch(() => null);
+    const diagPath = await page.js<string>("location.pathname", { timeoutMs: 2000 }).catch(() => "");
+    console.warn("[创作页] 进入超时", platform, kind, JSON.stringify({ path: diagPath, lastTab, state: diagState }));
+    return false;
+  }, signal);
 }
 
-async function extractVideoFromCurrentPage(
-  page: MuseCdpClient,
-  account: DoubaoAccountRecord,
-  baselineVideoSrcs: Set<string>,
-  baselineVid: string,
-  signal?: AbortSignal,
-  downloadDir?: string,
-): Promise<DoubaoGeneratedAsset | null> {
-  const cookieHeader = buildCookieHeader(account.cookies);
-
-  const tryDownloadSharedList = async (list: SharedDoubaoVideo[]): Promise<DoubaoGeneratedAsset | null> => {
-    for (const shared of [...list].reverse()) {
-      if (!shared) continue;
-      if (shared.vid && baselineVid && shared.vid === baselineVid) continue;
-      const hasPayload = Boolean(shared.model?.fallback_api || shared.model?.video_list || shared.directUrls?.length);
-      if (!hasPayload) continue;
-      try {
-        const clean = await downloadCleanHdVideo(shared, account.proxy, signal, cookieHeader);
-        return { mediaType: "video", type: "binary", data: clean.data, mimeType: clean.mimeType };
-      } catch (error) {
-        console.warn(`[Doubao:${account.label}] 解析共享视频流失败 (vid=${shared.vid || "none"}): ${error instanceof Error ? error.message : String(error)}`);
+const composerSkillState = String.raw`(kind => {
+  const visible = el => el && el.getClientRects().length && !el.closest('[hidden],[inert],[aria-hidden=true]') && getComputedStyle(el).visibility !== 'hidden';
+  // 菜单在门户中打开时，输入区可能被标为 aria-hidden；仍须从原按钮取得菜单关联。
+  // 新版技能面板渲染为独立 region（data-testid=skill-panel-v2），触发按钮可能不带展开属性。
+  const skillPanel = [...document.querySelectorAll('[data-testid=skill-panel-v2]')].find(visible);
+  const opened = document.querySelector('[data-testid=general-agent-skill-button]:is([data-state=open],[aria-expanded=true])');
+  const comp = opened?.closest('[data-testid=chat_input]') || [...document.querySelectorAll('[data-testid=chat_input]')].find(visible);
+  const trigger = opened || comp?.querySelector('[data-testid=general-agent-skill-button]');
+  const label = el => (el?.innerText || el?.getAttribute('aria-label') || '').trim();
+  const pattern = kind === 'video' ? /^(创意视频|视频生成|生成视频|creative video|video generation|create video)/i : /^(创意图片|创意设计|图片生成|图像生成|生成图片|生成图像|创意图像|图片创作|图片设计|图像创作|create images?|generate images?|image generation|creative image)/i;
+  const menuOpen = trigger?.getAttribute('data-state') === 'open' || trigger?.getAttribute('aria-expanded') === 'true' || !!skillPanel;
+  const chip = [...document.querySelectorAll('[data-testid=skill_input_exit_button]')].find(visible);
+  const legacy = [...document.querySelectorAll('[data-testid^=skill_bar_button_]')].filter(visible).find(b =>
+    b.dataset.testid === (kind === 'video' ? 'skill_bar_button_17' : 'skill_bar_button_3') || pattern.test(label(b)));
+  const agentPresent = !!comp && !!visible(trigger);
+  // 仅检查已选技能。草稿、菜单项、推荐和上传文件名都可能包含同样的词。
+  const editor = comp?.querySelector('[contenteditable=true],textarea');
+  const placeholder = editor?.getAttribute('placeholder') || editor?.getAttribute('data-placeholder') || '';
+  const selected = agentPresent && !menuOpen && [...comp.querySelectorAll('button,[role=button],[data-testid*=skill],[class*=chip i],[class*=tag i],span')].some(n =>
+    visible(n) && n !== trigger && !trigger.contains(n) && !n.contains(editor) && !n.closest('[role=menu],[role=listbox],[contenteditable=true],[data-testid=attachment_area],[data-radix-popper-content-wrapper]') &&
+    label(n).length <= 18 && pattern.test(label(n)));
+  const chipActive = !!chip && pattern.test(label(chip));
+  const inline = [...(editor?.querySelectorAll('[contenteditable=false] button,[contenteditable=false][role=button]') || [])]
+    .filter(n => visible(n) && /^(创意视频|创意图片|创意设计|图片生成|图像生成|生成图片|生成图像|创意图像|图片创作|图片设计|图像创作|create images?|generate images?|creative video|creative image|image generation)$/i.test(label(n)));
+  const agentActive = agentPresent && !menuOpen && (inline.length ? inline.length === 1 && pattern.test(label(inline[0])) : selected || chipActive || pattern.test(placeholder));
+  const mode = comp?.querySelector('[data-testid=chat_input_action_mode]');
+  const active = chipActive || agentActive || (!agentPresent && visible(mode) && pattern.test(label(mode))) ||
+    (!agentPresent && (kind === 'video' ? /描述你想要的视频/ : /描述你想要的图片|描述你想生成的图片/).test(placeholder));
+  let target = legacy || trigger;
+  if (menuOpen) {
+    const popup = trigger ? document.getElementById(trigger.getAttribute('aria-controls') || '') : null;
+    const menus = [...(popup && visible(popup) ? [popup] : []), ...(skillPanel ? [skillPanel] : []), ...document.querySelectorAll('[role=menu],[data-radix-popper-content-wrapper],[role=listbox]')].filter(visible);
+    // 新版技能列表可渲染在独立浮层中，标签与说明分为不同节点，条目不一定是 menuitem。
+    const option = 'button,[role=button],[role=menuitem],[role=option],[data-radix-collection-item],[data-skill-panel-action=item]';
+    const choices = new Set();
+    // 新版技能列表在 chat_input 内部另行渲染，aria-controls 指向的外层菜单可能没有子项。
+    for (const root of [...menus, comp].filter(Boolean)) {
+      for (const el of root.querySelectorAll(option)) {
+        if (!visible(el) || el === trigger || el.contains(trigger) || trigger?.contains(el) || el.closest('aside,nav,header,[data-message-id],[data-testid=attachment_area],[contenteditable=true],[data-testid=chat_input_input]')) continue;
+        const text = label(el);
+        if (text.length > 120 || !text.split(/\n/).some(line => pattern.test(line.trim()))) continue;
+        if (el.disabled || el.getAttribute('aria-disabled') === 'true') continue;
+        choices.add(el);
       }
     }
-    return null;
-  };
-
-  const tryHd = async (): Promise<DoubaoGeneratedAsset | null> => {
-    const netCap = await readCapturedDoubaoNetwork(page);
-    const fromNet = await tryDownloadSharedList(netCap.shared);
-    if (fromNet) return fromNet;
-
-    const shared = await page.js<SharedDoubaoVideo | null>(captureLatestDoubaoVideoScript).catch(() => null);
-    if (shared) {
-      const fromFiber = await tryDownloadSharedList([shared]);
-      if (fromFiber) return fromFiber;
+    const items = [...choices].filter(el => ![...choices].some(child => child !== el && el.contains(child)));
+    // 新版技能面板会同时在“常用”和完整分组里重复渲染同一技能，按技能 ID 或标题去重后再判断是否唯一。
+    const distinct = new Map();
+    for (const el of items) {
+      const key = el.getAttribute('data-skill-panel-item-id') || (label(el).split(/\n/)[0] || '').trim();
+      if (!distinct.has(key)) distinct.set(key, el);
     }
-    return null;
-  };
-
-  // 1. 优先尝试从网络捕获与 React fiber 提取无水印原画 HD MP4（videoShare.ts）
-  const hdDirect = await tryHd();
-  if (hdDirect) return hdDirect;
-
-  // 2. 点击完成提示附近的视频预览卡片唤醒播放器后再提取无水印原画
-  const opened = await clickCompletedVideoCard(page, signal);
-  if (opened) {
-    const hdAfterClick = await tryHd();
-    if (hdAfterClick) return hdAfterClick;
+    target = distinct.size === 1 ? [...distinct.values()][0] : null;
   }
-
-  // 3. 扫描页面新出现的 <video> / 链接 / HTML / 网络捕获 URL
-  const netAfterClick = await readCapturedDoubaoNetwork(page);
-  const domUrls = await page
-    .js<string[]>(
-      `(() => {
-        const urls = [];
-        const push = (u) => {
-          if (!u || !/^https?:\\/\\//i.test(u)) return;
-          if (/\\.(?:png|jpe?g|webp|gif|svg|ico|css|js)(?:\\?|$)/i.test(u)) return;
-          if (!urls.includes(u)) urls.push(u);
-        };
-        for (const v of document.querySelectorAll('video')) {
-          const src = v.currentSrc || v.getAttribute('src') || v.querySelector('source')?.getAttribute('src') || '';
-          push(src);
-        }
-        for (const a of document.querySelectorAll('a[href]')) {
-          const href = a.getAttribute('href') || '';
-          if (/\\.(mp4|webm|mov)(\\?|$)/i.test(href)) push(href);
-        }
-        const html = document.documentElement.innerHTML || '';
-        for (const m of html.matchAll(/https?:\\\\?\\/\\\\?\\/[^\\s"'\\\\<>]+?(?:\\.(?:mp4|webm|mov)|\\/video\\/tos\\/[^\\s"'\\\\<>]+)(?:\\?[^\\s"'\\\\<>]*)?/gi)) {
-          const u = m[0].replace(/\\\\\\//g, '/').replace(/\\\\u0026/g, '&').replace(/&amp;/g, '&');
-          push(u);
-        }
-        return urls;
-      })()`,
-    )
-    .catch(() => []);
-
-  const allUrls = [...new Set([...domUrls, ...netAfterClick.urls])];
-  const freshUrls = allUrls.filter(u => !baselineVideoSrcs.has(u));
-  for (const targetUrl of [...freshUrls].reverse()) {
-    try {
-      const dl = await downloadMediaBytes(page, targetUrl, account, "video", signal);
-      return { mediaType: "video", type: "binary", data: dl.data, mimeType: dl.mimeType };
-    } catch (error) {
-      console.warn(`[Doubao:${account.label}] 候选视频流下载失败: ${error instanceof Error ? error.message : String(error)}`);
-    }
+  const state = { active: !!active, agentPresent, agentActive, legacyPresent: !!legacy, menuOpen, action: menuOpen ? 'item' : legacy ? 'legacy' : 'menu',
+    diag: { inputs: document.querySelectorAll('[data-testid=chat_input]').length, comp: !!comp, trigger: !!trigger, visible: visible(trigger), rect: target ? (() => { const q = target.getBoundingClientRect(); return [Math.round(q.left), Math.round(q.top), Math.round(q.width), Math.round(q.height)]; })() : null, inline: inline.length, chip: !!chip, editor: !!editor, hit: null, panel: !!skillPanel } };
+  if (active || !visible(target) || target.disabled || target.getAttribute('aria-disabled') === 'true') return state;
+  const r = target.getBoundingClientRect();
+  const x = Math.round(r.left + r.width / 2), y = Math.round(r.top + r.height / 2);
+  if (x < 0 || x >= innerWidth || y < 0 || y >= innerHeight) {
+    target.scrollIntoView({ block: 'nearest', inline: 'nearest', behavior: 'instant' });
+    state.diag.offscreen = true;
+    return state;
   }
+  const hit = document.elementFromPoint(x, y);
+  if (!hit || !target.contains(hit)) { state.diag.hit = hit ? hit.tagName + (hit.getAttribute('data-testid') || '') : null; return state; }
+  return { ...state, point: { x, y } };
+})`;
 
-  // 4. 终极兜底：点击视频卡片/播放器里的原生下载按钮，从 downloadDir 回收落盘视频
-  const nativeDl = await tryDownloadViaPageButton(page, downloadDir, signal);
-  if (nativeDl) return nativeDl;
-
-  return null;
+function readComposerSkillUi(page: MuseCdpClient, kind: "image" | "video" = "video") {
+  return page.js<{ active: boolean; agentPresent: boolean; agentActive: boolean; legacyPresent: boolean;
+    menuOpen: boolean; diag?: Record<string, unknown>; action: "menu" | "item" | "legacy"; point?: { x: number; y: number } }>(`${composerSkillState}(${JSON.stringify(kind)})`, { timeoutMs: 4000 });
 }
 
-function mapAbilityModel(model: string): string {
-  const v = model.trim().toLowerCase();
-  if (/seedance_v/i.test(v)) return model.trim();
-  // 豆包接口通道（ability_type 17）的模型枚举：2.5 Flash 与 2.5 分开，Mini 与 Fast 共用 fast 档。
-  if (/2\.5\s*flash/i.test(v)) return "seedance_v2.5_flash";
-  if (/2\.5/i.test(v)) return "seedance_v2.5";
-  if (/fast|mini/i.test(v)) return "seedance_v2.0_fast";
-  return "seedance_v2.0";
-}
-
-/** 生图模型在 /samantha 生图技能（content_type 2009）里使用的 model 字段。 */
-function mapImageSkillModel(model: string): string {
-  const v = model.trim().toLowerCase();
-  if (/5\.5/.test(v)) return "seedream-5.5";
-  if (/5\.0\s*pro/.test(v)) return "seedream-5.0-pro";
-  if (/5\.0\s*flash/.test(v)) return "seedream-5.0-flash";
-  if (/4\.5/.test(v)) return "seedream-4.5";
-  if (/4\.0/.test(v)) return "seedream-4.0";
-  if (/3\.0/.test(v)) return "seedream-3.0";
-  return "seedream-4.5";
-}
-
-async function runDoubaoVideoApiFallback(
-  page: MuseCdpClient,
-  account: DoubaoAccountRecord,
-  params: DoubaoGenerateVideoParams,
-  timeoutMs: number,
-  refs: MaterializedRef[] = [],
-  platform: DoubaoPlatform = "doubao",
-  downloadDir?: string,
-): Promise<DoubaoGeneratedAsset> {
-  await waitForPlatformReady(page, platform, platform === "doubao", 45000, params.signal);
-  const duration = Math.min(30, Math.max(4, Math.round(params.duration ?? 5)));
-  const ratio = params.ratio || "16:9";
-  const resolution = params.resolution?.trim().toLowerCase() || undefined;
-  const abilityParam = { model: mapAbilityModel(params.model), duration, ratio, ...(resolution ? { resolution } : {}) };
-
-  // 参考图/首尾帧需要先上传到豆包并作为附件消息随请求一起发送
-  let attachments: UploadedTosAttachment[] = [];
-  if (refs.length) {
-    params.onProgress?.({ stage: "submitting", percent: 15, message: `正在上传 ${refs.length} 张参考图…` });
-    attachments = await uploadDoubaoRefFilesToTos(page, refs, params.signal);
-  }
-
-  const resDesc = resolution ? `、分辨率 ${resolution.toUpperCase()}` : "";
-  const text = attachments.length
-    ? `生成视频：参考上传的 ${attachments.length} 张图片，${params.prompt.trim()}${params.extra ? `。${params.extra}` : ""}。请直接按比例 ${ratio}${resDesc}、时长 ${duration} 秒生成，不要询问确认，立即开始。`
-    : `生成视频：${params.prompt.trim()}${params.extra ? `。${params.extra}` : ""}。请直接按比例 ${ratio}${resDesc}、时长 ${duration} 秒生成，不要询问确认，立即开始。`;
-
-  const makePayload = (msgText: string, conversationId: string, withAbility: boolean, withAttachments: boolean) => {
-    const nowMs = Date.now();
-    return {
-      client_meta: {
-        local_conversation_id: conversationId ? "" : `local_${randomHex(16)}`,
-        conversation_id: conversationId,
-        bot_id: doubaoDefaultBotId,
-        last_section_id: "",
-        last_message_index: conversationId ? 0 : null,
-      },
-      messages: [
-        ...(withAttachments && attachments.length ? [buildDoubaoAttachmentMessage(attachments)] : []),
-        {
-          local_message_id: `${randomHex(16)}-${randomHex(16)}`,
-          content_block: [
-            {
-              block_type: 10000,
-              content: { text_block: { text: msgText, icon_url: "", icon_url_dark: "", summary: "" }, pc_event_block: "" },
-              block_id: `${randomHex(16)}-${randomHex(16)}`,
-              parent_id: "",
-              meta_info: [],
-              append_fields: [],
-              is_finish: true,
-              patch_type: 2,
-            },
-          ],
-          message_status: 0,
-        },
-      ],
-      option: {
-        send_message_scene: "",
-        create_time_ms: nowMs,
-        collect_id: "",
-        is_audio: false,
-        answer_with_suggest: false,
-        tts_switch: false,
-        need_deep_think: 0,
-        click_clear_context: false,
-        from_suggest: false,
-        is_regen: false,
-        is_replace: false,
-        is_from_click_option: false,
-        disable_sse_cache: false,
-        select_text_action: "",
-        is_select_text: false,
-        resend_for_regen: false,
-        scene_type: 0,
-        unique_key: `${randomHex(16)}-${randomHex(16)}`,
-        start_seq: 0,
-        need_create_conversation: !conversationId,
-        conversation_init_option: { need_ack_conversation: true },
-        regen_query_id: [],
-        edit_query_id: [],
-        regen_instruction: "",
-        no_replace_for_regen: false,
-        message_from: 0,
-        shared_app_name: "",
-        shared_app_id: "",
-        sse_recv_event_options: { support_chunk_delta: true },
-        is_ai_playground: false,
-        is_old_user: true,
-        recovery_option: { is_recovery: false, req_create_time_sec: Math.floor(nowMs / 1000), append_sse_event_scene: 0 },
-        message_storage_type: 0,
-      },
-      user_context: [],
-      ext: {
-        use_deep_think: "0",
-        fp: "",
-        sub_conv_firstmet_type: conversationId ? "0" : "1",
-        collection_id: "",
-        conversation_init_option: JSON.stringify({ need_ack_conversation: true }),
-        commerce_credit_config_enable: "0",
-        answer_with_suggest: "0",
-      },
-      ...(withAbility ? { chat_ability: { ability_type: 17, ability_param: JSON.stringify(abilityParam) } } : {}),
-    };
-  };
-
-  const extractMeta = (rawEvents: string[]) => {
-    let taskId = "";
-    let conversationId = "";
-    let fullText = "";
-    const videoUrls: string[] = [];
-
-    for (const raw of rawEvents) {
-      let ev: Record<string, unknown>;
-      try {
-        ev = JSON.parse(raw) as Record<string, unknown>;
-      } catch {
-        continue;
-      }
-      const nested = unwrapDoubaoEvent(ev.event_data);
-      const nestedCode = Number(nested?.error_code ?? nested?.code ?? nested?.err_code ?? 0);
-      if (nestedCode) {
-        if (doubaoRiskErrorCodes.includes(nestedCode)) {
-          throw new Error(`豆包触发人机验证（${nestedCode}），请在设置中点击过验证后重试`);
-        }
-        throw new Error(`豆包返回错误 ${nestedCode}：${String(nested?.error_msg ?? nested?.message ?? "未知错误")}`);
-      }
-      const msg = unwrapDoubaoEvent(unwrapDoubaoEvent(ev.event_data ?? ev)?.message ?? ev.event_data ?? ev);
-      if (!conversationId) {
-        const cid =
-          msg?.conversation_id
-          ?? (ev.ack_client_meta as Record<string, unknown> | undefined)?.conversation_id
-          ?? (ev.msg_finish_attr as Record<string, unknown> | undefined)?.conversation_id;
-        if (typeof cid === "string" && /^\d{6,}$/.test(cid)) conversationId = cid;
-      }
-      if (!taskId && msg) {
-        const fin = (msg.fin_reason ?? msg.finReason) as Record<string, unknown> | undefined;
-        const asyncTask = (fin?.async_task ?? fin?.asyncTask) as Record<string, unknown> | undefined;
-        const candidate =
-          asyncTask?.id ?? fin?.asyncTaskId ?? fin?.async_task_id ?? fin?.task_id ?? msg.task_id ?? msg.async_task_id;
-        if (candidate && String(candidate) !== "0" && String(candidate).length >= 6) taskId = String(candidate);
-      }
-      fullText += extractDoubaoEventText(ev);
-      for (const m of raw.match(/https?:\\?\/\\?\/[^\s"'\\]+/g) ?? []) {
-        const clean = m.replace(/\\\//g, "/").replace(/\\u0026/g, "&").replace(/&amp;/g, "&");
-        if (/(\.mp4|\.m3u8|\/video\/|bytevcloud|vlabvod|video_id=)/i.test(clean) && !/\.(png|jpe?g|webp|gif)(\?|$)/i.test(clean)) {
-          if (!videoUrls.includes(clean)) videoUrls.push(clean);
-        }
-      }
-    }
-    return { taskId, conversationId, fullText, videoUrls };
-  };
-
-  params.onProgress?.({ stage: "submitting", percent: 18, message: "正在提交豆包视频任务…" });
-  const submitEvents = await runDoubaoSignedStream(page, makePayload(text, "", true, true), doubaoCompletionPath, 120000, params.signal);
-  let info = extractMeta(submitEvents);
-  if (captchaTextPattern.test(info.fullText)) throw new Error("豆包要求人机验证，请在设置中过验证后重试");
-  if (quotaTextPattern.test(info.fullText)) throw new Error(`豆包视频生成额度不足：${info.fullText.slice(0, 80)}`);
-  if (rateLimitTextPattern.test(info.fullText)) throw new Error("豆包提示访问频繁，请稍后再试");
-
-  if (info.conversationId && confirmAskPattern.test(info.fullText) && !info.videoUrls.length) {
-    params.onProgress?.({ stage: "queued", percent: 28, message: "已自动确认参数，正在排队…" });
-    const confirmEvents = await runDoubaoSignedStream(
-      page,
-      makePayload("确认", info.conversationId, false, false),
-      doubaoCompletionPath,
-      120000,
-      params.signal,
-    );
-    const confirmed = extractMeta(confirmEvents);
-    if (quotaTextPattern.test(confirmed.fullText)) throw new Error("豆包账号视频生成额度不足");
-    info = {
-      taskId: confirmed.taskId || info.taskId,
-      conversationId: info.conversationId,
-      fullText: confirmed.fullText || info.fullText,
-      videoUrls: [...info.videoUrls, ...confirmed.videoUrls],
-    };
-  }
-
-  if (info.videoUrls.length) {
-    params.onProgress?.({ stage: "downloading", percent: 94, exact: true, message: "正在下载生成的视频…" });
-    const dl = await downloadMediaBytes(page, info.videoUrls[0]!, account, "video", params.signal);
-    return { mediaType: "video", type: "binary", data: dl.data, mimeType: dl.mimeType };
-  }
-
-  params.onProgress?.({ stage: "generating", message: "豆包视频生成中" });
-  // 与页面通道一致：配置超时只作为下限，至少等 45 分钟（上限 90 分钟）；
-  // 豆包没有明确返回失败提示之前不判定为失败
-  const apiSubmittedAt = Date.now();
-  const apiDeadline = apiSubmittedAt + Math.min(Math.max(timeoutMs, 45 * 60 * 1000), Math.max(timeoutMs, 90 * 60 * 1000));
-  if (info.taskId) {
-    while (Date.now() < apiDeadline) {
-      params.signal?.throwIfAborted();
-      await sleep(5000, params.signal);
-      const pollBody: Record<string, unknown> = { task_id: info.taskId, event_id: 0 };
-      if (info.conversationId) {
-        pollBody.client_meta = {
-          local_conversation_id: "",
-          conversation_id: info.conversationId,
-          bot_id: doubaoDefaultBotId,
-          last_section_id: "",
-          last_message_index: 0,
-        };
-      }
-      const pollEvents = await runDoubaoSignedStream(page, pollBody, doubaoAsyncStreamPath, 60000, params.signal).catch(() => []);
-      const polled = extractMeta(pollEvents);
-      if (polled.videoUrls.length) {
-        params.onProgress?.({ stage: "downloading", percent: 94, exact: true, message: "正在下载生成的视频…" });
-        const dl = await downloadMediaBytes(page, polled.videoUrls[0]!, account, "video", params.signal);
-        return { mediaType: "video", type: "binary", data: dl.data, mimeType: dl.mimeType };
-      }
-    }
-  } else if (info.conversationId) {
-    // 跳转到对应会话页等待视频出现并抽取无水印原画
-    await navigateWithRetry(page, `https://www.doubao.com/chat/${info.conversationId}`, params.signal);
-    await installDoubaoVideoNetworkCapture(page);
-    const emptyBaseline = new Set<string>();
-    while (Date.now() < apiDeadline) {
-      params.signal?.throwIfAborted();
-      await sleep(4000, params.signal);
-
-      const status = await checkPageStatus(page, platform).catch(() => null);
-      if (status?.hasCaptcha) throw new Error("豆包视频生成触发人机验证，请在「设置 → 豆包 / Dola 账号」点击过验证后重试");
-      if (status?.hasLoginDialog) throw new Error("豆包账号会话已失效，请重新登录");
-
-      const asset = await extractVideoFromCurrentPage(page, account, emptyBaseline, "", params.signal, downloadDir);
-      if (asset) return asset;
-
-      const pageCheck = await page
-        .js<{ latestText: string }>(
-          `(() => {
-            const msgs = [...document.querySelectorAll('[data-testid="receive_message"],[data-message-role=assistant],[class*="message-assistant"]')];
-            const latestText = msgs.map(m => (m.innerText || '').trim()).filter(Boolean).join('\\n');
-            return { latestText };
-          })()`,
-        )
-        .catch(() => ({ latestText: "" }));
-
-      const combinedText = [info.fullText, pageCheck.latestText].filter(Boolean).join("\n");
-      if (quotaTextPattern.test(combinedText) && !isVideoCompletedText(combinedText)) {
-        throw new Error(`豆包视频生成额度不足：${(pageCheck.latestText || info.fullText).slice(0, 80)}`);
-      }
-      if (captchaTextPattern.test(combinedText)) {
-        throw new Error("豆包要求完成人机验证，请在设置中过验证后重试");
-      }
-      if (/视频生成失败|生成失败|无法生成视频|不能生成视频/.test(combinedText) && !isVideoCompletedText(combinedText)) {
-        throw new Error(`豆包视频生成失败：${(pageCheck.latestText || info.fullText).slice(0, 100)}`);
-      }
-    }
-  }
-
-  // 走到截止时间仍未取回视频，但豆包从未返回失败提示：这不是「生成失败」
-  const apiWaitedMinutes = Math.max(1, Math.round((Date.now() - apiSubmittedAt) / 60000));
-  throw doubaoPendingError(
-    "DOUBAO_STILL_GENERATING",
-    `豆包仍在生成中，未返回失败提示（已等待 ${apiWaitedMinutes} 分钟）。任务未失败，请稍后到豆包账号查看结果，请勿重复提交。`,
-  );
-}
-
-async function runDoubaoVideoOnPage(
-  page: MuseCdpClient,
-  account: DoubaoAccountRecord,
-  params: DoubaoGenerateVideoParams,
-  refs: MaterializedRef[],
-  timeoutMs: number,
-  downloadDir?: string,
-): Promise<DoubaoGeneratedAsset> {
-  params.onProgress?.({ stage: "submitting", percent: 12, message: "正在连接豆包页面…" });
-  // 必须等待页面完全水合（bdms 与技能栏配置就绪），否则过早点击「视频生成」不会挂载模型与画幅参数按钮
-  await waitForPlatformReady(page, account.platform, true, 60000, params.signal);
-  await waitForDoubaoSessionWarm(page, params.signal, 25000);
-
-  // 清空任何残留的草稿与附件卡片
-  await page
-    .js(
-      `(() => {
-        try {
-          document.querySelectorAll('[data-testid=attachment-delete-btn]').forEach(b => { try { b.click(); } catch {} });
-          document.querySelectorAll('[contenteditable=true],textarea').forEach(el => {
-            try {
-              if (el.tagName === 'TEXTAREA') el.value = '';
-              else { el.innerHTML = ''; el.textContent = ''; }
-              el.dispatchEvent(new Event('input', { bubbles: true }));
-            } catch {}
-          });
-        } catch {}
-        return true;
-      })()`,
-    )
-    .catch(() => {});
-
-  const requestedDuration = Math.min(30, Math.max(4, Math.round(params.duration ?? 5)));
-  const requestedModel = params.model || "Seedance 2.0";
-  // Seedance 2.5 / 2.5 Flash 支持 10–30 秒，会员模型只派给 VIP 账号且不自动降级。
-  const preferredModel = requestedModel;
-  const ratio = params.ratio || "16:9";
-  const resolution = params.resolution?.trim().toLowerCase() || undefined;
-
-  params.onProgress?.({ stage: "submitting", percent: 16, message: "正在进入视频生成模式…" });
-  let entered = await enterDoubaoVideoMode(page, params.signal);
-  if (!entered) {
-    // 重新打开干净新对话再试一次进入视频模式
-    await navigateWithRetry(page, `https://www.doubao.com/chat/?_fresh=${Date.now()}`, params.signal).catch(() => {});
-    await waitForPlatformReady(page, account.platform, true, 45000, params.signal);
-    await waitForDoubaoSessionWarm(page, params.signal, 18000);
-    entered = await enterDoubaoVideoMode(page, params.signal);
-  }
-  if (!entered) {
-    console.log(`[Doubao:${account.label}] 未进入页面视频技能栏，改用接口通道提交 (model=${preferredModel})`);
-    params.onProgress?.({ stage: "submitting", percent: 20, message: "页面技能栏不可用，改用豆包接口通道提交…" });
-    return runDoubaoVideoApiFallback(page, account, { ...params, model: preferredModel }, timeoutMs, refs, "doubao", downloadDir);
-  }
-  await sleep(600, params.signal);
-
-  // 先配置模型、比例、分辨率与时长，再上传参考图（避免弹层与 Escape 清空已上传附件）
-  params.onProgress?.({ stage: "submitting", percent: 20, message: "正在配置视频模型、分辨率与时长参数…" });
-  const actualModel = await trySelectDoubaoVideoModel(page, preferredModel, account, params.signal);
-  // 切换模型（特别是切到 Seedance 2.5）后，页面会异步刷新时长范围与清晰度选项，稍候再配置参数
-  await sleep(500, params.signal);
-  await trySelectDoubaoVideoRatioAndDuration(page, ratio, requestedDuration, resolution, params.signal).catch(() => {});
-  const composerAfterConfig = await readDoubaoComposerState(page);
-  console.log(
-    `[Doubao:${account.label}] 视频参数已配置: req=${requestedModel}/${ratio}/${resolution ?? "auto"}/${requestedDuration}s actual=${actualModel} ui=${JSON.stringify(composerAfterConfig)}`,
-  );
-
-  if (refs.length > 0) {
-    params.onProgress?.({ stage: "submitting", percent: 24, message: `正在上传 ${refs.length} 张参考图…` });
-    await attachFilesToComposer(page, refs, params.signal);
-  }
-
-  // 在发送前安装网络层拦截器，捕获后端下发的异步视频任务信号与无水印流地址
-  await installDoubaoVideoNetworkCapture(page);
-
-  const baselineVideos = new Set(
-    await page
-      .js<string[]>(
-        `[...document.querySelectorAll('video')].map(v => v.currentSrc || v.getAttribute('src') || '').filter(Boolean)`,
-      )
-      .catch(() => []),
-  );
-  const baselineShared = await page.js<SharedDoubaoVideo | null>(captureLatestDoubaoVideoScript).catch(() => null);
-  const baselineVid = baselineShared?.vid || "";
-
-  const fullPrompt = formatDoubaoVideoPrompt(
-    params.prompt,
-    ratio,
-    requestedDuration,
-    actualModel,
-    refs.length > 0,
-    params.extra,
-    resolution,
-  );
-
-  const beforeSnap = await page
-    .js<PageReplySnapshot>(pageReplySnapshotScript)
-    .catch((): PageReplySnapshot => ({ url: "", messages: [] }));
-  let replyBaseline = createPageReplyBaseline(beforeSnap, fullPrompt);
-
-  params.onProgress?.({ stage: "submitting", percent: 28, message: "正在提交视频生成提示词…" });
-  await typeAndSendInComposer(page, fullPrompt, params.signal, params.attemptState);
-
-  // 确认本次用户消息确实出现在聊天记录中
-  for (let confirmIdx = 0; confirmIdx < 60; confirmIdx++) {
-    params.signal?.throwIfAborted();
-    const snap = await page
-      .js<PageReplySnapshot>(pageReplySnapshotScript)
-      .catch((): PageReplySnapshot => ({ url: "", messages: [] }));
-    const next = collectPageReplies(replyBaseline, snap);
-    if (next.baseline.anchorId) {
-      replyBaseline = { ...replyBaseline, anchorId: next.baseline.anchorId };
-      break;
-    }
-    await sleep(450, params.signal);
-  }
-
-  console.log(`[Doubao:${account.label}] 视频提示词已发送 (refs=${refs.length}, len=${fullPrompt.length})`);
-  params.onProgress?.({ stage: "queued", percent: 30, message: "已提交到豆包，正在排队…" });
-
-  const sentAt = Date.now();
-  // 只要豆包没有明确返回失败提示就继续等待：视频生成本来就可能很慢（豆包自报 20 分钟以上），
-  // 因此配置里的超时只作为下限——至少等 45 分钟，并可被豆包自己给出的「预计等待 N 分钟」继续延长
-  const hardCapMs = Math.max(timeoutMs, 90 * 60 * 1000);
-  const hardDeadline = sentAt + hardCapMs;
-  let deadline = sentAt + Math.min(Math.max(timeoutMs, 45 * 60 * 1000), hardCapMs);
-  let exceededConfiguredTimeout = false;
-  let etaMs = 0;
-  let autoConfirmCount = 0;
-  let lastAutoConfirmText = "";
-  let lastExtractAt = 0;
-  let completedDetectedAt = 0;
-  let sawAnySignal = false;
-  let latestAssistantText = "";
-  let lastLogAt = 0;
-  const explicitRefusalPattern = /视频生成失败|生成失败|无法生成视频|不能生成视频|暂不支持生成|涉及违规|不符合.*(?:规范|要求)|违反.*(?:规定|政策)/;
-
+async function trySelectComposerSkill(page: MuseCdpClient, kind: "image" | "video", signal?: AbortSignal): Promise<boolean> {
+  const deadline = Date.now() + 7000;
+  let lastAction = "";
+  let retryAt = 0;
+  let selections = 0;
+  let openings = 0;
+  let menuSeen = false;
+  let lastDiag: unknown = null;
   while (Date.now() < deadline) {
-    params.signal?.throwIfAborted();
-    await sleep(3000, params.signal);
-
-    const status = await checkPageStatus(page, "doubao").catch(() => null);
-    if (status?.hasCaptcha) {
-      throw new Error("豆包视频生成触发人机验证，请在「设置 → 豆包 / Dola 账号」点击过验证后重试");
+    signal?.throwIfAborted();
+    const ui = await readComposerSkillUi(page, kind);
+    menuSeen ||= ui.menuOpen;
+    lastDiag = ui.diag ?? lastDiag;
+    if (ui.active) return true;
+    // 新版工作台首页既无经典 skill_bar_button 也无 general-agent-skill-button，直接返回 false 让调用方秒切 AI 创作页。
+    if (!ui.legacyPresent && !ui.agentPresent && !ui.menuOpen) {
+      const hasWorkbench = await page.js<boolean>(`Boolean(document.querySelector('[data-testid=work-home-scene-suggestions]') && document.querySelector('[data-testid=skill-item-create_action_node_task]'))`, { timeoutMs: 2000 }).catch(() => false);
+      if (hasWorkbench) return false;
     }
-    if (status?.hasLoginDialog) {
-      throw new Error("豆包账号会话已失效，请重新登录");
-    }
-
-    const snap = await page
-      .js<PageReplySnapshot>(pageReplySnapshotScript)
-      .catch((): PageReplySnapshot => ({ url: "", messages: [] }));
-    const collected = collectPageReplies(replyBaseline, snap);
-    replyBaseline = collected.baseline;
-    if (collected.latestText && collected.latestText !== latestAssistantText) {
-      latestAssistantText = collected.latestText;
-    }
-    const allReplyText = collected.allAssistantText || latestAssistantText;
-    if (allReplyText || latestAssistantText) sawAnySignal = true;
-    if (!exceededConfiguredTimeout && Date.now() - sentAt > timeoutMs) {
-      exceededConfiguredTimeout = true;
-      console.log(`[Doubao:${account.label}] 已超过配置的视频超时（${Math.round(timeoutMs / 60000)} 分钟），豆包未返回失败提示，继续等待`);
-    }
-
-    // 豆包自己给出的「预计等待 N 分钟」具有权威性：延长等待时间，绝不在它承诺的时间之前判定失败
-    const etaNow = parseDoubaoEtaMs(allReplyText);
-    if (etaNow > etaMs) {
-      etaMs = etaNow;
-      const extended = sentAt + etaMs + 10 * 60 * 1000;
-      if (extended > deadline) {
-        deadline = Math.min(extended, hardDeadline);
-        console.log(`[Doubao:${account.label}] 豆包预计等待 ${Math.round(etaMs / 60000)} 分钟，已延长等待截止时间`);
-      }
-    }
-
-    const mediaState = await page
-      .js<{ hasNewVideo: boolean; domPercent: number | null; queuedHint: boolean; hasStopBtn: boolean; hasProgressWidget: boolean }>(
-        `(() => {
-          // 只认「本次用户消息之后」的助手消息区域，杜绝历史会话的视频/进度条被当成本次结果
-          const msgNodes = [...document.querySelectorAll('[data-testid="send_message"],[data-testid="receive_message"],[data-message-id],[data-message-role]')];
-          let lastUserIndex = -1;
-          msgNodes.forEach((node, index) => {
-            const testid = node.getAttribute('data-testid') || '';
-            const role = node.getAttribute('data-message-role') || '';
-            if (testid === 'send_message' || role === 'user' || /user/i.test(String(node.className || ''))) lastUserIndex = index;
-          });
-          const scopedRoots = lastUserIndex >= 0 ? msgNodes.slice(lastUserIndex + 1) : [];
-          const inScope = (node) => (lastUserIndex < 0 ? true : scopedRoots.some(root => root === node || root.contains(node)));
-
-          let domPercent = null;
-          // 排除用户消息与附件区里的上传圆环（如 .semi-progress-circle aria-valuenow="0"），避免误判为视频进度条
-          const bars = [...document.querySelectorAll('[role="progressbar"][aria-valuenow]')].filter(b => {
-            if (!inScope(b)) return false;
-            if (b.closest('[data-testid=send_message],[data-message-role=user],[data-testid=attachment_area],[data-testid=attachment-image-card]')) return false;
-            const val = Number(b.getAttribute('aria-valuenow'));
-            if (!Number.isFinite(val) || val < 0 || val > 100) return false;
-            if (val === 0 && /semi-progress-circle/i.test(String(b.className || ''))) return false;
-            return true;
-          });
-          const bar = bars[bars.length - 1] || null;
-          if (bar) {
-            const val = Number(bar.getAttribute('aria-valuenow'));
-            if (Number.isFinite(val) && val > 0 && val <= 100) domPercent = Math.round(val);
-          }
-          const bodyHint = ${JSON.stringify(latestAssistantText)};
-          if (domPercent === null && bodyHint) {
-            const pctMatches = [...bodyHint.matchAll(/(\\d{1,3})\\s*%/g)].map(m => Number(m[1])).filter(n => n > 0 && n <= 100);
-            if (pctMatches.length) domPercent = pctMatches[pctMatches.length - 1];
-          }
-          const queuedHint = /排队中|正在排队|队列中|等待排队|预计等待|等待生成|in queue|queued/i.test(bodyHint);
-          const baseline = ${JSON.stringify([...baselineVideos])};
-          const isFreshVideo = (v) => {
-            if (v.closest('[data-testid=attachment_area],[data-testid=attachment-image-card],[data-testid=chat_input],form')) return false;
-            const src = v.currentSrc || v.getAttribute('src') || v.querySelector('source')?.getAttribute('src') || '';
-            return Boolean(src && /^https?:\\/\\//i.test(src) && !baseline.includes(src));
-          };
-          const hasNewVideo = lastUserIndex >= 0
-            ? scopedRoots.flatMap(root => [...root.querySelectorAll('video')]).some(isFreshVideo)
-            : false;
-          const vis = n => { try { const r = n.getBoundingClientRect(); return r.width > 0 && r.height > 0; } catch { return false; } };
-          const hasStopBtn = Boolean([...document.querySelectorAll('[data-testid*="stop"],button,[role=button]')].find(n => vis(n) && /停止生成|stop generating/i.test((n.innerText || n.getAttribute('aria-label') || '').trim())));
-          const progressSelector = '[class*="video-generating"],[class*="video_generating"],[data-testid*="video_card"],[data-testid*="video-card"],[class*="creation-card"],[class*="creation_card"],[data-testid*="creation"]';
-          const hasProgressWidget = Boolean(
-            (bar && domPercent !== null && domPercent > 0)
-            || (lastUserIndex >= 0 ? scopedRoots.some(root => root.querySelector(progressSelector)) : false),
-          );
-          return { hasNewVideo, domPercent, queuedHint, hasStopBtn, hasProgressWidget };
-        })()`,
-      )
-      .catch(() => ({ hasNewVideo: false, domPercent: null, queuedHint: false, hasStopBtn: false, hasProgressWidget: false }));
-
-    // 主动探测网络捕获与 React fiber 中的视频对象（新版豆包完成卡片默认不挂载 <video>，但 fiber/SSE 已有 vid + fallback_api / video_list）
-    // 只采信「本次提交之后」捕获到的地址与任务信号，避免历史会话视频被误判为本次结果
-    const netCap = await readCapturedDoubaoNetwork(page, sentAt);
-    if (netCap.hasTaskFresh) sawAnySignal = true;
-    const latestShared = await page.js<SharedDoubaoVideo | null>(captureLatestDoubaoVideoScript).catch(() => null);
-    const hasNetVideo = netCap.shared.some(item => (!baselineVid || item.vid !== baselineVid) && Boolean(item.model?.fallback_api || item.model?.video_list))
-      || netCap.urls.some(u => !baselineVideos.has(u));
-    // fiber 扫描是整页级的，只能作为辅助证据：必须同时存在本次提交之后的任务信号
-    const hasFiberVideo = Boolean(
-      latestShared
-      && (!baselineVid || !latestShared.vid || latestShared.vid !== baselineVid)
-      && (latestShared.model?.fallback_api || latestShared.model?.video_list || latestShared.directUrls?.length),
-    ) && netCap.hasTaskFresh;
-    const hasNewSharedVid = hasNetVideo || hasFiberVideo;
-    const completedByText = Boolean(allReplyText && isVideoCompletedText(allReplyText));
-
-    if (Date.now() - lastLogAt >= 20000) {
-      lastLogAt = Date.now();
-      console.log(
-        `[Doubao:${account.label}] 等待视频: hasVideo=${mediaState.hasNewVideo} hasShared=${hasNewSharedVid} netTask=${netCap.hasTask} pct=${mediaState.domPercent} stop=${mediaState.hasStopBtn} reply=${JSON.stringify(latestAssistantText.slice(0, 120))}`,
-      );
-    }
-
-    if (allReplyText && quotaTextPattern.test(allReplyText) && !completedByText && !hasNewSharedVid) {
-      throw new Error(`豆包账号视频额度不足：${latestAssistantText.slice(0, 80)}`);
-    }
-    if (allReplyText && captchaTextPattern.test(allReplyText)) {
-      throw new Error(`豆包要求完成人机验证：${latestAssistantText.slice(0, 80)}`);
-    }
-    if (allReplyText && rateLimitTextPattern.test(allReplyText) && !mediaState.hasNewVideo && !hasNewSharedVid && !completedByText) {
-      throw new Error(`豆包提示访问频繁：${latestAssistantText.slice(0, 80)}`);
-    }
-    if (explicitRefusalPattern.test(latestAssistantText) && !completedByText && !hasNewSharedVid) {
-      throw new Error(`豆包视频生成失败：${latestAssistantText.slice(0, 100)}`);
-    }
-
-    if (
-      autoConfirmCount < 2
-      && latestAssistantText
-      && latestAssistantText !== lastAutoConfirmText
-      && confirmAskPattern.test(latestAssistantText)
-      && !mediaState.hasNewVideo
-      && !hasNewSharedVid
-      && !completedByText
-    ) {
-      autoConfirmCount += 1;
-      lastAutoConfirmText = latestAssistantText;
-      params.onProgress?.({ stage: "queued", percent: 34, message: "已自动确认参数，等待开始渲染…" });
-      // 优先点击消息气泡内嵌的确认按钮，避免纯文本回复掉出视频技能
-      const clickedInlineConfirm = await page
-        .js<boolean>(
-          `(() => {
-            const vis = n => { try { const r = n.getBoundingClientRect(); return r.width > 0 && r.height > 0; } catch { return false; } };
-            const msgs = [...document.querySelectorAll('[data-testid="receive_message"],[data-message-id]')];
-            const lastMsg = msgs[msgs.length - 1];
-            if (!lastMsg) return false;
-            const btn = [...lastMsg.querySelectorAll('button,[role=button]')].find(b => vis(b) && /^(确认|确认生成|开始生成|立即生成)$/i.test((b.innerText || '').trim()));
-            if (!btn) return false;
-            btn.click();
-            return true;
-          })()`,
-        )
-        .catch(() => false);
-      if (!clickedInlineConfirm) {
-        const confirmReply = `确认，请按 ${ratio}${resolution ? `、${resolution.toUpperCase()}` : ""}、${requestedDuration}秒 直接开始生成视频。`;
-        await typeAndSendInComposer(page, confirmReply, params.signal).catch(() => {});
-      }
-      console.log(`[Doubao:${account.label}] 已自动确认视频参数 (count=${autoConfirmCount}, inlineBtn=${clickedInlineConfirm})`);
+    if (!ui.point || (Date.now() < retryAt && !(lastAction === "menu" && ui.action === "item"))) {
+      await sleep(150, signal);
       continue;
     }
-
-    if (mediaState.hasNewVideo || hasNewSharedVid || completedByText) {
-      const now = Date.now();
-      if (completedByText && !completedDetectedAt) completedDetectedAt = now;
-      // 关键：提取失败不再判定为「生成失败」。豆包没有返回失败提示时必须继续等待。
-      if (now - lastExtractAt >= 12000) {
-        lastExtractAt = now;
-        params.onProgress?.({ stage: "downloading", percent: 95, exact: true, message: "正在解析无水印原画视频…" });
-        const asset = await extractVideoFromCurrentPage(page, account, baselineVideos, baselineVid, params.signal, downloadDir);
-        if (asset) {
-          console.log(`[Doubao:${account.label}] 视频下载完成 (${(asset.data.byteLength / 1024 / 1024).toFixed(2)} MB, ${asset.mimeType})`);
-          return asset;
-        }
-      }
-      // 豆包已明确说完成、且长时间确实取不到流：属于「已完成但未能下载」，仍不是生成失败
-      const stillRendering = mediaState.hasStopBtn || (mediaState.domPercent !== null && mediaState.domPercent > 0 && mediaState.domPercent < 100);
-      if (completedByText && !stillRendering && completedDetectedAt && now - completedDetectedAt > 8 * 60 * 1000) {
-        throw doubaoPendingError(
-          "DOUBAO_COMPLETED_UNDOWNLOADABLE",
-          "豆包已提示视频生成完成，但暂时未能解析到可下载的视频流（豆包未返回失败提示）。请稍后到豆包账号查看并下载，或稍后重试。",
-        );
-      }
-      continue;
-    }
-
-    // 不再设置「提交后 N 秒无响应就报失败」的假死保护：
-    // 发送已被真实网络请求确认，豆包没返回失败提示之前一律继续等待。
-
-    // 关键修复：豆包在视频生成前常先回复一段确认/受理文字，再在后台异步渲染数分钟；
-    // 绝不再因为先回复了文字就提前判定失败，而是持续等待直到视频产出或超时。
-    const etaHint = etaMs ? `（豆包预计约 ${Math.round(etaMs / 60000)} 分钟）` : "";
-    if (mediaState.queuedHint) {
-      params.onProgress?.({ stage: "queued", message: `豆包视频正在排队/渲染中${etaHint}…` });
-    } else if (mediaState.domPercent !== null && mediaState.domPercent > 0) {
-      params.onProgress?.({ stage: "generating", percent: Math.min(95, mediaState.domPercent), exact: true, message: "豆包视频生成中" });
-    } else if (latestAssistantText || autoConfirmCount > 0 || netCap.hasTask) {
-      params.onProgress?.({ stage: "generating", message: `豆包视频生成中${etaHint}` });
-    }
+    const { x, y } = ui.point;
+    if (ui.action === "menu" ? ++openings > 3 : ++selections > 2) break;
+    await clickCdpPoint(page, { x, y }, signal);
+    lastAction = ui.action;
+    retryAt = Date.now() + 1800;
+    await sleep(150, signal);
   }
-
-  // 走到截止时间仍未取回视频，但豆包从未返回失败提示：这不是「生成失败」，不能标记账号异常或换号重提
-  const waitedMinutes = Math.max(1, Math.round((Date.now() - sentAt) / 60000));
-  if (!sawAnySignal) {
-    throw doubaoPendingError(
-      "DOUBAO_NO_RESPONSE",
-      `豆包已接收任务，但页面长时间没有任何回应（已等待 ${waitedMinutes} 分钟），且未返回失败提示。请到豆包账号核对任务状态后决定是否重试。`,
-    );
-  }
-  throw doubaoPendingError(
-    "DOUBAO_STILL_GENERATING",
-    `豆包仍在生成中，未返回失败提示（已等待 ${waitedMinutes} 分钟${etaMs ? `，豆包预计约 ${Math.round(etaMs / 60000)} 分钟` : ""}）。任务未失败，请稍后到豆包账号查看结果，请勿重复提交。`,
-  );
+  const pageInfo = await page.js<Record<string, unknown>>(`(() => {
+    const vis = n => { try { return n.getClientRects().length > 0 && getComputedStyle(n).visibility !== 'hidden'; } catch { return false; } };
+    const editors = [...document.querySelectorAll('[contenteditable=true],textarea,[role=textbox]')];
+    return { ready: document.readyState, editors: editors.length, visibleEditors: editors.filter(vis).length,
+      chatInputs: document.querySelectorAll('[data-testid=chat_input]').length, skills: document.querySelectorAll('[data-testid=general-agent-skill-button]').length,
+      ids: [...new Set([...document.querySelectorAll('[data-testid]')].filter(vis).map(n => n.getAttribute('data-testid')))].filter(x => /chat|input|composer|skill|upload/i.test(x)).slice(0, 24),
+      dialogs: [...document.querySelectorAll('[role=dialog],[aria-modal=true]')].filter(vis).length };
+  })()`).catch(() => null);
+  console.warn("[生成模式]", kind, selections ? "selectionUnconfirmed" : menuSeen ? "itemMissing" : openings ? "menuClosed" : "triggerMissing", JSON.stringify(lastDiag), JSON.stringify(pageInfo));
+  return false;
 }
 
-// ========================= Dola (dola.com) Automation =========================
-
-async function trySelectDolaSkill(page: MuseCdpClient, kind: "image" | "video", signal?: AbortSignal): Promise<boolean> {
-  // 硬超时：技能栏迟迟不出现时不能无限等待，否则整条任务会一直挂在
-  // 「正在进入视频生成模式…」，前端进度条也停住。
-  const hardDeadline = Date.now() + 25000;
-
-  // 新版页面的技能栏只在编辑器激活后渲染（内部会先把视口压到可容纳 composer）
-  await activateComposer(page, signal, 12000).catch(() => false);
-
-  const pattern =
-    kind === "video"
-      ? "video\\s*generation|create\\s*video|视频生成|生成视频"
-      : "image\\s*generation|create\\s*image|图像生成|图片生成|生成图片";
-  const wantedChip = kind === "video" ? /视频生成|video/i : /图片生成|图像生成|image/i;
-
-  for (let attempt = 0; attempt < 4; attempt++) {
-    signal?.throwIfAborted();
-    if (Date.now() > hardDeadline) return false;
-    // 直接以 chip 文本判断当前模式：比 readDoubaoComposerState 更可靠
-    // （后者依赖 chip 附近按钮的「模型/比例」文本，Dola 页面可能取不到）
-    const chipNow = await page
-      .js<string>(
-        `(() => {
-          const visible = n => { try { const r = n.getBoundingClientRect(); return r.width > 0 && r.height > 0; } catch { return false; } };
-          const chip = [...document.querySelectorAll('[data-testid=skill_input_exit_button]')].find(visible);
-          return chip ? (chip.innerText || '').replace(/\\s+/g, ' ').trim() : '';
-        })()`,
-      )
-      .catch(() => "");
-    if (wantedChip.test(chipNow)) return true;
-
-    const pt = await page
-      .js<{ x: number; y: number } | null>(
-        `(() => {
-          const re = new RegExp(${JSON.stringify(pattern)}, 'i');
-          const visible = n => { try { const r = n.getBoundingClientRect(); return r.width > 0 && r.height > 0; } catch { return false; } };
-          const norm = s => (s || '').replace(/\\s+/g, ' ').trim();
-          // 优先精确的技能栏按钮（skill_bar_button_3 = 图片生成 / _17 = 视频生成）
-          const wantedId = ${kind === "video" ? "'skill_bar_button_17'" : "'skill_bar_button_3'"};
-          const exact = [...document.querySelectorAll('[data-testid=' + wantedId + ']')].find(visible);
-          const byText = [...document.querySelectorAll('[data-testid^=skill_bar_button_]')]
-            .filter(visible).find(n => re.test(norm(n.innerText)));
-          const btn = exact || byText;
-          if (!btn) return null;
-          // 技能栏贴在 fixed composer 底部，常落在视口外；先滚动到视口中央再取坐标，
-          // 否则 CDP 鼠标事件会被丢弃，点不动技能按钮。
-          try { btn.scrollIntoView({ block: 'center', inline: 'center', behavior: 'instant' }); } catch {}
-          const r = btn.getBoundingClientRect();
-          return { x: Math.round(r.left + r.width / 2), y: Math.round(r.top + r.height / 2) };
-        })()`,
-      )
-      .catch(() => null);
-    if (!pt) {
-      await activateComposer(page, signal).catch(() => false);
-      await sleep(500, signal);
-      continue;
+// 首次生成和复查共用同一组候选。只重试下载，已成功的卡片不再点击，未出图时继续等待。
+function collectDolaImages(
+  page: MuseCdpClient, downloadDir: string, request: Pick<DoubaoImageReceipt, "count" | "ratio" | "size" | "referenceImages" | "referenceHashes">,
+  signal?: AbortSignal, onProgress?: (progress: ProviderProgress) => void,
+) {
+  const hashes = new Set<string>(request.referenceHashes);
+  const assets = new Map<string, DoubaoGeneratedAsset>();
+  const attempts = new Map<string, { count: number; next: number }>();
+  let lastReason = "原图下载未完成";
+  return async (replies: PageReplyMessage[]) => {
+    const candidates = replies.flatMap(reply => {
+      if (quotaTextPattern.test(reply.text)) {
+        console.warn("[Dola] 图片额度", reply.text.match(/预计.{0,48}恢复/)?.[0] ?? "quota");
+        throw new Error("Dola 账号图片额度不足");
+      }
+      if (rateLimitTextPattern.test(reply.text)) throw new Error("Dola 提示访问频繁，请稍后再试");
+      if (captchaTextPattern.test(reply.text)) throw new Error("Dola 要求人工验证");
+      if (!reply.downloads && dolaRefusalPattern.test(reply.text)) throw Object.assign(new Error("Dola 拒绝生成该图片，请修改提示词或参数后重试"), { code: "MEDIA_TASK_FAILED" });
+      if (!reply.downloads && dolaReferenceRequiredPattern.test(reply.text)) throw Object.assign(new Error("Dola 提示该请求需要参考图，请添加参考图后重试"), { code: "MEDIA_TASK_FAILED" });
+      return Array.from({ length: reply.downloads ?? 0 }, (_, index) => ({ id: reply.id, index, key: `${reply.id}:${index}` }));
+    });
+    for (const { id, index, key } of candidates) {
+      const prior = attempts.get(key);
+      if (assets.has(key) || (prior && (prior.count >= 2 || Date.now() < prior.next))) continue;
+      signal?.throwIfAborted();
+      onProgress?.({ stage: "downloading", step: "original", percent: 92, message: "正在取回并校验 Dola 原图…" });
+      try {
+        const bytes = await withNativeDownload(page, downloadDir, () => originalFromReply(page, id, index, downloadDir, signal));
+        signal?.throwIfAborted();
+        if (!bytes) throw new Error("原图下载未完成");
+        assets.set(key, await validateOriginal(page, bytes, request.ratio, request.size ?? undefined, hashes, "Dola", request.referenceImages));
+        if (assets.size === request.count) return [...assets.values()];
+      } catch (error) {
+        signal?.throwIfAborted();
+        lastReason = error instanceof Error && error.message.startsWith("Dola ") ? error.message : "原图下载未完成";
+        attempts.set(key, { count: (prior?.count ?? 0) + 1, next: Date.now() + 15000 });
+      }
     }
-
-    // 先尝试真实点击；若 y 仍超出视口则只依赖下面的 DOM click 兜底
-    await clickCdpPoint(page, pt, signal).catch(() => {});
-    // 同时派发 DOM 点击，规避无头窗口坐标落在视口外。
-    // 技能按钮是 React 组件，需要完整的 pointer/mouse 事件序列才会切换模式。
-    await page
-      .js(
-        `(() => {
-          const visible = n => { try { const r = n.getBoundingClientRect(); return r.width > 0 && r.height > 0; } catch { return false; } };
-          const re = new RegExp(${JSON.stringify(pattern)}, 'i');
-          const norm = s => (s || '').replace(/\\s+/g, ' ').trim();
-          const wantedId = ${kind === "video" ? "'skill_bar_button_17'" : "'skill_bar_button_3'"};
-          const btn = [...document.querySelectorAll('[data-testid=' + wantedId + ']')].find(visible)
-            || [...document.querySelectorAll('[data-testid^=skill_bar_button_]')].filter(visible).find(n => re.test(norm(n.innerText)));
-          if (!btn) return false;
-          try { btn.scrollIntoView({ block: 'center', inline: 'center', behavior: 'instant' }); } catch {}
-          const r = btn.getBoundingClientRect();
-          const opts = { bubbles: true, cancelable: true, clientX: Math.round(r.left + r.width / 2), clientY: Math.round(r.top + r.height / 2) };
-          try {
-            btn.dispatchEvent(new PointerEvent('pointerdown', opts));
-            btn.dispatchEvent(new MouseEvent('mousedown', opts));
-            btn.dispatchEvent(new PointerEvent('pointerup', opts));
-            btn.dispatchEvent(new MouseEvent('mouseup', opts));
-            btn.dispatchEvent(new MouseEvent('click', opts));
-            btn.click();
-          } catch {}
-          return true;
-        })()`,
-      )
-      .catch(() => {});
-
-    for (let wait = 0; wait < 14; wait++) {
-      if (Date.now() > hardDeadline) return false;
-      await sleep(400, signal);
-      const state = await page
-        .js<{ chip: string }>(
-          `(() => {
-            const visible = n => { try { const r = n.getBoundingClientRect(); return r.width > 0 && r.height > 0; } catch { return false; } };
-            const chip = [...document.querySelectorAll('[data-testid=skill_input_exit_button]')].find(visible);
-            return { chip: chip ? (chip.innerText || '').replace(/\\s+/g, ' ').trim() : '' };
-          })()`,
-        )
-        .catch(() => ({ chip: "" }));
-      if (wantedChip.test(state.chip)) return true;
+    if (candidates.length >= request.count && candidates.every(({ key }) => assets.has(key) || attempts.get(key)?.count === 2)) {
+      throw new Error(`本轮成品尚未取回：${lastReason}（原图 ${assets.size}/${request.count}），请查看平台原任务，未重复生成`);
     }
-  }
-  return false;
+  };
 }
 
 async function runDolaImageOnPage(
   page: MuseCdpClient,
-  account: DoubaoAccountRecord,
   params: DoubaoGenerateImageParams,
   refs: MaterializedRef[],
-  timeoutMs: number,
+  downloadDir: string,
+  accountId: string,
 ): Promise<DoubaoGeneratedAsset[]> {
-  params.onProgress?.({ stage: "submitting", percent: 12, message: "正在连接 Dola 页面…" });
-  await waitForPlatformReady(page, "dola", false, 45000, params.signal);
+  const { signal, onProgress } = params;
+  onProgress?.({ stage: "submitting", percent: 12, message: "正在连接 Dola 页面…" });
+  if (!await enterCreationPage(page, "dola", "image", signal)) throw new Error("Dola 图片模式或参数未确认，未提交任务");
+  if (refs.length) {
+    onProgress?.({ stage: "preparing", percent: 20, step: "upload", message: "正在上传 Dola 参考图…" });
+    await attachFilesToComposer(page, refs, signal);
+  }
+  const { prompt, count, ratio } = imageRequest(params);
+  const baseline = await page.js<PageReplySnapshot>(pageReplySnapshotScript);
+  if (baseline.error) throw new Error("无法识别 Dola 对话，未提交任务");
+  const old = new Set(baseline.messages.map(m => m.id));
+  const collect = collectDolaImages(page, downloadDir, {
+    ratio, size: null, count, referenceHashes: refs.map(ref => ref.sha256), referenceImages: referenceFingerprints(refs),
+  }, signal, onProgress);
+  let receiptKey = "";
+  await sendImageOnPage(page, "dola", params, refs, prompt, ratio);
+  onProgress?.({ stage: "submitting", step: "awaitingReceipt", message: "已发送，等待 Dola 本轮回执" });
+  const sentAt = Date.now();
+  let accepted = false;
+  let lastProbe = "";
+  // 生成等待不设时长上限，直到取得成品、平台明确拒绝/额度不足或主动取消。
+  while (true) {
+    signal?.throwIfAborted();
+    if (!page.isOpen) throw new Error("Dola 页面连接已断开，未取得完整生成结果");
+    await sleep(2000, signal);
+    const status = await checkPageStatus(page, "dola").catch(() => null);
+    if (status?.regionRestricted || status?.hasCaptcha || status?.hasLoginDialog) throw new Error("Dola 页面要求登录、验证或访问受限，请在平台检查");
+    const snapshot = await page.js<PageReplySnapshot>(pageReplySnapshotScript).catch(() => null);
+    if (!snapshot || snapshot.error) {
+      if (!accepted && !receiptKey && Date.now() - sentAt >= 90000) throw new Error("Dola 未确认本轮消息，未重复提交");
+      continue;
+    }
+    const fresh = snapshot.messages.filter(m => !old.has(m.id));
+    const user = fresh.findLastIndex(m => m.role === "user");
+    const anchor = fresh[user];
+    const matched = !!anchor && sameTurn(anchor.text, prompt, ratio);
+    const replies = matched ? fresh.slice(user + 1).filter(m => m.role === "assistant") : [];
+    const thread = imageThreadFromUrl(snapshot.url);
+    const anchorKey = matched && anchor ? imageMessageIdKey(anchor.id) : "";
+    const stableReplyKeys = [...new Set(replies.filter(m => m.downloads).map(m => imageMessageIdKey(m.id)).filter(Boolean))];
+    const replyKey = stableReplyKeys.length === 1 ? stableReplyKeys[0] : "";
+    if (matched && anchor && thread && !thread.startsWith("local_") && anchorKey && !anchorKey.startsWith("message:local_") && params.saveReceipt) {
+      const key = [thread, anchorKey, replyKey].join("|");
+      if (key !== receiptKey) {
+        const receipt = doubaoImageReceipt.safeParse({
+          browserResult: "doubaoImage",
+          platform: "dola",
+          accountId,
+          thread,
+          anchor: anchorKey,
+          ...(replyKey ? { replyId: replyKey } : {}),
+          // 已确认用户消息的页面文本指纹，复查丢锚点时按同一渲染文本重新定位。
+          referenceHashes: refs.map(ref => ref.sha256), referenceImages: referenceFingerprints(refs),
+          promptHash: imagePromptHash(anchor.text),
+          ratio,
+          size: null,
+          count,
+        });
+        if (receipt.success) {
+          await params.saveReceipt(receipt.data);
+          receiptKey = key;
+        }
+      }
+    }
+    if (!accepted && matched && replies.some(r => r.downloads || /已排队|正在生成|开始为你生成|generating your image/i.test(r.text))) {
+      accepted = true;
+      onProgress?.({ stage: "generating", step: "sent", message: "Dola 已受理本轮图片请求" });
+    }
+    if (!matched && !accepted && !receiptKey && Date.now() - sentAt >= 90000) throw new Error("Dola 未确认本轮消息，未重复提交");
+    const probe = JSON.stringify({ matched, messages: fresh.length, replies: replies.length, downloads: replies.map(m => m.downloads) });
+    if (probe !== lastProbe) { console.info("[Dola] 本轮回执", probe); lastProbe = probe; }
+    const assets = await collect(replies);
+    if (assets) return assets;
+  }
+}
 
-  // 实测结论：dola.com 页面上的 /samantha 接口返回 HTTP 504（网关超时），
-  // 说明该接口在 Dola 域名下不可用。Dola 只能走页面 UI 自动化。
-  params.onProgress?.({ stage: "submitting", percent: 16, message: "正在通过 Dola 页面提交生图…" });
-  return runDolaImageViaUi(page, account, params, refs, timeoutMs);
+async function withDoubaoImageThreadPage<T>(
+  account: DoubaoAccountRecord,
+  thread: string,
+  fn: (ctx: { page: MuseCdpClient; downloadDir: string }) => Promise<T>,
+  signal?: AbortSignal,
+): Promise<T> {
+  return withTaskTab("doubao:" + account.id, hold => openAccountWindow(account, hold), async ctx => {
+    await navigateWithRetry(ctx.page, `${platformMeta(account.platform).origin}/chat/${thread}`, signal);
+    await waitForPlatformReady(ctx.page, account.platform, false, 45000, signal);
+    return fn(ctx);
+  }, signal, { idleMs: 90_000, isolatedWindow: true });
+}
+
+async function recoverDolaImageTask(
+  page: MuseCdpClient,
+  saved: DoubaoImageReceipt,
+  downloadDir: string,
+  signal?: AbortSignal,
+  onProgress?: (progress: ProviderProgress) => void,
+): Promise<DoubaoGeneratedAsset[]> {
+  const collect = collectDolaImages(page, downloadDir, saved, signal, onProgress);
+  let lastProbe = "";
+  onProgress?.({ stage: "downloading", step: "recheck", message: "正在核对 Dola 原任务会话…" });
+  while (true) {
+    signal?.throwIfAborted();
+    if (!page.isOpen) throw new Error("Dola 页面连接已断开，请重新复查原任务");
+    const status = await checkPageStatus(page, "dola").catch(() => null);
+    if (status?.regionRestricted) throw new Error("Dola 页面地区受限，请检查原任务");
+    if (status?.hasCaptcha) throw new Error("Dola 要求人工验证，请在平台检查原任务");
+    if (status?.hasLoginDialog) throw new Error("Dola 页面要求登录，请检查账号状态");
+    const snapshot = await page.js<PageReplySnapshot>(pageReplySnapshotScript).catch(() => null);
+    if (!snapshot || snapshot.error) {
+      await sleep(2000, signal);
+      continue;
+    }
+    const thread = imageThreadFromUrl(snapshot.url);
+    if (thread && thread !== saved.thread) throw new Error("Dola 当前会话与原任务不一致，未重复生成");
+    if (!thread) {
+      await sleep(2000, signal);
+      continue;
+    }
+    const messages = snapshot.messages;
+    let userIndex = -1;
+    if (saved.anchor) userIndex = messages.findLastIndex(m => m.role === "user" && imageMessageIdKey(m.id) === saved.anchor);
+    if (!saved.anchor && saved.replyId) {
+      const replyIndex = messages.findIndex(m => m.role === "assistant" && imageMessageIdKey(m.id) === saved.replyId);
+      if (replyIndex > 0) userIndex = messages.slice(0, replyIndex).findLastIndex(m => m.role === "user" && imagePromptHash(m.text) === saved.promptHash);
+    }
+    if (userIndex >= 0 && imagePromptHash(messages[userIndex].text) !== saved.promptHash) userIndex = -1;
+    if (userIndex < 0) {
+      await sleep(2000, signal);
+      continue;
+    }
+    let turnEnd = messages.length;
+    for (let i = userIndex + 1; i < messages.length; i++) {
+      if (messages[i].role === "user") {
+        turnEnd = i;
+        break;
+      }
+    }
+    let replies = messages.slice(userIndex + 1, turnEnd).filter(m => m.role === "assistant");
+    if (saved.replyId) {
+      const sameReply = replies.filter(m => imageMessageIdKey(m.id) === saved.replyId);
+      replies = sameReply;
+    }
+    const probe = JSON.stringify({ matched: true, replies: replies.length, downloads: replies.map(m => m.downloads ?? 0) });
+    if (probe !== lastProbe) {
+      console.info("[Dola] 复查原任务", probe);
+      lastProbe = probe;
+    }
+    const assets = await collect(replies);
+    if (assets) return assets;
+    await sleep(2000, signal);
+  }
+}
+
+async function recoverDoubaoImageTask(
+  page: MuseCdpClient, saved: DoubaoImageReceipt, downloadDir: string, signal?: AbortSignal, onProgress?: (progress: ProviderProgress) => void,
+): Promise<DoubaoGeneratedAsset[]> {
+  const { thread, anchor, replyId, promptHash } = saved;
+  const turn: DoubaoImageTurn = { origin: platformMeta("doubao").origin, thread, anchor, replyId, promptHash };
+  const hashes = new Set<string>(saved.referenceHashes);
+  const assets = new Map<string, DoubaoGeneratedAsset>();
+  let missingControlSince = 0;
+  while (true) {
+    signal?.throwIfAborted();
+    if (!page.isOpen) throw new Error("豆包页面连接已断开，请重新复查原任务");
+    const status = await checkPageStatus(page, "doubao").catch(() => null);
+    if (status?.regionRestricted) throw new Error("豆包页面地区受限，请检查原任务");
+    if (status?.hasCaptcha) throw new Error("豆包要求人工验证，请在平台检查原任务");
+    if (status?.hasLoginDialog) throw new Error("豆包页面要求登录，请检查账号状态");
+    const snapshot = await inspectDoubaoImageTurn(page, turn);
+    if (!snapshot?.anchor) {
+      if (status?.url && imageThreadFromUrl(status.url) && imageThreadFromUrl(status.url) !== thread) {
+        throw new Error("豆包当前会话与原任务不一致，未重复生成");
+      }
+      await sleep(2000, signal);
+      continue;
+    }
+    for (const reply of snapshot.replies) {
+      if (!reply.cards.length) {
+        if (quotaTextPattern.test(reply.text)) throw new Error("豆包账号图片额度不足");
+        if (rateLimitTextPattern.test(reply.text)) throw new Error("豆包提示访问频繁，请稍后再试");
+        if (captchaTextPattern.test(reply.text)) throw new Error("豆包要求人工验证");
+        if (/生成失败|无法生成|不能生成|暂不支持|涉及违规|违反.{0,8}(?:规定|政策)|failed to generate|cannot generate/i.test(reply.text)) {
+          throw new Error("豆包平台拒绝图片生成");
+        }
+        continue;
+      }
+      for (const cardId of reply.cards) {
+        if (assets.has(cardId)) continue;
+        onProgress?.({ stage: "downloading", percent: 92, message: "正在按豆包账号水印设置下载原图…" });
+        const bytes = await downloadDoubaoImageCandidate(page, downloadDir, turn, { replyId: reply.id, cardId }, signal);
+        signal?.throwIfAborted();
+        if (!bytes) {
+          missingControlSince ||= Date.now();
+          if (Date.now() - missingControlSince >= 90000) throw new Error("豆包官方下载入口不可用，请复查原任务");
+          continue;
+        }
+        missingControlSince = 0;
+        assets.set(cardId, await validateOriginal(page, bytes, saved.ratio, saved.size ?? undefined, hashes, "豆包", saved.referenceImages, true));
+        if (assets.size === saved.count) return [...assets.values()];
+      }
+    }
+    await sleep(1000, signal);
+  }
+}
+
+export async function resumeDoubaoImage(data: ProviderTaskData, signal?: AbortSignal, onProgress?: (progress: ProviderProgress) => void): Promise<DoubaoGeneratedAsset[]> {
+  let saved: DoubaoImageReceipt;
+  try {
+    saved = parseDoubaoImageReceipt(data);
+  } catch (error) {
+    throw Object.assign(error instanceof Error ? error : new Error(String(error)), { code: "MEDIA_TASK_FAILED" });
+  }
+  const { account, release } = await doubaoStore.acquireForTask(new Set(), signal, {
+    accountId: saved.accountId, platform: saved.platform, pool: "image",
+  });
+  try {
+    if (account.platform !== saved.platform) throw Object.assign(new Error("原账号平台与图片任务回执不一致，无法取回"), { code: "MEDIA_TASK_FAILED" });
+    const results = await withDoubaoImageThreadPage(account, saved.thread, async ({ page, downloadDir }) => {
+      onProgress?.({ stage: "downloading", step: "recheck", message: "正在复查原图片任务会话…" });
+      return saved.platform === "dola"
+        ? recoverDolaImageTask(page, saved, downloadDir, signal, onProgress)
+        : recoverDoubaoImageTask(page, saved, downloadDir, signal, onProgress);
+    }, signal);
+    if (saved.usage) await doubaoStore.recordPoolUsage(saved.accountId, "image", saved.usage.points, saved.usage);
+    return results;
+  } catch (error) {
+    if (signal?.aborted || (error as { code?: unknown } | null)?.code === "MEDIA_TASK_FAILED") throw error;
+    const message = error instanceof Error ? error.message : String(error);
+    // 明确拒绝、额度/验证/登录受限或原会话不一致属于终态；等待取回超时保持中断态供再次复查。
+    if (/回执无效|回执不一致|当前会话与原任务不一致|额度不足|提示访问频繁|要求人工验证|要求登录|人机验证|地区受限|平台拒绝|弹出登录框|登录态已过期/.test(message)) {
+      throw Object.assign(error instanceof Error ? error : new Error(message), { code: "MEDIA_TASK_FAILED" });
+    }
+    throw error;
+  } finally {
+    release();
+  }
+}
+
+type VideoAttempt = { usage: z.infer<typeof usageReceipt>; referenceHashes?: string[]; accountId: string; sent: boolean; onReceipt: () => Promise<void> };
+
+function videoSettingsMatch(ui: Awaited<ReturnType<typeof readDoubaoComposerState>>, spec: VideoSpec) {
+  return ui.mode === "video" && videoModelKey(ui.model ?? "") === videoModelKey(spec.model)
+    && ui.ratio === spec.ratio && ui.duration === spec.duration && (ui.resolution ?? "auto") === spec.resolution;
+}
+
+function confirmationModelKey(model: string) {
+  return videoModelKey(model)
+    .replace(/\(?dola\)?$/i, "")
+    .replace(/[-_·]*dola/gi, "")
+    .replace(/[-_]/g, "");
 }
 
 /**
- * 安装 Dola 生图结果的**网络层捕获器**。
- *
- * Dola 生成结果不渲染 `<img>`（实测 DOM 里既没有 img，也没有 background-image），
- * 但页面自身会向 `/chat/completion` 发 SSE 请求，响应体里一定包含成品图片地址。
- * 直接 clone 响应流并扫描文本，比任何 DOM 抓取都可靠。
+ * 平台要求确认时采用「安全黑名单 + 结构化冲突拦截」：
+ * - 全文严拦付费/授权/会员/积分/登录验证；
+ * - 拦截明确的多选一分支提问（无法用“确认”回答）；
+ * - 仅在豆包明确写出的结构化参数行与目标规格直接冲突时拦截，不再对开场白叙述、创意描述行或大模型省略字段做死板白名单校验，
+ *   最终通过确认回复本身显式锁定模型、比例、分辨率与时长。
  */
-async function installDolaImageCapture(page: MuseCdpClient): Promise<void> {
-  await page
-    .js(
-      `(() => {
-        window.__DOLA_IMAGES__ = window.__DOLA_IMAGES__ || [];
-        window.__DOLA_VIDEOS__ = window.__DOLA_VIDEOS__ || [];
-        if (window.__DOLA_IMG_PATCHED__) return true;
-        window.__DOLA_IMG_PATCHED__ = true;
+export function verifyVideoConfirmQuestion(text: string, spec: VideoSpec): { ok: boolean; reason: string; detail?: string } {
+  const t = (text || "").trim();
+  if (!t) return { ok: false, reason: "ambiguous", detail: "empty" };
+  const paymentHit = t.match(/授权|同意|许可|版权|协议|条款|隐私|订阅|升级|开通|会员|付费|支付|付款|购买|充值|收费|扣费|消耗|积分|点数|金币|额度|余额|钱包|试用|续费|续订|解锁|验证|登录|无权|禁止|费用|价格|优惠|折扣|优惠券|自动续|人民币|美元|authoriz|permission|consent|agree|license|subscri|upgrade|premium|membership|payment|\bpay\b|purchase|credit|charge|coins?|points?|billing|balance|wallet|trial|renew|unlock|sign in|log in|\b(?:price|cost|fee|discount|coupon|invoice|rmb|usd)\b|[$¥￥]/i);
+  if (paymentHit) {
+    return { ok: false, reason: "payment", detail: paymentHit[0] };
+  }
+  const mainBody = t.split(/\r?\n\s*(?:分镜表|分镜设计|镜头表|分镜脚本|表格)\b/i)[0] ?? t;
+  const lines = mainBody.split(/\r?\n/).map(line => line.trim()).filter(Boolean);
 
-        const push = u => {
-          if (typeof u !== 'string') return;
-          const clean = u.replace(/\\\\u0026/g, '&').replace(/&amp;/g, '&').replace(/\\\\\\//g, '/');
-          if (!/^https?:\\/\\//i.test(clean)) return;
-          if (/avatar|icon|logo|emoji|\\\\.svg/i.test(clean)) return;
-          if (/(?:\\.(?:mp4|webm|mov)(?:\\?|$)|douyinvod|bytevcloud|vlabvod|365yg)/i.test(clean)) {
-            if (window.__DOLA_VIDEOS__.indexOf(clean) < 0) window.__DOLA_VIDEOS__.push(clean);
-            return;
-          }
-          if (!/(~tplv|imagex|byteimg|flow-image|tos-cn-i|\\\\.(?:png|jpe?g|webp))/i.test(clean)) return;
-          if (window.__DOLA_IMAGES__.indexOf(clean) < 0) window.__DOLA_IMAGES__.push(clean);
-        };
-
-        const scan = text => {
-          if (!text || typeof text !== 'string') return;
-          // 1) 直接从 JSON 文本里抓 URL
-          const re = /https?:\\\\?\\/\\\\?\\/[^\\s"'\\\\<>]+/g;
-          let m;
-          while ((m = re.exec(text))) push(m[0]);
-          // 2) 常见的 image_ori / url 字段
-          const fieldRe = /"url"\\s*:\\s*"([^"]+)"/g;
-          while ((m = fieldRe.exec(text))) push(m[1]);
-        };
-
-        const isCompletion = u => typeof u === 'string' && /\\/chat\\/(completion|async\\/chunk_stream|async\\/stream)/.test(u);
-
-        const of = window.fetch;
-        window.fetch = function() {
-          const a = arguments;
-          const u = typeof a[0] === 'string' ? a[0] : (a[0] && a[0].url) || '';
-          const p = of.apply(this, a);
-          if (!isCompletion(u)) return p;
-          return p.then(res => {
-            try {
-              const copy = res.clone();
-              (async () => {
-                try {
-                  const reader = copy.body.getReader();
-                  const decoder = new TextDecoder();
-                  for (;;) {
-                    const { done, value } = await reader.read();
-                    if (done) break;
-                    scan(decoder.decode(value, { stream: true }));
-                  }
-                } catch {}
-              })();
-            } catch {}
-            return res;
-          });
-        };
-
-        const oo = XMLHttpRequest.prototype.open;
-        XMLHttpRequest.prototype.open = function(m, u) { this.__u = String(u); return oo.apply(this, arguments); };
-        const os = XMLHttpRequest.prototype.send;
-        XMLHttpRequest.prototype.send = function() {
-          const xhr = this;
-          if (isCompletion(xhr.__u)) {
-            xhr.addEventListener('load', function() {
-              try { scan(xhr.responseText || ''); } catch {}
-            });
-          }
-          return os.apply(this, arguments);
-        };
-        return true;
-      })()`,
-    )
-    .catch(() => {});
-}
-
-/** Dola 页面 UI 出图（无 bdms 签名时的回退路径）。 */
-async function runDolaImageViaUi(
-  page: MuseCdpClient,
-  account: DoubaoAccountRecord,
-  params: DoubaoGenerateImageParams,
-  refs: MaterializedRef[],
-  timeoutMs: number,
-): Promise<DoubaoGeneratedAsset[]> {
-  await trySelectDolaSkill(page, "image", params.signal).catch(() => false);
-
-  if (refs.length > 0) {
-    params.onProgress?.({ stage: "submitting", percent: 20, message: `正在上传 ${refs.length} 张参考图…` });
-    await attachFilesToComposer(page, refs, params.signal);
+  const multiChoiceHit = mainBody.match(/方案\s*[A-Z1-9一二三][\s\S]{0,80}?方案\s*[B-Z2-9二三四]|选项\s*[A-Z1-9一二][\s\S]{0,80}?选项\s*[B-Z2-9二三]|请(?:回复|选择)\s*[1A一]\s*(?:或|\/|还是)\s*[2B二]|你(?:更)?想选哪(?:一|个)|选哪(?:一|个)方案|which\s+(?:option|plan)\s+do\s+you\s+prefer/i);
+  if (multiChoiceHit) {
+    return { ok: false, reason: "ambiguous", detail: multiChoiceHit[0].slice(0, 40) };
   }
 
-  const baselineImgs = new Set(
-    await page
-      .js<string[]>(`[...document.querySelectorAll('img')].map(i => i.currentSrc || i.src || '').filter(Boolean)`)
-      .catch(() => []),
-  );
-  // 安装网络层捕获器：Dola 的成品图只出现在 SSE 响应里，DOM 里找不到
-  await installDolaImageCapture(page);
+  const findFieldLine = (pattern: RegExp) => lines.find(line => pattern.test(line)) ?? "";
+  const stripKey = (line: string) => line.replace(/^[^:：]{1,16}[:：]\s*/, "");
 
-  const refHashes = new Set(refs.map(r => r.sha256));
-  const count = Math.max(1, Math.min(4, params.n ?? 1));
-  const ratio = params.ratio || "1:1";
-  const model = params.model || "Seedream 4.5";
-  const prompt = [
-    `请使用 ${model} 模型生成 ${count} 张 ${ratio} 比例的图片，直接开始生成，不要询问确认。`,
-    params.prompt.trim(),
-  ].join("\n");
-
-  params.onProgress?.({ stage: "submitting", percent: 26, message: "正在提交 Dola 生图请求…" });
-  await typeAndSendInComposer(page, prompt, params.signal);
-  params.onProgress?.({ stage: "generating", message: "Dola 图片生成中" });
-
-  const deadline = Date.now() + timeoutMs;
-  const collected: DoubaoGeneratedAsset[] = [];
-  const seenUrls = new Set<string>();
-  let autoConfirmed = false;
-  let lastDiag = "";
-
-  while (Date.now() < deadline) {
-    params.signal?.throwIfAborted();
-    await sleep(2500, params.signal);
-
-    const status = await checkPageStatus(page, "dola").catch(() => null);
-    if (status?.regionRestricted) throw new Error("Dola 提示地区受限，请配置可用代理");
-    if (status?.hasCaptcha) throw new Error("Dola 触发人机验证，请在设置中点击过验证后重试");
-    if (status?.hasLoginDialog) throw new Error("Dola 登录态已失效，请重新登录");
-
-    const latestText = await page
-      .js<string>(
-        `(() => {
-          const msgs = [...document.querySelectorAll('[data-testid*="receive_message"],[class*="message-content"]')];
-          return msgs.length ? (msgs[msgs.length - 1].innerText || '').trim() : '';
-        })()`,
-      )
-      .catch(() => "");
-    if (latestText) {
-      lastDiag = latestText.slice(0, 160);
-      if (captchaTextPattern.test(latestText)) {
-        throw new Error("Dola 触发人机验证，请稍后或在设置中过验证后重试");
-      }
-      if (quotaTextPattern.test(latestText)) {
-        throw new Error(`Dola 账号图片额度不足：${latestText.slice(0, 80)}`);
-      }
-      if (rateLimitTextPattern.test(latestText)) {
-        throw new Error("Dola 提示访问频繁，请稍后再试");
-      }
-      if (!autoConfirmed && confirmAskPattern.test(latestText)) {
-        autoConfirmed = true;
-        params.onProgress?.({ stage: "queued", percent: 30, message: "已自动确认参数，开始生成…" });
-        await typeAndSendInComposer(page, "确认", params.signal).catch(() => {});
-        continue;
-      }
+  const ratioLine = findFieldLine(/^(?:[-•*·\d.]+\s*)?(?:画面|视频)?比例\s*[:：]/);
+  if (ratioLine && spec.ratio !== "auto") {
+    const ratios = [...stripKey(ratioLine).matchAll(/(\d{1,2})\s*[:：]\s*(\d{1,2})/g)].map(m => `${m[1]}:${m[2]}`);
+    if (ratios.length && ratios.some(r => r !== spec.ratio)) {
+      return { ok: false, reason: "params", detail: `ratio=${ratios.join(",")} expect=${spec.ratio}` };
     }
-
-    // 优先使用网络层捕获到的成品图（Dola 结果不渲染 <img>）
-    const captured = await page.js<string[]>("window.__DOLA_IMAGES__ || []").catch(() => []);
-    const candidates = captured.length
-      ? captured
-      : await page
-          .js<string[]>(
-            `(() => {
-              const baseline = ${JSON.stringify([...baselineImgs])};
-              const urls = [];
-              const push = u => { if (u && !baseline.includes(u) && !urls.includes(u)) urls.push(u); };
-              for (const img of document.querySelectorAll('img')) {
-                const src = img.currentSrc || img.src || '';
-                if (!src || !/^https?:\\/\\//i.test(src) || baseline.includes(src)) continue;
-                if (img.closest('[data-testid=attachment-image-card],[data-testid=attachment_area],header,nav,aside')) continue;
-                if ((img.naturalWidth >= 256 || img.naturalHeight >= 256) && !/avatar|icon|logo|emoji/i.test(src)) push(src);
-              }
-              for (const el of document.querySelectorAll('div,span,a,button')) {
-                const bg = getComputedStyle(el).backgroundImage || '';
-                const m = /url\\(["']?(https?:[^"')]+)["']?\\)/.exec(bg);
-                if (m) push(m[1].replace(/&amp;/g, '&'));
-              }
-              const html = document.documentElement.innerHTML || '';
-              for (const m of html.matchAll(/https?:\\\\?\\/\\\\?\\/[^\\s"'\\\\<>]+?(?:~tplv[^\\s"'\\\\<>]*|\\.(?:png|jpe?g|webp))(?:\\?[^\\s"'\\\\<>]*)?/gi)) {
-                const u = m[0].replace(/\\\\\\//g, '/').replace(/\\\\u0026/g, '&').replace(/&amp;/g, '&');
-                if (/imagex|byteimg|flow-image|tos-cn-i/i.test(u)) push(u);
-              }
-              return urls;
-            })()`,
-          )
-          .catch(() => []);
-
-    for (const url of candidates) {
-      if (seenUrls.has(url)) continue;
-      seenUrls.add(url);
-      try {
-        const dl = await downloadMediaBytes(page, url, account, "image", params.signal);
-        const hash = createHash("sha256").update(dl.data).digest("hex");
-        if (refHashes.has(hash)) continue;
-        collected.push({ mediaType: "image", type: "binary", data: dl.data, mimeType: dl.mimeType });
-        if (collected.length >= count) return collected;
-      } catch {
-        // 继续等待完整图加载
-      }
-    }
-    if (collected.length > 0 && Date.now() > deadline - 15000) return collected;
   }
 
-  if (collected.length > 0) return collected;
-  throw new Error(
-    `等待 Dola 生成图片超时${lastDiag ? `（页面最近回复：${lastDiag}）` : ""}。请检查账号状态或代理连接`,
-  );
+  const durationLine = findFieldLine(/^(?:[-•*·\d.]+\s*)?(?:视频)?时长\s*[:：]/);
+  if (durationLine) {
+    const cleanedDur = stripKey(durationLine).replace(/\d{1,3}\s*[-–—~至到]\s*\d{1,3}\s*(?:秒|s(?![a-z0-9]))/gi, " ");
+    const durations = [...cleanedDur.matchAll(/(\d{1,3})\s*(?:秒|s(?![a-z0-9]))/gi)]
+      .map(m => Number(m[1]))
+      .filter(n => Number.isFinite(n) && n >= 1 && n <= 120);
+    if (durations.length && durations.some(n => n !== spec.duration)) {
+      return { ok: false, reason: "params", detail: `duration=${durations.join(",")} expect=${spec.duration}` };
+    }
+  }
+
+  const resolutionLine = findFieldLine(/^(?:[-•*·\d.]+\s*)?(?:输出)?(?:清晰度|分辨率|画质)\s*[:：]/);
+  if (resolutionLine) {
+    const resolutions = [...stripKey(resolutionLine).matchAll(/(?:^|[^\d])(480p|720p|1080p|2k|4k)(?![\d])/gi)].map(m => m[1]!.toLowerCase());
+    if (spec.resolution.toLowerCase() === "auto") {
+      if (resolutions.some(r => !["480p", "720p", "1080p"].includes(r))) {
+        return { ok: false, reason: "params", detail: `resolution=${resolutions.join(",")} expect=auto` };
+      }
+    } else if (resolutions.length && resolutions.some(r => r !== spec.resolution.toLowerCase())) {
+      return { ok: false, reason: "params", detail: `resolution=${resolutions.join(",")} expect=${spec.resolution}` };
+    }
+  }
+
+  const modelLine = findFieldLine(/^(?:[-•*·\d.]+\s*)?(?:使用)?(?:视频)?模型\s*[:：]/);
+  if (modelLine) {
+    const models = [...stripKey(modelLine).matchAll(/Seedance\s*\d+(?:\.\d+)?(?:\s*(?:Mini|Fast|Flash|Pro|Lite))?/gi)].map(m => confirmationModelKey(m[0]));
+    if (models.length && models.some(m => m !== confirmationModelKey(spec.model))) {
+      return { ok: false, reason: "params", detail: `model=${models.join(",")} expect=${spec.model}` };
+    }
+  }
+
+  return { ok: true, reason: "" };
 }
 
-async function runDolaVideoOnPage(
-  page: MuseCdpClient,
-  account: DoubaoAccountRecord,
-  params: DoubaoGenerateVideoParams,
-  refs: MaterializedRef[],
-  timeoutMs: number,
-  downloadDir?: string,
+function videoSpec(params: DoubaoGenerateVideoParams, platform: DoubaoPlatform): VideoSpec {
+  const model = params.model.trim();
+  const key = videoModelKey(model);
+  const duration = params.duration ?? 5;
+  const ratio = params.ratio?.trim() || "16:9";
+  const selectable = platform === "doubao" && (key === "seedance2.5" || key === "seedance2.5flash");
+  const resolution = params.resolution?.trim().toLowerCase() || (selectable ? "720p" : "auto");
+  const maxDuration = platform === "dola" ? 10 : selectable ? 30 : 15;
+  const resolutions = selectable ? (key === "seedance2.5" ? ["720p", "1080p"] : ["720p"]) : ["auto"];
+  if (!Number.isInteger(duration) || duration < 4 || duration > maxDuration
+    || !["auto", "3:4", "4:3", "9:16", "16:9", "1:1", "21:9"].includes(ratio) || !resolutions.includes(resolution)) {
+    throw new Error(`视频参数不支持：当前模型可选 4–${maxDuration} 秒，分辨率 ${resolutions.join(" / ")}，未提交任务`);
+  }
+  return { model, duration, ratio, resolution };
+}
+
+async function runVideoOnPage(
+  page: MuseCdpClient, platform: DoubaoPlatform, params: DoubaoGenerateVideoParams,
+  refs: MaterializedRef[], downloadDir: string, attempt: VideoAttempt,
 ): Promise<DoubaoGeneratedAsset> {
-  params.onProgress?.({ stage: "submitting", percent: 12, message: "正在连接 Dola 页面…" });
-  await waitForPlatformReady(page, "dola", false, 45000, params.signal);
-
-  params.onProgress?.({ stage: "submitting", percent: 15, message: "正在进入视频生成模式…" });
-  // Dola 的技能栏切换依赖页面渲染时序，且失败时整条任务会报废。
-  // 实测「对话模式 + 明确的中文视频指令」同样能触发视频生成，
-  // 因此这里改为尽力切换（不阻塞），保证任务一定能提交出去。
-  const enteredVideo = await trySelectDolaSkill(page, "video", params.signal).catch(() => false);
-  if (!enteredVideo) {
-    params.onProgress?.({ stage: "submitting", percent: 17, message: "技能栏未就绪，改用对话模式出视频…" });
+  const { signal, onProgress } = params;
+  const { origin } = platformMeta(platform);
+  const spec = videoSpec(params, platform);
+  const prompt = [params.prompt.trim(), params.extra?.trim()].filter(Boolean).join("。");
+  onProgress?.({ stage: "submitting", percent: 12, message: "正在打开视频生成页面…" });
+  let ready = false;
+  if (platform === "doubao") {
+    await waitForPlatformReady(page, platform, false, 180000, signal);
+    ready = await withForeground(page, () => enterDoubaoVideoMode(page, signal), signal);
   }
-
-  if (refs.length > 0) {
-    params.onProgress?.({ stage: "submitting", percent: 20, message: `正在上传 ${refs.length} 张参考图…` });
-    await attachFilesToComposer(page, refs, params.signal);
+  if (!ready && !await enterCreationPage(page, platform, "video", signal)) throw new Error("视频模式未确认");
+  onProgress?.({ stage: "submitting", percent: 18, step: "selectModel", message: "正在核对视频模型…" });
+  await withForeground(page, async () => {
+    await selectComposerModel(page, spec.model, signal);
+    onProgress?.({ stage: "submitting", step: "settings", message: "正在核对比例、时长和分辨率…" });
+    if (!videoSettingsMatch(await readDoubaoComposerState(page), spec)) {
+      await trySelectDoubaoVideoRatioAndDuration(page, spec.ratio, spec.duration, spec.resolution === "auto" ? undefined : spec.resolution, signal);
+      if (!videoSettingsMatch(await readDoubaoComposerState(page), spec)) throw new Error("视频参数未确认");
+    }
+  }, signal);
+  if (refs.length) {
+    onProgress?.({ stage: "preparing", percent: 22, step: "upload", message: "正在上传视频参考图…" });
+    await attachFilesToComposer(page, refs, signal);
   }
+  const turn = await withForeground(page, async () => {
+    onProgress?.({stage: "submitting", step: "draft", message: "正在核对发送内容…"});
+    if (!await prepareComposerDraft(page, prompt, signal)) throw new Error("视频草稿未确认");
+    const draftOk = await page.js<boolean>(`(() => {
+      const input = ${composerPickExpr};
+      if (!input) return false;
+      const norm = s => String(s ?? '').replace(/\\s+/g, '');
+      return norm(${composerDraftText}(input)) === norm(${JSON.stringify(prompt)});
+    })()`).catch(() => false);
+    if (!draftOk) throw new Error("视频草稿未确认");
+    // 上传、编辑或页面重载可能重置参数或附件。点击前最后一次同时复核附件就绪与参数一致；任何读取失败都中止提交。
+    await checkComposerAttachments(page, refs, signal);
+    const state = await readDoubaoComposerState(page);
+    if (!videoSettingsMatch(state, spec)) throw new Error("视频参数未确认");
+    console.info("[视频发送前已核对]", platform, state.model, state.ratio, state.duration, state.resolution ?? "auto");
+    onProgress?.({stage: "submitting", step: "bind", message: "正在确认本次会话…"});
+    const readyTurn = await beginVideoTurn(page, origin, prompt);
+    onProgress?.({ stage: "submitting", percent: 26, step: "sending", message: "正在提交视频请求…" });
+    signal?.throwIfAborted();
+    // 在点击前锁定本次尝试。即使页面切换导致点击结果丢失，也只核对原对话。
+    attempt.sent = true;
+    const clicked = await page.js<boolean>(`(() => {
+      const input = ${composerPickExpr};
+      const comp = input?.closest('[data-testid=chat_input],form');
+      if (!comp || location.origin !== ${JSON.stringify(origin)}) return false;
+      const norm = s => String(s).replace(/\\s+/g, '');
+      if (norm(${composerDraftText}(input)) !== norm(${JSON.stringify(prompt)})) return false;
+      if (${composerAttachments}(comp,${JSON.stringify(attachmentNames(refs))},true) !== 'ready') return false;
+      if (document.querySelector('[role=dialog],[aria-modal=true]')) return false;
+      if (${!ready} && (location.pathname !== '/chat/create-image' || !comp.querySelector('[data-testid=creation-skill-switch-tab-video][aria-selected=true]'))) return false;
+      const button = comp.querySelector('[data-testid=chat_input_send_button]') || [...comp.querySelectorAll('button,[role=button]')].find(el => /^(发送|Send)$/i.test((el.innerText || el.getAttribute('aria-label') || '').trim()));
+      if (!button || button.disabled || button.getAttribute('aria-disabled') === 'true') return false;
+      button.scrollIntoView({ block: 'nearest' });
+      const r = button.getBoundingClientRect();
+      if (!button.contains(document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2))) return false;
+      button.click();
+      return true;
+    })()`).catch(() => null);
+    if (clicked === false) { attempt.sent = false; throw new Error("视频发送按钮未就绪"); }
+    return readyTurn;
+  }, signal);
+  onProgress?.({ stage: "submitting", step: "awaitingReceipt", message: "正在核对本轮视频回执…" });
+  attempt.referenceHashes = refs.map(ref => ref.sha256);
+  return waitForVideoResult(page, downloadDir, turn, spec, platform, params, attempt);
+}
 
-  const baselineVideos = new Set(
-    await page
-      .js<string[]>(`[...document.querySelectorAll('video')].map(v => v.currentSrc || v.getAttribute('src') || '').filter(Boolean)`)
-      .catch(() => []),
-  );
-  // 同样安装网络层捕获器：Dola 视频成品地址只出现在 SSE 响应里
-  await installDolaImageCapture(page);
+const videoReceipt = z.object({
+  usage: usageReceipt.optional(),
+  referenceHashes: z.array(z.string().regex(/^[a-f0-9]{64}$/)).max(12).optional(),
+  browserResult: z.literal("doubao"), platform: z.enum(["dola", "doubao"]), accountId: z.string().min(1).max(128),
+  thread: z.string().regex(/^[\w-]{1,128}$/), anchor: z.string().regex(/^message:[\w-]{1,128}$/),
+  promptHash: z.string().regex(/^[a-f0-9]{64}$/), prompt: z.string().trim().min(1).max(50000), replyId: z.string().max(180), mediaId: z.string().max(180),
+  // matched=仅定位到本轮消息/回复（平台尚未受理）；accepted=平台已确认受理或已出片。旧回执缺省按 matched 处理。
+  accepted: z.boolean().optional(),
+  spec: z.object({ model: z.string().max(128), duration: z.number().int().min(4).max(30), ratio: z.string().regex(/^(?:auto|\d+:\d+)$/), resolution: z.enum(["auto", "720p", "1080p"]) }),
+});
 
-  const duration = Math.min(10, Math.max(4, Math.round(params.duration ?? 5)));
-  const ratio = params.ratio || "16:9";
-  const resolution = params.resolution?.trim().toLowerCase() || undefined;
-  const model = params.model || "Dreamina Seedance 2.0 Fast";
-  // Dola 中文站点：中文指令 + 明确「直接生成、不要询问」
-  const prompt = [
-    `请使用 ${model} 生成 ${duration} 秒、${ratio} 比例${resolution ? `、${resolution.toUpperCase()} 分辨率` : ""}的视频，直接开始生成，不要询问确认。`,
-    params.prompt.trim(),
-    params.extra?.trim() || "",
-  ]
-    .filter(Boolean)
-    .join("\n");
+export async function resumeDoubaoVideo(data: ProviderTaskData, signal?: AbortSignal, onProgress?: (p: ProviderProgress) => void, saveReceipt?: DoubaoGenerateVideoParams["saveReceipt"]) {
+  const saved = videoReceipt.parse(data);
+  const { platform, accountId, thread, anchor, promptHash, prompt, spec } = saved;
+  const { account, release } = await doubaoStore.acquireForTask(new Set(), signal, { accountId, platform, pool: "video" });
+  try {
+    const origin = platformMeta(platform).origin;
+    return await withDoubaoAccountPage(account, async ({ page, downloadDir }) => {
+      const turn = { origin, thread, anchor, promptHash, prompt, oldIds: [], fixedThread: true };
+      const asset = await waitForVideoResult(page, downloadDir, turn, spec, platform, { signal, onProgress, saveReceipt }, undefined, saved);
+      return [asset];
+    }, signal, origin + "/chat/" + thread);
+  } catch (error) {
+    if (signal?.aborted) throw error;
+    const message = error instanceof Error ? error.message : String(error);
+    // 明确拒绝或账号/页面受限属于终态；仍在排队/生成/未取回的超时保持中断态供再次复查。
+    if (/音频涉及版权限制|平台拒绝视频生成|额度不足|访问频繁|要求人工验证|登录态已失效|地区受限|要求确认视频参数/.test(message)) {
+      throw Object.assign(error instanceof Error ? error : new Error(message), { code: "MEDIA_TASK_FAILED" });
+    }
+    throw error;
+  } finally { release(); }
+}
 
-  params.onProgress?.({ stage: "submitting", percent: 26, message: "正在提交 Dola 视频请求…" });
-  await typeAndSendInComposer(page, prompt, params.signal, params.attemptState);
-  params.onProgress?.({ stage: "generating", message: "Dola 视频生成中" });
-
-  const deadline = Date.now() + timeoutMs;
-  let autoConfirmed = false;
-  let stablePolls = 0;
-
-  while (Date.now() < deadline) {
-    params.signal?.throwIfAborted();
-    await sleep(3500, params.signal);
-
-    const status = await checkPageStatus(page, "dola").catch(() => null);
-    if (status?.regionRestricted) throw new Error("Dola 提示地区受限，请配置可用代理");
-    if (status?.hasCaptcha) throw new Error("Dola 触发人机验证，请在设置中点击过验证后重试");
-    if (status?.hasLoginDialog) throw new Error("Dola 登录态已失效，请重新登录");
-
-    const snapshot = await page
-      .js<{ latestText: string; domPercent: number | null; queuedHint: boolean; hasVideo: boolean }>(
-        `(() => {
-          const msgs = [...document.querySelectorAll('[data-testid*="receive_message"],[class*="message-content"]')];
-          const latestEl = msgs.length ? msgs[msgs.length - 1] : null;
-          const latestText = latestEl ? (latestEl.innerText || '').trim() : '';
-          let domPercent = null;
-          const bar = latestEl?.querySelector('[role="progressbar"][aria-valuenow]') || document.querySelector('[role="progressbar"][aria-valuenow]');
-          if (bar) {
-            const val = Number(bar.getAttribute('aria-valuenow'));
-            if (Number.isFinite(val) && val >= 0 && val <= 100) domPercent = Math.round(val);
+async function waitForVideoResult(page: MuseCdpClient, downloadDir: string, turn: VideoTurn, spec: VideoSpec, platform: DoubaoPlatform,
+  { signal, onProgress, saveReceipt }: Pick<DoubaoGenerateVideoParams, "signal" | "onProgress" | "saveReceipt">,
+  attempt?: VideoAttempt, saved?: z.infer<typeof videoReceipt>): Promise<DoubaoGeneratedAsset> {
+  const { origin } = turn;
+  let confirmed = false;
+  let confirmedAt = 0;
+  let confirmSeenAt = 0;
+  let lastConfirmText = "";
+  let confirmStableSince = 0;
+  let lastRejectLog = "";
+  let anchorLogged = false;
+  let receiptKey = "";
+  let boundReply = saved?.replyId ?? "";
+  let boundMedia = saved?.mediaId ?? "";
+  const persistReceipt = async (accepted: boolean) => {
+    const accountId = attempt?.accountId ?? saved?.accountId;
+    if (!accountId || !saveReceipt || !turn.thread || turn.thread.startsWith("local_") || !turn.anchor.startsWith("message:")) return;
+    const key = [turn.thread, turn.anchor, boundReply, boundMedia, accepted].join("|");
+    if (key === receiptKey) return;
+    const usage = attempt?.usage ?? saved?.usage;
+    const referenceHashes = attempt?.referenceHashes ?? saved?.referenceHashes;
+    const receipt = videoReceipt.safeParse({ browserResult: "doubao", platform, accountId,
+      ...(usage ? { usage } : {}), ...(referenceHashes ? { referenceHashes } : {}),
+      thread: turn.thread, anchor: turn.anchor, promptHash: turn.promptHash, prompt: turn.prompt,
+      replyId: boundReply, mediaId: boundMedia, accepted, spec });
+    if (!receipt.success) return;
+    await saveReceipt(receipt.data);
+    receiptKey = key;
+  };
+  const recordUsage = async () => {
+    if (attempt) await attempt.onReceipt();
+    else if (saved?.usage) await doubaoStore.recordPoolUsage(saved.accountId, "video", saved.usage.points, saved.usage);
+  };
+  const canConfirm = Boolean(attempt) && !saved;
+  const started = Date.now();
+  // 只有平台已确认受理/出片的回执才算 accepted；仅匹配到本轮消息的旧回执不能当作已受理。
+  let accepted = saved?.accepted === true;
+  let lastVideoState = "";
+  let completedAt = 0;
+  const downloads = new Map<string, { count: number; next: number; attempts: number }>();
+  const videoStarted = new Map<string, number>();
+  const matchesSavedTarget = (reply: { id: string; stableMediaId: string; aliases?: string[] }) =>
+    (!boundReply || reply.id === boundReply) && (!boundMedia || reply.stableMediaId === boundMedia || reply.aliases?.includes(boundMedia) === true);
+  // 生成等待不设时长上限，直到取得成品、平台明确失败或主动取消。
+  while (true) {
+    signal?.throwIfAborted();
+    if (!page.isOpen) throw new Error("视频页面连接已断开，未取得完整生成结果");
+    const status = await checkPageStatus(page, platform).catch(() => null);
+    if (status?.hasCaptcha) throw new Error("视频生成需要人机验证");
+    if (status?.hasLoginDialog) throw new Error("视频页面登录态已失效");
+    if (status?.regionRestricted) throw new Error("视频页面地区受限");
+    const { replies, streaming } = await readVideoTurnState(page, turn);
+    if (!accepted && !turn.pageAnchor && !anchorLogged && Date.now() - (confirmedAt || started) >= 90000) {
+      throw new Error("视频未确认本轮消息，未重复提交");
+    }
+    if (turn.pageAnchor && turn.anchor && !anchorLogged) {
+      await persistReceipt(accepted);
+      anchorLogged = true;
+      onProgress?.({
+        stage: accepted ? "generating" : "submitting", step: "matched",
+        message: saved
+          ? (accepted ? "已定位本轮已受理任务，继续等待视频结果" : "已定位本轮对话消息，等待平台受理回执")
+          : "已定位本轮对话等待平台回执",
+      });
+    }
+    // 续查回执已绑定具体回复/媒资时，只读取同一回复，避免把同轮其它回复误当成本次成品。
+    const scopedReplies = boundReply || boundMedia
+      ? replies.filter(matchesSavedTarget)
+      : replies;
+    const text = scopedReplies.map(reply => reply.text).join("\n");
+    const latest = replies.at(-1)?.text ?? "";
+    const asks = confirmAskPattern.test(latest) || /是否.*(?:制作|生成)|确认.*[?？]|please confirm|shall i (?:start|generate)|confirm to (?:start|generate)/i.test(latest);
+    const complete = isVideoCompletedText(text) || scopedReplies.some(r => r.hasVideo && !r.rendering);
+    const acceptedText = /本次使用[\s\S]{0,90}?(?:分钟|发送给你|主动发送)|视频生成好后[\s\S]{0,20}?(?:发送|发给你)|生成完成后会(?:直接)?(?:交付|发送|发给你)|已(?:经)?开始为你生成|已(?:经)?开始[^。！？\n]{0,40}(?:生成|制作|渲染|完成后)|收到.{0,12}开始生成|好的.{0,12}(?:开始|马上)(?:为你|为您)?(?:生成|制作)|正在为你生成.{0,12}视频|已进入生成队列/i.test(text) && !asks;
+    if (captchaTextPattern.test(text)) throw new Error("视频生成需要人机验证");
+    if (!complete && quotaTextPattern.test(latest)) { console.warn("[视频额度]", platform, latest.match(/预计.{0,48}恢复/)?.[0] ?? "quota"); throw new Error("视频额度不足"); }
+    if (!complete && rateLimitTextPattern.test(latest)) throw new Error("视频生成访问频繁");
+    if (!complete && /(?:生成的)?(?:音频|内容|作品).{0,12}(?:涉及|可能涉及)?版权限制|涉及版权限制|更换输入内容后重试|audio.{0,24}copyright|copyright.{0,24}(?:restriction|retry)|change (?:your )?input and try again/i.test(latest)) {
+      throw new Error("平台提示音频涉及版权限制，请修改提示词后重新生成");
+    }
+    if (!complete && /当前权益不可使用|权益不可使用|需要开通.{0,8}会员|仅限订阅|升级套餐/.test(text)) {
+      throw new Error("视频模型需要开通订阅");
+    }
+    if (!complete && /生成失败|无法生成视频|不能生成视频|暂不支持生成|涉及违规|违反.*(?:规定|政策)|failed to generate|generation failed|cannot generate/i.test(text)) {
+      throw new Error("平台拒绝视频生成");
+    }
+    if (!complete && dolaRefusalPattern.test(latest)) {
+      throw new Error("平台拒绝视频生成");
+    }
+    if (!complete && dolaReferenceRequiredPattern.test(latest)) {
+      throw Object.assign(new Error("平台提示该请求需要参考图，请添加参考图后重试"), { code: "MEDIA_TASK_FAILED" });
+    }
+    const queued = /排队中|正在排队|队列中|等待生成|已进入队列|in queue|queued/i.test(text);
+    const progress = scopedReplies.findLast(reply => reply.percent !== null)?.percent;
+    const rendering = scopedReplies.some(reply => reply.rendering || (reply.hasCard && reply.percent !== null))
+      || /(?:正在|已开始)(?:为你|为您)?(?:生成|制作|渲染)(?:中|视频)|视频(?:正在|已开始)?(?:生成|制作|渲染)中|视频任务已(?:提交|受理)|generating (?:your |the )?video|video is (?:being generated|rendering)/i.test(text);
+    const needsConfirmation = !complete && !acceptedText && !queued && !rendering && asks && !scopedReplies.some(reply => reply.hasVideo);
+    const videoState = JSON.stringify({ platform, matched: !!turn.pageAnchor, replies: replies.length, accepted, acceptedText, queued, rendering, complete, needsConfirmation,
+      cards: scopedReplies.filter(r => r.hasCard).length, videos: scopedReplies.filter(r => r.hasVideo).length });
+    if (lastVideoState !== videoState) { console.info("[视频回执]", videoState); lastVideoState = videoState; }
+    if (needsConfirmation) {
+      if (!confirmSeenAt) confirmSeenAt = Date.now();
+      if (verifyVideoConfirmQuestion(latest, spec).reason === "payment") throw new Error("平台要求付费或授权确认，未自动确认，请查看平台原对话");
+      if (accepted) throw new Error("平台要求确认视频参数，请查看原任务");
+      if (!confirmed && canConfirm) {
+        const question = scopedReplies.at(-1);
+        if (question) {
+          if (question.text !== lastConfirmText) {
+            lastConfirmText = question.text;
+            confirmStableSince = Date.now();
           }
-          if (domPercent === null && latestText) {
-            const m = [...latestText.matchAll(/(\\d{1,3})\\s*%/g)].map(x => Number(x[1])).filter(n => n >= 0 && n <= 100);
-            if (m.length) domPercent = m[m.length - 1];
-          }
-          const queuedHint = /排队中|正在排队|队列中|等待生成|in queue|queued/i.test(latestText);
-          const baseline = ${JSON.stringify([...baselineVideos])};
-          const hasVideo = [...document.querySelectorAll('video')].some(v => {
-            const src = v.currentSrc || v.getAttribute('src') || v.querySelector('source')?.getAttribute('src') || '';
-            return Boolean(src && /^https?:\\/\\//i.test(src) && !baseline.includes(src));
-          });
-          return { latestText, domPercent, queuedHint, hasVideo };
-        })()`,
-      )
-      .catch(() => ({ latestText: "", domPercent: null, queuedHint: false, hasVideo: false }));
-
-    if (snapshot.latestText && captchaTextPattern.test(snapshot.latestText)) {
-      throw new Error("Dola 触发人机验证，请稍后或在设置中过验证后重试");
-    }
-    if (snapshot.latestText && quotaTextPattern.test(snapshot.latestText)) {
-      throw new Error(`Dola 账号额度不足：${snapshot.latestText.slice(0, 80)}`);
-    }
-    if (snapshot.latestText && rateLimitTextPattern.test(snapshot.latestText) && !snapshot.hasVideo) {
-      throw new Error("Dola 提示访问频繁，请稍后再试");
-    }
-    if (!autoConfirmed && snapshot.latestText && confirmAskPattern.test(snapshot.latestText) && !snapshot.hasVideo) {
-      autoConfirmed = true;
-      params.onProgress?.({ stage: "queued", percent: 32, message: "已自动确认参数，等待开始渲染…" });
-      await typeAndSendInComposer(page, "确认", params.signal).catch(() => {});
-      continue;
-    }
-
-    const latestShared = await page.js<SharedDoubaoVideo | null>(captureLatestDoubaoVideoScript).catch(() => null);
-    const hasSharedVid = Boolean(latestShared && (latestShared.model?.fallback_api || latestShared.model?.video_list || latestShared.directUrls?.length));
-    const capturedVideos = await page.js<string[]>("window.__DOLA_VIDEOS__ || []").catch(() => []);
-
-    if (snapshot.hasVideo || hasSharedVid || capturedVideos.length > 0 || isVideoCompletedText(snapshot.latestText || "")) {
-      params.onProgress?.({ stage: "downloading", percent: 95, exact: true, message: "正在解析无水印原画视频…" });
-      stablePolls++;
-      if (stablePolls >= 1) {
-        const asset = await extractVideoFromCurrentPage(page, account, baselineVideos, "", params.signal, downloadDir);
-        if (asset) return asset;
-        for (const vidUrl of [...capturedVideos].reverse()) {
-          try {
-            const dl = await downloadMediaBytes(page, vidUrl, account, "video", params.signal);
-            return { mediaType: "video", type: "binary", data: dl.data, mimeType: dl.mimeType };
-          } catch {
-            // 尝试下一个候选流
+          // 等待平台流式输出参数确认清单结束并稳定后再核对与确认，避免在半截文本上误判或过早操作。
+          const settled = !streaming && Date.now() - confirmStableSince >= 500;
+          if (settled) {
+            const verdict = verifyVideoConfirmQuestion(question.text, spec);
+            if (!verdict.ok) {
+              const rejectKey = `${verdict.reason}:${verdict.detail ?? ""}:${question.text.length}`;
+              if (rejectKey !== lastRejectLog) {
+                console.info("[视频确认] 未自动确认", verdict.reason, verdict.detail ?? "");
+                lastRejectLog = rejectKey;
+              }
+              if (verdict.reason === "payment") throw new Error("平台要求付费或授权确认，未自动确认，请查看平台原对话");
+            } else {
+              // 优先点击原回复内嵌的原生确认按钮；若豆包仅返回纯文本确认清单（无按钮），则在原会话发送明确参数确认回复并推进回执基线。
+              const clickedButton = await withForeground(page, () => tryConfirmVideoButton(page, turn, question), signal);
+              if (clickedButton) {
+                confirmed = true;
+                confirmedAt = Date.now();
+                console.info("[视频确认] 已点击页面确认按钮");
+                onProgress?.({ stage: "submitting", step: "confirmed", message: "已确认视频参数，等待平台受理…" });
+              } else if (turn.thread && turn.anchor.startsWith("message:")) {
+                const resPart = spec.resolution !== "auto" ? `、${spec.resolution}` : "";
+                const confirmReply = `确认，请按 ${spec.model}、${spec.ratio}${resPart}、${spec.duration}秒 直接开始生成视频。`;
+                const nextTurn = await withForeground(page, () => sendVideoConfirmationReply(page, turn, question, confirmReply, signal), signal);
+                if (nextTurn) {
+                  Object.assign(turn, nextTurn);
+                  anchorLogged = false;
+                  confirmed = true;
+                  confirmedAt = Date.now();
+                  console.info("[视频确认] 已发送参数确认回复", spec.model, spec.ratio, spec.duration, spec.resolution);
+                  onProgress?.({ stage: "submitting", step: "confirmed", message: "已确认视频参数，等待平台受理…" });
+                }
+              }
+            }
           }
         }
       }
-    } else if (snapshot.queuedHint) {
-      params.onProgress?.({ stage: "queued", message: "Dola 正在排队中…" });
-    } else if (snapshot.domPercent !== null) {
-      params.onProgress?.({ stage: "generating", percent: Math.min(95, snapshot.domPercent), exact: true, message: "Dola 视频生成中" });
-    } else {
-      params.onProgress?.({ stage: "generating", message: "Dola 视频生成中" });
+      if (!confirmed && Date.now() - confirmSeenAt > 45000) {
+        throw new Error(saved ? "平台要求确认视频参数，续查不发送消息，请查看平台原对话" : "平台要求确认视频参数");
+      }
+      if (confirmed && Date.now() - confirmedAt > 60000) throw new Error("平台要求确认视频参数");
+      await sleep(600, signal);
+      continue;
     }
+    if (!accepted && (queued || rendering || complete || acceptedText)) {
+      await recordUsage();
+      accepted = true;
+      onProgress?.({ stage: "queued", percent: 30, step: "sent", message: "平台已受理本轮视频任务" });
+    }
+    const targets = scopedReplies.filter(r => r.hasVideo || r.videoCard || (r.downloads && (r.hasCard || isVideoCompletedText(r.text) || (acceptedText && r !== scopedReplies[0]))));
+    const uniqueTarget = targets.length === 1 ? targets[0] : undefined;
+    // 续查回执指定了回复/媒资时只认同一件成品；候选不唯一或对不上时宁可等待，也不回退到页面上别的视频。
+    const target = uniqueTarget && matchesSavedTarget(uniqueTarget) ? uniqueTarget : undefined;
+    if (target && (target.hasVideo || target.videoCard || isVideoCompletedText(target.text))) {
+      if (target.id.startsWith("message:")) boundReply ||= target.id;
+      if (/^[\w:-]{1,180}$/.test(target.stableMediaId)) boundMedia ||= target.stableMediaId;
+    }
+    await persistReceipt(accepted);
+    const now = Date.now();
+    if (complete && !completedAt) completedAt = now;
+    if (platform === "dola" && target?.videoCard && !target.hasVideo && (videoStarted.get(target.id) ?? 0) <= now) {
+      const opened = await withForeground(page, async () => {
+        const current = (await readVideoTurn(page, turn)).find(reply => reply.id === target.id && reply.mediaId === target.mediaId && matchesSavedTarget(reply));
+        return current && !current.hasVideo && startReplyVideo(page, current);
+      }, signal).catch(() => false);
+      if (opened) {
+        videoStarted.set(target.id, now + 15000);
+        onProgress?.({ stage: "downloading", percent: 92, message: "正在打开本轮作品播放器…" });
+        await sleep(1500, signal);
+        continue;
+      }
+    }
+    for (const reply of scopedReplies) {
+      if (reply !== target || !matchesSavedTarget(reply)) continue;
+      if (reply.rendering || (reply.percent !== null && reply.percent < 100 && !isVideoCompletedText(reply.text))) continue;
+      const downloadKey = reply.id + ":" + reply.mediaId;
+      const prior = downloads.get(downloadKey);
+      if (prior && prior.count === reply.downloads && now < prior.next) continue;
+      downloads.set(downloadKey, { count: reply.downloads, next: now + 15000, attempts: (prior?.attempts ?? 0) + 1 });
+      onProgress?.({ stage: "downloading", percent: 95, message: "正在下载并校验本轮视频…" });
+      // 豆包播放器是展示源，只有成品卡片的下载操作会应用当前账号的水印设置。
+      let asset = platform === "dola" && reply.mediaUrl ? await downloadReplyUrl(reply.mediaUrl, spec, signal).catch(() => undefined) : undefined;
+      if (!asset) asset = await downloadReplyVideo(page, downloadDir, turn, reply, spec, signal);
+      if (!asset && platform === "doubao" && prior && complete) throw new Error("豆包官方下载入口不可用，请核对原任务和「AI 生成水印设置」");
+      if (asset) {
+        if (!accepted) { await recordUsage(); await persistReceipt(true); onProgress?.({ stage: "downloading", step: "sent", message: "本轮视频已交付" }); }
+        onProgress?.({ stage: "downloading", step: "validated", message: "视频完整性校验通过" });
+        return asset;
+      }
+    }
+    if (completedAt && now - completedAt >= 60000) {
+      // 平台已出片但当前页面取不到可下载原件时，刷新原会话继续尝试，不因等待时长结束任务。
+      onProgress?.({ stage: "downloading", step: "recheck", message: "正在刷新原视频任务并重试取回…" });
+      if (turn.thread && turn.anchor.startsWith("message:") && status?.url && new URL(status.url).origin === origin
+        && new URL(status.url).pathname.replace(/\/$/, "") === `/chat/${turn.thread}`) {
+        await page.send("Page.reload").catch(() => {});
+      }
+      downloads.clear();
+      videoStarted.clear();
+      completedAt = 0;
+    } else if (accepted && !completedAt) {
+      onProgress?.(queued ? { stage: "queued", message: "视频正在排队…" }
+        : { stage: "generating", percent: progress == null ? undefined : Math.min(95, progress), exact: progress != null, message: "视频正在生成…" });
+    }
+    await sleep(accepted ? 2000 : 600, signal);
   }
-
-  throw new Error("等待 Dola 视频生成完成超时，请稍后重试");
 }
 
-// ========================= Entitlement Auto-Detection =========================
+// ========================= Entitlement & Identity Auto-Detection =========================
 
-const doubaoQuotaSummaryUrl =
-  "https://www.doubao.com/alice/commerce/sale/subscription/quota/summary/?version_code=20800&language=zh&device_platform=web&doubao_device_platform=web&aid=497858&os=windows&real_aid=497858";
+const doubaoCommonQuery =
+  "version_code=20800&language=zh&device_platform=web&doubao_device_platform=web&aid=497858&os=windows&real_aid=497858";
+const doubaoEntryConfigUrl = `https://www.doubao.com/alice/commerce/sale/subscription/entry/config/?${doubaoCommonQuery}`;
+const doubaoQuotaSummaryUrl = `https://www.doubao.com/alice/commerce/sale/subscription/quota/summary/?${doubaoCommonQuery}`;
+const doubaoAccountInfoUrl = `https://www.doubao.com/alice/user/get_account_info?${doubaoCommonQuery}`;
+const doubaoPassportInfoUrl = "https://accounts.doubao.com/passport/account/info/v2/?aid=497858&device_platform=web";
+const dolaAccountInfoUrl = "https://www.dola.com/alice/user/get_account_info?version_code=20800&device_platform=web";
+const dolaPassportInfoUrl = "https://accounts.dola.com/passport/account/info/v2/?device_platform=web";
+
+function cleanIdentityNickname(value: unknown): string | undefined {
+  if (typeof value !== "string") return undefined;
+  const text = value.replace(/\s+/g, " ").trim().slice(0, 64);
+  if (!text || maskedLogin(text)) return undefined;
+  return text;
+}
+
+function formatPassportPhone(mobile: unknown, countryCode: unknown): string {
+  const raw = typeof mobile === "string" ? mobile.trim() : "";
+  if (!raw) return "";
+  if (raw.startsWith("+")) return maskedLogin(raw);
+  const cc = typeof countryCode === "number" || typeof countryCode === "string" ? String(countryCode).replace(/[^\d]/g, "") : "";
+  if (cc && cc !== "0") {
+    const withCode = maskedLogin(`+${cc} ${raw}`);
+    if (withCode) return withCode;
+  }
+  return maskedLogin(raw);
+}
+
+async function fetchJsonWithRetry<T>(
+  url: string,
+  init: Omit<RequestInit, "signal">,
+  proxy: MuseProxyConfig | null,
+  timeoutMs: number,
+  parse: (json: unknown) => T | null,
+): Promise<T | null> {
+  for (let attempt = 0; attempt < 2; attempt++) {
+    let ipv4Relay: DirectIpv4Relay | null = null;
+    try {
+      let resp: Response;
+      if (attempt === 1 && !proxy?.server) {
+        // 部分 TUN/VPN 环境下直连 IPv6 会触发 ECONNRESET，二次尝试改走 IPv4 优先中继。
+        ipv4Relay = new DirectIpv4Relay();
+        const localProxyUrl = await ipv4Relay.start();
+        resp = await fetch(url, { ...init, signal: AbortSignal.timeout(timeoutMs), proxy: localProxyUrl } as RequestInit);
+      } else {
+        resp = await fetchWithProxy(
+          url,
+          { ...init, signal: AbortSignal.timeout(timeoutMs) },
+          proxy,
+        );
+      }
+      if (!resp.ok) return null;
+      const json = await resp.json().catch(() => null);
+      return parse(json);
+    } catch {
+      if (attempt === 0) await new Promise(resolve => setTimeout(resolve, 250));
+    } finally {
+      if (ipv4Relay) await ipv4Relay.stop().catch(() => {});
+    }
+  }
+  return null;
+}
+
+/**
+ * 直连豆包 / Dola 官方账号接口获取脱敏手机号/邮箱与昵称（无需启动浏览器）：
+ * - `/alice/user/get_account_info`：返回绑定手机号及第三方平台邮箱/名称（含 Dola Google OAuth 账号）
+ * - `accounts.{doubao|dola}.com/passport/account/info/v2/`：返回账号昵称 `screen_name` / `name` 与手机号/邮箱
+ */
+export async function fetchDoubaoAccountIdentity(
+  account: Pick<DoubaoAccountRecord, "platform" | "cookies" | "proxy">,
+): Promise<DoubaoAccountIdentity | null> {
+  if (!hasEssentialDoubaoCookie(account.platform, account.cookies)) return null;
+  const cookieHeader = buildCookieHeader(account.cookies);
+  if (!cookieHeader) return null;
+
+  const isDola = account.platform === "dola";
+  const meta = platformMeta(account.platform);
+  const accountInfoUrl = isDola ? dolaAccountInfoUrl : doubaoAccountInfoUrl;
+  const passportUrl = isDola ? dolaPassportInfoUrl : doubaoPassportInfoUrl;
+
+  type AccountInfoResponse = {
+    code?: number;
+    data?: {
+      base_account_info?: { mobile?: string; email?: string } | null;
+      connect_account_info?: Array<{
+        platform?: string;
+        platform_screen_name?: string;
+        platform_email?: string;
+      }> | null;
+    } | null;
+  };
+
+  type PassportInfoResponse = {
+    message?: string;
+    data?: {
+      screen_name?: string;
+      name?: string;
+      mobile?: string;
+      country_code?: number | string;
+      email?: string;
+      connects?: Array<{
+        platform?: string;
+        platform_screen_name?: string;
+      }> | null;
+    } | null;
+  };
+
+  // 先请求主站 get_account_info；顺序请求可避免 Dola 并发连 accounts.dola.com 时触发连接重置。
+  const accountInfo = await fetchJsonWithRetry(
+    accountInfoUrl,
+    {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Accept: "application/json, text/plain, */*",
+        "Agw-Js-Conv": "str",
+        Referer: meta.chatUrl,
+        Origin: meta.origin,
+        "User-Agent": defaultUserAgent,
+        Cookie: cookieHeader,
+      },
+      body: "{}",
+    },
+    account.proxy,
+    10000,
+    raw => {
+      const json = raw as AccountInfoResponse | null;
+      if (!json || typeof json !== "object") return null;
+      if (typeof json.code === "number" && json.code !== 0) return null;
+      return json.data ?? null;
+    },
+  );
+
+  const connectsFromAccount = Array.isArray(accountInfo?.connect_account_info) ? accountInfo.connect_account_info : [];
+  const connectEmail = connectsFromAccount
+    .map(item => maskedLogin(String(item?.platform_email ?? "")))
+    .find(Boolean) ?? "";
+  const primaryLogin =
+    maskedLogin(String(accountInfo?.base_account_info?.mobile ?? ""))
+    || maskedLogin(String(accountInfo?.base_account_info?.email ?? ""))
+    || connectEmail
+    || undefined;
+  const accountConnectNickname = connectsFromAccount
+    .map(item => cleanIdentityNickname(item?.platform_screen_name))
+    .find(Boolean);
+
+  // Dola Google 等第三方登录账号在 get_account_info 中已同时返回脱敏邮箱与昵称，无需再请求 accounts.dola.com。
+  if (isDola && primaryLogin && accountConnectNickname) {
+    return { loginAccount: primaryLogin, nickname: accountConnectNickname };
+  }
+
+  const passportInfo = await fetchJsonWithRetry(
+    passportUrl,
+    {
+      method: "GET",
+      headers: {
+        Accept: "application/json, text/plain, */*",
+        Referer: meta.chatUrl,
+        Origin: meta.origin,
+        "User-Agent": defaultUserAgent,
+        Cookie: cookieHeader,
+      },
+    },
+    account.proxy,
+    10000,
+    raw => {
+      const json = raw as PassportInfoResponse | null;
+      if (!json || typeof json !== "object" || !json.data) return null;
+      if (typeof json.message === "string" && json.message && json.message.toLowerCase() !== "success") return null;
+      return json.data;
+    },
+  );
+
+  if (!accountInfo && !passportInfo) return null;
+
+  const connectsFromPassport = Array.isArray(passportInfo?.connects) ? passportInfo.connects : [];
+
+  const loginAccount =
+    primaryLogin
+    || formatPassportPhone(passportInfo?.mobile, passportInfo?.country_code)
+    || maskedLogin(String(passportInfo?.email ?? ""))
+    || undefined;
+
+  const nickname =
+    cleanIdentityNickname(passportInfo?.screen_name)
+    || cleanIdentityNickname(passportInfo?.name)
+    || accountConnectNickname
+    || connectsFromPassport.map(item => cleanIdentityNickname(item?.platform_screen_name)).find(Boolean);
+
+  if (!loginAccount && !nickname) return null;
+  return { loginAccount, nickname };
+}
 
 /**
  * 直连官方接口快速识别账号订阅档位与实时剩余额度（无需启动浏览器）：
  * - Dola：固定返回 dola_free（无付费档）
- * - 豆包：POST /alice/commerce/sale/subscription/quota/summary/ 精确识别 sku_key 与 quota_remaining_amount
- * 接口失败时返回 null，不覆盖现有档位。
+ * - 豆包：并发拉取 `/subscription/entry/config/` 与 `/subscription/quota/summary/`（携带 `Agw-Js-Conv: str` 与 `product_line: "membership"`），
+ *   结合 `membership_display_name`、`subs_status`、`is_gift`、`sku_key` 精确区分「免费体验 / 标准套餐 / 加强套餐 / 高级套餐」。
+ * 接口全部失败时返回 null，不覆盖现有档位。
  */
 export async function fetchDoubaoAccountEntitlement(
   account: Pick<DoubaoAccountRecord, "platform" | "cookies" | "proxy">,
@@ -5619,43 +4197,112 @@ export async function fetchDoubaoAccountEntitlement(
   const cookieHeader = buildCookieHeader(account.cookies);
   if (!cookieHeader) return null;
 
-  try {
-    const resp = await fetchWithProxy(
-      doubaoQuotaSummaryUrl,
-      {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          Accept: "application/json, text/plain, */*",
-          Referer: "https://www.doubao.com/chat/",
-          Origin: "https://www.doubao.com",
-          "User-Agent": defaultUserAgent,
-          Cookie: cookieHeader,
-        },
-        body: "{}",
-        signal: AbortSignal.timeout(12000),
-      },
-      account.proxy,
-    );
-    if (!resp.ok) return null;
-    const json = (await resp.json().catch(() => null)) as {
-      code?: number;
-      data?: {
-        current_subscription?: { sku_key?: string; name?: string };
+  const headers = {
+    "Content-Type": "application/json",
+    Accept: "application/json, text/plain, */*",
+    "Agw-Js-Conv": "str",
+    Referer: "https://www.doubao.com/chat/",
+    Origin: "https://www.doubao.com",
+    "User-Agent": defaultUserAgent,
+    Cookie: cookieHeader,
+  };
+
+  type EntryConfigResponse = {
+    code?: number;
+    data?: {
+      has_active_subscription?: boolean;
+      membership_display_name?: string;
+      subs_status?: string;
+      subscription?: {
         sku_key?: string;
-        quota_remaining_amount?: number | string | null;
-        quota_total_amount?: number | string | null;
-        remaining_amount?: number | string | null;
-        total_amount?: number | string | null;
-        quota_blance_usage?: Array<{ total_amount?: number | string | null }>;
-      };
+        is_gift?: boolean;
+      } | null;
     } | null;
-    if (!json || typeof json !== "object") return null;
-    if (typeof json.code === "number" && json.code !== 0) return null;
-    if (!json.data || typeof json.data !== "object") return null;
-    const data = json.data;
-    const skuKey = String(data.current_subscription?.sku_key ?? data.sku_key ?? "").trim();
-    const mapped = mapSkuToSubscriptionTier(skuKey, "doubao");
+  };
+
+  type QuotaSummaryResponse = {
+    code?: number;
+    data?: {
+      current_subscription?: {
+        sku_key?: string;
+        name?: string;
+        is_gift?: boolean;
+        display?: { short_name?: string; product_name?: string } | null;
+      } | null;
+      member_info?: { hasActiveSubscription?: boolean } | null;
+      sku_key?: string;
+      quota_remaining_amount?: number | string | null;
+      quota_total_amount?: number | string | null;
+      remaining_amount?: number | string | null;
+      total_amount?: number | string | null;
+      quota_blance_usage?: Array<{ total_amount?: number | string | null }>;
+    } | null;
+  };
+
+  try {
+    const [entryData, quotaData] = await Promise.all([
+      fetchJsonWithRetry(
+        doubaoEntryConfigUrl,
+        { method: "POST", headers, body: "{}" },
+        account.proxy,
+        12000,
+        raw => {
+          const json = raw as EntryConfigResponse | null;
+          if (!json || typeof json !== "object") return null;
+          if (typeof json.code === "number" && json.code !== 0) return null;
+          return json.data && typeof json.data === "object" ? json.data : null;
+        },
+      ),
+      fetchJsonWithRetry(
+        doubaoQuotaSummaryUrl,
+        { method: "POST", headers, body: JSON.stringify({ product_line: "membership" }) },
+        account.proxy,
+        12000,
+        raw => {
+          const json = raw as QuotaSummaryResponse | null;
+          if (!json || typeof json !== "object") return null;
+          if (typeof json.code === "number" && json.code !== 0) return null;
+          return json.data && typeof json.data === "object" ? json.data : null;
+        },
+      ),
+    ]);
+
+    if (!entryData && !quotaData) return null;
+
+    const skuKey = String(
+      entryData?.subscription?.sku_key
+      ?? quotaData?.current_subscription?.sku_key
+      ?? quotaData?.sku_key
+      ?? "",
+    ).trim();
+    const displayName = String(
+      entryData?.membership_display_name
+      ?? quotaData?.current_subscription?.display?.short_name
+      ?? quotaData?.current_subscription?.name
+      ?? "",
+    ).trim();
+    const subsStatus = typeof entryData?.subs_status === "string" ? entryData.subs_status.trim() : "";
+    const isGift =
+      entryData?.subscription?.is_gift === true || quotaData?.current_subscription?.is_gift === true
+        ? true
+        : entryData?.subscription?.is_gift === false || quotaData?.current_subscription?.is_gift === false
+          ? false
+          : null;
+    const hasActiveSubscription =
+      typeof entryData?.has_active_subscription === "boolean"
+        ? entryData.has_active_subscription
+        : typeof quotaData?.member_info?.hasActiveSubscription === "boolean"
+          ? quotaData.member_info.hasActiveSubscription
+          : null;
+
+    const mapped = resolveDoubaoSubscriptionTier({
+      skuKey,
+      displayName,
+      subsStatus,
+      isGift,
+      hasActiveSubscription,
+      platform: "doubao",
+    });
 
     const parseQuotaNum = (val: unknown): number | null => {
       if (val === undefined || val === null || val === "") return null;
@@ -5665,14 +4312,13 @@ export async function fetchDoubaoAccountEntitlement(
       return Number.isFinite(n) ? n : null;
     };
 
-    const parsedRem = parseQuotaNum(data.quota_remaining_amount ?? data.remaining_amount);
-    const officialQuotaRemaining = mapped.tier === "free" && parsedRem === 0 ? null : parsedRem;
+    const parsedRem = parseQuotaNum(quotaData?.quota_remaining_amount ?? quotaData?.remaining_amount);
 
-    let officialQuotaTotal = parseQuotaNum(data.quota_total_amount ?? data.total_amount);
-    if (officialQuotaTotal === null && Array.isArray(data.quota_blance_usage) && data.quota_blance_usage.length > 0) {
+    let officialQuotaTotal = parseQuotaNum(quotaData?.quota_total_amount ?? quotaData?.total_amount);
+    if (officialQuotaTotal === null && Array.isArray(quotaData?.quota_blance_usage) && quotaData.quota_blance_usage.length > 0) {
       let sum = 0;
       let anyValid = false;
-      for (const entry of data.quota_blance_usage) {
+      for (const entry of quotaData.quota_blance_usage) {
         const amt = parseQuotaNum(entry?.total_amount);
         if (amt !== null) {
           sum += amt;
@@ -5681,6 +4327,12 @@ export async function fetchDoubaoAccountEntitlement(
       }
       if (anyValid) officialQuotaTotal = sum;
     }
+
+    // 免费体验赠送额度也会有可用余额，仅当无任何额度记录（剩余为 0 且总额缺失/为 0）时记为 null。
+    const officialQuotaRemaining =
+      mapped.tier === "free" && parsedRem === 0 && (officialQuotaTotal === null || officialQuotaTotal === 0)
+        ? null
+        : parsedRem;
 
     return {
       subscriptionTier: mapped.tier,
@@ -5695,12 +4347,27 @@ export async function fetchDoubaoAccountEntitlement(
   }
 }
 
-/** 刷新单个账号的订阅档位与官方剩余额度并写回 store；永不抛错。 */
+/** 刷新单个账号的订阅档位、官方剩余额度与脱敏身份/昵称并写回 store；永不抛错。 */
 export async function refreshDoubaoAccountEntitlement(id: string): Promise<DoubaoAccountEntitlement | null> {
   try {
     const account = await doubaoStore.getAccount(id);
     if (!account || !hasEssentialDoubaoCookie(account.platform, account.cookies)) return null;
-    const info = await fetchDoubaoAccountEntitlement(account);
+    const [info, identity] = await Promise.all([
+      fetchDoubaoAccountEntitlement(account),
+      fetchDoubaoAccountIdentity(account).catch(() => null),
+    ]);
+    if (identity) {
+      const patch: { loginAccount?: string; nickname?: string } = {};
+      if (identity.loginAccount && identity.loginAccount !== account.loginAccount) {
+        patch.loginAccount = identity.loginAccount;
+      }
+      if (identity.nickname && identity.nickname !== account.nickname) {
+        patch.nickname = identity.nickname;
+      }
+      if (patch.loginAccount || patch.nickname) {
+        await doubaoStore.updateAccount(id, patch).catch(() => null);
+      }
+    }
     if (!info) return null;
     await doubaoStore.updateEntitlement(id, info);
     return info;
@@ -5711,7 +4378,7 @@ export async function refreshDoubaoAccountEntitlement(id: string): Promise<Douba
 
 let startupEntitlementRefreshStarted = false;
 
-/** 服务启动时对尚未识别过档位（subscriptionDetectedAt === 0）的账号进行后台非阻塞识别。 */
+/** 服务启动时对尚未识别过档位或缺少身份信息/过期的账号进行后台非阻塞识别。 */
 export function scheduleStartupEntitlementRefresh(): void {
   if (startupEntitlementRefreshStarted) return;
   startupEntitlementRefreshStarted = true;
@@ -5745,8 +4412,11 @@ export async function probeDoubaoAccount(id: string) {
 
   const meta = platformMeta(account.platform);
   try {
-    // 1. 先直连官方接口快速获取精确订阅档位与实时剩余额度
-    let entitlement = await fetchDoubaoAccountEntitlement(account);
+    // 1. 先直连官方接口快速获取精确订阅档位、实时剩余额度以及脱敏账号/昵称
+    let [entitlement, httpIdentity] = await Promise.all([
+      fetchDoubaoAccountEntitlement(account),
+      fetchDoubaoAccountIdentity(account).catch(() => null),
+    ]);
     let unlockedModels: string[] | undefined;
     let modelSummary = "";
 
@@ -5757,13 +4427,24 @@ export async function probeDoubaoAccount(id: string) {
         throw new Error(`${meta.label} 登录态已失效，请重新登录`);
       }
 
-      // 若页面刷新了 Cookie，重新补一次官方档位查询（若前面未取到）
-      if (!entitlement && account.platform === "doubao") {
-        entitlement = await fetchDoubaoAccountEntitlement({
+      // 若页面刷新了 Cookie，重新补一次官方档位与身份查询（若前面未取到）
+      if ((!entitlement && account.platform === "doubao") || !httpIdentity?.loginAccount || !httpIdentity?.nickname) {
+        const refreshedCred = {
           platform: account.platform,
           cookies: harvested.cookies,
           proxy: account.proxy,
-        });
+        };
+        const [retryEntitlement, retryIdentity] = await Promise.all([
+          !entitlement && account.platform === "doubao" ? fetchDoubaoAccountEntitlement(refreshedCred) : Promise.resolve(null),
+          !httpIdentity?.loginAccount || !httpIdentity?.nickname ? fetchDoubaoAccountIdentity(refreshedCred).catch(() => null) : Promise.resolve(null),
+        ]);
+        if (retryEntitlement) entitlement = retryEntitlement;
+        if (retryIdentity) {
+          httpIdentity = {
+            loginAccount: httpIdentity?.loginAccount || retryIdentity.loginAccount,
+            nickname: httpIdentity?.nickname || retryIdentity.nickname,
+          };
+        }
       }
 
       if (account.platform === "doubao") {
@@ -5789,6 +4470,41 @@ export async function probeDoubaoAccount(id: string) {
           }
         }
       }
+      if (account.platform === "dola") {
+        // 账号校验只核实创作入口，不填写草稿或提交生成；入口不可用不等于登录失效。
+        const available = await enterCreationPage(page, "dola", "video").catch(() => false);
+        modelSummary = available ? "（视频入口可用）" : "（视频入口未确认）";
+        console.info("[Dola 入口]", available ? "videoReady" : "videoUnavailable");
+      }
+
+      let resolvedLogin = httpIdentity?.loginAccount ?? "";
+      let resolvedNickname = httpIdentity?.nickname ?? "";
+      // 若直连接口未取到身份或档位，再打开设置面板（含跨 Frame 读取）兜底；设置面板会遮住创作入口，须在模型校验后执行。
+      if (!resolvedLogin || !resolvedNickname || (account.platform === "doubao" && !entitlement)) {
+        const panel = await readAccountPanel(page, account.platform === "dola" ? "dola.com" : "doubao.com", true).catch(() => null);
+        if (panel) {
+          if (!resolvedLogin && panel.identity) resolvedLogin = panel.identity;
+          if (!resolvedNickname && panel.nickname) resolvedNickname = panel.nickname;
+          if (account.platform === "doubao" && !entitlement && panel.subscriptionLabel) {
+            const mapped = resolveDoubaoSubscriptionTier({ displayName: panel.subscriptionLabel, platform: "doubao" });
+            entitlement = {
+              subscriptionTier: mapped.tier,
+              subscriptionSku: "",
+              subscriptionLabel: mapped.label,
+              officialQuotaRemaining: null,
+              officialQuotaTotal: null,
+              unlockedModels,
+              detectedAt: Date.now() / 1000,
+            };
+          }
+        }
+      }
+      const identityPatch: { loginAccount?: string; nickname?: string } = {};
+      if (resolvedLogin && resolvedLogin !== account.loginAccount) identityPatch.loginAccount = resolvedLogin;
+      if (resolvedNickname && resolvedNickname !== account.nickname) identityPatch.nickname = resolvedNickname;
+      if (identityPatch.loginAccount || identityPatch.nickname) {
+        await doubaoStore.updateAccount(id, identityPatch);
+      }
       return { cookieCount: Object.keys(harvested.cookies).length };
     });
 
@@ -5811,6 +4527,7 @@ export async function probeDoubaoAccount(id: string) {
   } catch (error) {
     const msg = error instanceof Error ? error.message : String(error);
     const kind = classifyDoubaoFailure(msg);
+    console.warn("[账号校验]", kind, msg.slice(0, 120));
     await doubaoStore.markFailure(id, kind, msg);
     const updated = await doubaoStore.getAccount(id);
     return {
@@ -5824,39 +4541,37 @@ export async function probeDoubaoAccount(id: string) {
 type ImageAttemptRunner = (
   account: DoubaoAccountRecord,
   params: DoubaoGenerateImageParams,
-  timeoutMs: number,
   attemptState: { sent: boolean },
 ) => Promise<DoubaoGeneratedAsset[]>;
 
 type VideoAttemptRunner = (
   account: DoubaoAccountRecord,
   params: DoubaoGenerateVideoParams,
-  timeoutMs: number,
-  attemptState: { sent: boolean },
+  attemptState: VideoAttempt,
 ) => Promise<DoubaoGeneratedAsset>;
 
-const defaultImageAttemptRunner: ImageAttemptRunner = async (account, params, timeoutMs) =>
+const defaultImageAttemptRunner: ImageAttemptRunner = async (account, params, attemptState) =>
   withDoubaoAccountPage(
     account,
     async ({ page, downloadDir }) => {
       const refs = await materializeReferenceImages(params.images, downloadDir, account.proxy, params.signal);
       return account.platform === "dola"
-        ? runDolaImageOnPage(page, account, params, refs, timeoutMs)
-        : runDoubaoImageOnPage(page, account, params, refs, timeoutMs);
+        ? runDolaImageOnPage(page, { ...params, attemptState }, refs, downloadDir, account.id)
+        : runDoubaoImageOnPage(page, account, { ...params, attemptState }, refs, downloadDir);
     },
     params.signal,
+    account.platform === "dola" ? `${platformMeta("dola").origin}/chat/create-image` : undefined,
   );
 
-const defaultVideoAttemptRunner: VideoAttemptRunner = async (account, params, timeoutMs, attemptState) =>
+const defaultVideoAttemptRunner: VideoAttemptRunner = async (account, params, attemptState) =>
   withDoubaoAccountPage(
     account,
     async ({ page, downloadDir }) => {
       const refs = await materializeReferenceImages(params.images, downloadDir, account.proxy, params.signal);
-      return account.platform === "dola"
-        ? runDolaVideoOnPage(page, account, { ...params, attemptState }, refs, timeoutMs, downloadDir)
-        : runDoubaoVideoOnPage(page, account, { ...params, attemptState }, refs, timeoutMs, downloadDir);
+      return runVideoOnPage(page, account.platform, params, refs, downloadDir, attemptState);
     },
     params.signal,
+    account.platform === "dola" ? `${platformMeta("dola").origin}/chat/create-image` : undefined,
   );
 
 let activeImageAttemptRunner: ImageAttemptRunner = defaultImageAttemptRunner;
@@ -5870,233 +4585,143 @@ export function setDoubaoAttemptRunnersForTest(
   activeVideoAttemptRunner = runners?.video ?? defaultVideoAttemptRunner;
 }
 
-function summarizeFailureReason(rawMessage: string, kind: DoubaoFailureKind): string {
-  const cleaned = rawMessage.replace(/\s+/g, " ").trim();
-  if (kind === "quota") return cleaned.slice(0, 60) || "今日额度已耗尽";
-  if (kind === "captcha") return "触发人机验证";
-  if (kind === "logged_out") return "登录态已失效";
-  if (kind === "rate_limit") return "请求过于频繁";
-  if (kind === "subscription_required") return "该账号未解锁此会员模型";
-  if (/Chromium|意外退出|Browser|WebSocket/i.test(cleaned)) return cleaned.slice(0, 60);
-  if (/超时|timeout/i.test(cleaned)) return "生成等待超时";
-  return cleaned.slice(0, 60) || "平台返回异常";
-}
-
-function emitFailoverNotice(
-  params: { onProgress?: (progress: ProviderProgress) => void },
-  account: DoubaoAccountRecord,
-  pool: DoubaoPoolKind,
-  kind: DoubaoFailureKind,
-  shortReason: string,
-): void {
-  const poolLabel = pool === "image" ? "图片" : "视频";
-  if (kind === "quota") {
-    const message = `账号「${account.label}」今日${poolLabel}额度已耗尽（已降为 C 级），正在自动切换其他可用账号继续生成…`;
-    params.onProgress?.({
-      stage: "queued",
-      percent: 10,
-      message,
-      notice: {
-        id: `quota-${account.id}-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
-        type: "warning",
-        title: "账号额度耗尽，已自动切换账号",
-        message,
-      },
-    });
-    return;
-  }
-
-  const message = `账号「${account.label}」生成失败（原因：${shortReason}），已自动切换其他可用账号继续任务…`;
-  params.onProgress?.({
-    stage: "queued",
-    percent: 10,
-    message,
-    notice: {
-      id: `fail-${account.id}-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
-      type: "warning",
-      title: "账号生成失败，已自动切换账号",
-      message,
-    },
-  });
-}
-
-function buildExhaustedError(pool: DoubaoPoolKind, attemptErrors: string[], acquireErr?: unknown): Error {
-  const poolLabel = pool === "image" ? "图片" : "视频";
-  const detail = attemptErrors.length ? `已尝试账号均失败：${attemptErrors.join("；")}。` : "";
-  const extra = acquireErr instanceof Error ? acquireErr.message : "";
-  const msg = `${detail}${extra || `当前所有可用账号的${poolLabel}池均已达到 C 级或暂不可用，将于次日北京时间 00:00 自动重置回 A 级。`}`;
-  return new Error(msg);
-}
-
 export async function generateDoubaoImage(params: DoubaoGenerateImageParams): Promise<DoubaoGeneratedAsset[]> {
   const prompt = params.prompt.trim();
   if (!prompt) throw new Error("生图提示词不能为空");
 
-  const config = await doubaoStore.getConfig();
-  const timeoutMs = config.imageTimeoutSec * 1000;
+  if (params.size && params.size !== "auto") throw new Error("网页不提供图片尺寸选项，未提交任务");
   const modelKey = params.modelId || params.model;
   const req = resolveModelPlatformRequirement(modelKey);
   const targetPlatform: DoubaoPlatform | undefined = params.platform ?? req.platform;
   const requireVip = targetPlatform === "dola" ? false : req.requireVip;
-  const enabledCount = await doubaoStore.getEnabledCount(targetPlatform);
-  const maxAttempts = Math.max(8, enabledCount + 2);
+  params.signal?.throwIfAborted();
+  params.onProgress?.({ stage: "preparing", step: "allocate", percent: 8, message: "正在分配图片任务窗口…" });
+  const { account, release } = await doubaoStore.acquireForTask(new Set(), params.signal, {
+    pool: "image", platform: targetPlatform, requireVip, model: modelKey,
+    onWait: (used, limit) => params.onProgress?.({ stage: "queued", step: "waitingSlot", message: `当前并发已满 ${used}/${limit}，正在排队等待…` }),
+  });
+  const sendAttempt = { sent: false };
+  const usageInfo = { id: randomUUID(), createdAt: Date.now(), points: calcImageQuotaPoints(account.platform, modelKey) };
+  let receiptSaved = false;
+  let accepted = false;
+  const attemptParams: DoubaoGenerateImageParams = {
+    ...params,
+    onProgress(progress) {
+      if (progress.step === "sent" || progress.stage === "downloading") accepted = true;
+      params.onProgress?.(progress);
+    },
+    saveReceipt: params.saveReceipt ? async data => {
+      await params.saveReceipt!({ ...data, usage: usageInfo });
+      receiptSaved = true;
+    } : undefined,
+  };
+  params.onProgress?.({ stage: "preparing", step: `slot:${account.id.slice(-6)}`, message: "已分配任务窗口" });
 
-  const excludeIds = new Set<string>();
-  const attemptErrors: string[] = [];
-
-  for (let attempt = 0; attempt < maxAttempts; attempt++) {
-    params.signal?.throwIfAborted();
-    const sendAttempt = { sent: false };
-    params.onProgress?.({
-      stage: "queued",
-      percent: 8,
-      message:
-        attempt > 0
-          ? "正在切换其他可用豆包 / Dola 账号继续生图…"
-          : requireVip
-            ? "正在分配豆包付费订阅账号…"
-            : "正在排队分配可用生图账号…",
-    });
-
-    let lease: { account: DoubaoAccountRecord; release: () => void };
-    try {
-      lease = await doubaoStore.acquireForTask(excludeIds, params.signal, {
-        pool: "image",
-        platform: targetPlatform,
-        requireVip,
-        model: modelKey,
-      });
-    } catch (error) {
-      if (params.signal?.aborted) throw error;
-      if (attemptErrors.length > 0) throw buildExhaustedError("image", attemptErrors, error);
-      throw error;
+  try {
+    const assets = await activeImageAttemptRunner(account, attemptParams, sendAttempt);
+    await doubaoStore.recordPoolUsage(account.id, "image", usageInfo.points, usageInfo);
+    if (account.platform === "doubao" && (isCreativeVipTier(account.subscriptionTier) || account.officialQuotaRemaining !== null)) {
+      void refreshDoubaoAccountEntitlement(account.id).catch(() => null);
     }
-
-    const { account, release } = lease;
-    excludeIds.add(account.id);
-
-    try {
-      const assets = await activeImageAttemptRunner(account, params, timeoutMs, sendAttempt);
-      const points = calcImageQuotaPoints(account.platform, modelKey);
-      await doubaoStore.recordPoolUsage(account.id, "image", points);
-      if (isCreativeVipTier(account.subscriptionTier)) {
-        void refreshDoubaoAccountEntitlement(account.id).catch(() => null);
-      }
-      return assets;
-    } catch (error) {
-      if (params.signal?.aborted) throw error;
-      const err = error instanceof Error ? error : new Error(String(error));
-      const kind = classifyDoubaoFailure(err.message);
-      const shortReason = summarizeFailureReason(err.message, kind);
-      attemptErrors.push(`${account.label}（${shortReason}）`);
-
-      if (kind === "quota") {
-        await doubaoStore.markPoolExhausted(account.id, "image", err.message, modelKey);
-      } else {
-        await doubaoStore.markFailure(account.id, kind, err.message, { pool: "image", model: modelKey });
-      }
-      emitFailoverNotice(params, account, "image", kind, shortReason);
-    } finally {
-      release();
+    return assets;
+  } catch (error) {
+    if (params.signal?.aborted) throw error;
+    const err = error instanceof Error ? error : new Error(String(error));
+    if (err.message.startsWith("豆包官方下载") || err.message.includes("未确认本轮消息")) throw err;
+    const kind = classifyDoubaoFailure(err.message);
+    if (account.platform === "doubao") {
+      const step = kind !== "transient" ? kind : sendAttempt.sent ? "noImage"
+        : /图片模式/.test(err.message) ? "imageModeMissing" : /图片模型或比例/.test(err.message) ? "imageSettingsChanged"
+        : /图片模型/.test(err.message) ? "imageModelMissing" : /图片比例/.test(err.message) ? "imageRatioMissing"
+        : /发送按钮/.test(err.message) ? "imageSendUnavailable" : /上传|附件/.test(err.message) ? "uploadFailed"
+        : /草稿|输入框/.test(err.message) ? "imageDraftMissing" : "pageUnavailable";
+      params.onProgress?.({ stage: accepted ? "generating" : "submitting", step });
+      if (!sendAttempt.sent && kind === "transient") throw Object.assign(err, { code: "MEDIA_TASK_FAILED" });
     }
+    if (account.platform === "dola") {
+      const step = /导航到目标页面失败|页面加载就绪超时/.test(err.message) ? "pageUnavailable"
+        : /图片模式/.test(err.message) ? "imageModeMissing" : /图片模型|图片比例/.test(err.message) ? "imageSettingsChanged"
+        : /上传|附件/.test(err.message) ? "uploadFailed" : /发送按钮/.test(err.message) ? "sendUnavailable"
+        : /发送状态/.test(err.message) ? "sendUnknown" : /输入框|输入文字|草稿/.test(err.message) ? "editorUnavailable"
+        : /原图|下载图片/.test(err.message) ? "originalUnavailable" : /超时/.test(err.message) ? "timeout" : kind;
+      console.warn("[Dola] 任务未完成", step, err.stack?.split("\n").find(l => l.includes("engine.ts:"))?.match(/engine.ts:\d+/)?.[0] ?? "");
+      params.onProgress?.({ stage: accepted ? "generating" : "submitting", step });
+      if (kind !== "transient") await doubaoStore.markFailure(account.id, kind, err.message, { pool: "image", model: modelKey });
+      // 已落盘原会话回执且属于等待/取回类问题时沿用中断态，由恢复入口只读复查原任务。
+      if (receiptSaved && kind === "transient") throw err;
+      throw Object.assign(new Error(err.message || "Dola 图片未交付"), { code: "MEDIA_TASK_FAILED" });
+    }
+    if (kind !== "transient") await doubaoStore.markFailure(account.id, kind, err.message, { pool: "image", model: modelKey });
+    throw err;
+  } finally {
+    release();
   }
-
-  throw buildExhaustedError("image", attemptErrors);
 }
 
 export async function generateDoubaoVideo(params: DoubaoGenerateVideoParams): Promise<DoubaoGeneratedAsset> {
   const prompt = params.prompt.trim();
   if (!prompt) throw new Error("生视频提示词不能为空");
 
-  const config = await doubaoStore.getConfig();
-  const timeoutMs = config.videoTimeoutSec * 1000;
   const modelKey = params.modelId || params.model;
   const req = resolveModelPlatformRequirement(modelKey, params.duration);
   const targetPlatform: DoubaoPlatform | undefined = params.platform ?? req.platform;
   const requireVip = targetPlatform === "dola" ? false : req.requireVip;
-  const enabledCount = await doubaoStore.getEnabledCount(targetPlatform);
-  const maxAttempts = Math.max(8, enabledCount + 2);
-
-  const excludeIds = new Set<string>();
-  const attemptErrors: string[] = [];
-
-  for (let attempt = 0; attempt < maxAttempts; attempt++) {
+  params.signal?.throwIfAborted();
+  params.onProgress?.({ stage: "preparing", step: "allocate", percent: 8, message: "正在分配视频任务窗口…" });
+  const { account, release } = await doubaoStore.acquireForTask(new Set(), params.signal, {
+    pool: "video", platform: targetPlatform, requireVip, model: modelKey,
+    onWait: (used, limit) => params.onProgress?.({ stage: "queued", step: "waitingSlot", message: `当前并发已满 ${used}/${limit}，正在排队等待…` }),
+  });
+  let usage: Promise<void> | undefined;
+  const usageInfo = { id: randomUUID(), createdAt: Date.now(), points: calcVideoQuotaPoints(account.platform, modelKey, params.duration ?? 5, params.resolution ?? "720p") };
+  const sendAttempt: VideoAttempt = {
+    usage: usageInfo, accountId: account.id, sent: false,
+    onReceipt() {
+      return usage ??= doubaoStore.recordPoolUsage(account.id, "video", usageInfo.points, usageInfo);
+    },
+  };
+  try {
+    params.onProgress?.({ stage: "preparing", step: `slot:${account.id.slice(-6)}`, message: "已分配任务窗口" });
+    const asset = await activeVideoAttemptRunner(account, params, sendAttempt);
+    if (account.platform === "doubao" && (isCreativeVipTier(account.subscriptionTier) || account.officialQuotaRemaining !== null)) {
+      void refreshDoubaoAccountEntitlement(account.id).catch(() => null);
+    }
+    return asset;
+  } catch (error) {
     params.signal?.throwIfAborted();
-    const sendAttempt = { sent: false };
-    params.onProgress?.({
-      stage: "queued",
-      percent: 8,
-      message:
-        attempt > 0
-          ? "正在切换其他可用豆包 / Dola 账号继续生成视频…"
-          : requireVip
-            ? "正在分配豆包付费订阅账号…"
-            : "正在排队分配可用生视频账号…",
-    });
-
-    let lease: { account: DoubaoAccountRecord; release: () => void };
-    try {
-      lease = await doubaoStore.acquireForTask(excludeIds, params.signal, {
-        pool: "video",
-        platform: targetPlatform,
-        requireVip,
-        model: modelKey,
-      });
-    } catch (error) {
-      if (params.signal?.aborted) throw error;
-      if (attemptErrors.length > 0) throw buildExhaustedError("video", attemptErrors, error);
-      throw error;
+    const reason = error instanceof Error ? error.message : "";
+    if (reason.startsWith("豆包官方下载") || reason.includes("未确认本轮消息")) throw error;
+    if (/音频涉及版权限制/.test(reason)) throw Object.assign(new Error("平台提示音频涉及版权限制，请修改提示词后重新生成"), { code: "MEDIA_TASK_FAILED" });
+    if (/平台要求付费或授权确认/.test(reason)) throw new Error("平台要求付费或授权确认，未自动确认，请查看平台原对话");
+    if (/平台要求确认视频参数/.test(reason)) throw new Error("平台要求确认视频参数，未自动确认，请查看平台原对话");
+    const kind = classifyDoubaoFailure(reason);
+    const failure = {
+      quota: "视频额度不足", captcha: "视频生成需要人机验证", rate_limit: "视频生成访问频繁",
+      logged_out: "视频页面登录态已失效", subscription_required: "视频模型需要开通订阅", transient: "视频页面暂不可用",
+    }[kind];
+    if (kind !== "transient") {
+      await doubaoStore.markFailure(account.id, kind, failure, { pool: "video", model: modelKey });
+      if (!usage) throw Object.assign(new Error(failure), { code: "MEDIA_TASK_FAILED" });
+      throw new Error(failure);
     }
-
-    const { account, release } = lease;
-    excludeIds.add(account.id);
-
-    try {
-      const asset = await activeVideoAttemptRunner(account, params, timeoutMs, sendAttempt);
-      const points = calcVideoQuotaPoints(account.platform, modelKey, params.duration ?? 5, params.resolution ?? "720p");
-      await doubaoStore.recordPoolUsage(account.id, "video", points);
-      if (isCreativeVipTier(account.subscriptionTier)) {
-        void refreshDoubaoAccountEntitlement(account.id).catch(() => null);
-      }
-      return asset;
-    } catch (error) {
-      if (params.signal?.aborted) throw error;
-      const err = error instanceof Error ? error : new Error(String(error));
-
-      if (isDoubaoPendingFailure(err)) {
-        const points = calcVideoQuotaPoints(account.platform, modelKey, params.duration ?? 5, params.resolution ?? "720p");
-        await doubaoStore.recordPoolUsage(account.id, "video", points);
-        const switchMsg = `账号「${account.label}」的视频仍在平台生成中但未能及时取回（可在该账号历史记录中查看），已自动切换其他可用账号重新生成…`;
-        attemptErrors.push(`${account.label}（等待结果超时，平台仍在生成中）`);
-        params.onProgress?.({
-          stage: "queued",
-          percent: 10,
-          message: switchMsg,
-          notice: {
-            id: `pending-${account.id}-${Date.now()}`,
-            type: "warning",
-            title: "账号等待结果超时，已自动切换账号",
-            message: switchMsg,
-          },
-        });
-        continue;
-      }
-
-      const kind = classifyDoubaoFailure(err.message);
-      const shortReason = summarizeFailureReason(err.message, kind);
-      attemptErrors.push(`${account.label}（${shortReason}）`);
-
-      if (kind === "quota") {
-        await doubaoStore.markPoolExhausted(account.id, "video", err.message, modelKey);
-      } else {
-        await doubaoStore.markFailure(account.id, kind, err.message, { pool: "video", model: modelKey });
-      }
-      // 无论主提示词是否已发送（含额度耗尽/人机验证/登录失效/浏览器意外退出等），均通知用户并自动切换其他账号继续任务
-      emitFailoverNotice(params, account, "video", kind, shortReason);
-    } finally {
-      release();
+    if (!sendAttempt.sent) {
+      if (/^视频(?:模式|参数|模型)/.test(reason)) console.warn("[视频提交前]", account.platform, reason);
+      const step = /导航到目标页面失败|页面加载就绪超时|CDP 调用超时/.test(reason) ? "pageUnavailable" : /附件顺序/.test(reason) ? "uploadOrder" : /视频模式/.test(reason) ? "modeMissing" : /视频模型/.test(reason) ? "modelMissing"
+        : /上传入口|附件上传输入框/.test(reason) ? "uploadInputMissing" : /附件数量/.test(reason) ? "uploadCount"
+        : /上传失败|文件过大|格式不支持|数量超限/.test(reason) ? "uploadRejected" : /附件上传中|仍有附件/.test(reason) ? "uploadPending"
+        : /上传|参考图|附件/.test(reason) ? "refMissing" : /视频发送按钮/.test(reason) ? "buttonMissing"
+        : /草稿|输入框/.test(reason) ? "draftMissing" : "settingsMissing";
+      params.onProgress?.({ stage: "submitting", step });
+      throw Object.assign(new Error("视频页面或参数未确认，未提交任务"), { code: "MEDIA_TASK_FAILED" });
     }
+    if (/视频模式|视频参数|视频模型|视频草稿|视频会话|视频发送按钮|输入框|地区受限/.test(reason)) {
+      throw new Error(sendAttempt.sent ? "视频提交未确认，请查看平台原任务" : "视频页面或参数未确认，未提交任务");
+    }
+    if (/上传|附件|参考图/.test(reason)) throw new Error("视频参考图未就绪");
+    if (reason === "平台拒绝视频生成") throw Object.assign(new Error("平台拒绝视频生成"), { code: "MEDIA_TASK_FAILED" });
+    if (sendAttempt.sent || usage) throw new Error("视频未交付，请查看平台原任务，未重复提交");
+    throw new Error(failure);
+  } finally {
+    release();
   }
-
-  throw buildExhaustedError("video", attemptErrors);
 }

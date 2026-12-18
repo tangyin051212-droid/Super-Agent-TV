@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { toolMetadataSchema } from "@toonflow/tools-scaffold/runtime";
+import { toolMetadataSchema } from "@super-agent-tv/tools-scaffold/runtime";
 
 export interface PluginDevelopmentHost {
   resolveWorkspacePath(directory: string, path: string, allowMissing?: boolean): Promise<{ path: string }>;

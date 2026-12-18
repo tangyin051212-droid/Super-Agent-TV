@@ -1,4 +1,4 @@
-import type { BrowserFfmpegCommand, BrowserFfmpegFactory, FfprobeData } from "@toonflow/nodes-scaffold/nodeFfmpeg";
+import type { BrowserFfmpegCommand, BrowserFfmpegFactory, FfprobeData } from "@super-agent-tv/nodes-scaffold/nodeFfmpeg";
 
 export function probeMedia(ffmpeg: BrowserFfmpegFactory, path: string, signal?: AbortSignal) {
   signal?.throwIfAborted();

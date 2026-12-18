@@ -10,7 +10,7 @@
       :label="playingTrack?.name || translate('节点音频')" seekOnWaveform @play="sample?.pause()">
       <template v-if="replacing && duration" #overlay><span class="selectionBand" :style="{ left: range[0] / duration * 100 + '%', width: (range[1] - range[0]) / duration * 100 + '%' }" /></template>
     </audioPlayer>
-    <p v-if="selectedTrack.error.value" class="errorText" role="alert">{{ selectedTrack.error.value }}</p>
+    <p v-if="selectedTrack.error.value" class="errorText" role="alert"><errorNotice :message="selectedTrack.error.value" /></p>
     <div v-if="replacing && duration" class="replaceRange">
       <audio v-if="selectedTrack.src.value" :key="selectedTrack.src.value" :src="selectedTrack.src.value" hidden preload="metadata" @loadedmetadata="readRecordingDuration" />
       <div class="controlHeader"><strong>替换范围</strong><span>{{ range[0].toFixed(2) }} – {{ range[1].toFixed(2) }} 秒</span></div>
@@ -47,21 +47,22 @@
         <span>{{ auditionHint }}</span>
       </div>
       <audio v-if="sampleUrl" ref="sample" :src="sampleUrl" controls controlslist="nodownload" aria-label="处理效果试听" @play="original?.pause()" />
-      <p v-if="previewError" class="errorText" role="alert">{{ previewError }}</p>
+      <p v-if="previewError" class="errorText" role="alert"><errorNotice :message="previewError" /></p>
     </div>
   </div>
 </template>
 
 <script setup lang="ts">
+import errorNotice from "@super-agent-tv/node-shared/errorNotice";
 import { computed, inject, nextTick, onScopeDispose, ref, watch, type Ref } from "vue";
 import { ElButton, ElInputNumber, ElSlider } from "element-plus";
 import { IconHeadphones } from "@tabler/icons-vue";
-import { translate } from "@toonflow/i18n/vue";
-import { useNode, useNodeFfmpeg, useNodeFiles, type NodeMediaValue } from "@toonflow/nodes-scaffold/runtime";
-import type { MediaTool, MediaToolAttachment, ToolField } from "@toonflow/node-shared/mediaTools";
-import { useMediaToolAttachment } from "@toonflow/node-shared/useMediaToolAttachment";
-import { getPcmOptions, isPcmMimeType, type PcmOptions } from "@toonflow/node-shared/pcmPreview";
-import { showNodeError } from "@toonflow/node-shared/showNodeError";
+import { translate } from "@super-agent-tv/i18n/vue";
+import { useNode, useNodeFfmpeg, useNodeFiles, type NodeMediaValue } from "@super-agent-tv/nodes-scaffold/runtime";
+import type { MediaTool, MediaToolAttachment, ToolField } from "@super-agent-tv/node-shared/mediaTools";
+import { useMediaToolAttachment } from "@super-agent-tv/node-shared/useMediaToolAttachment";
+import { getPcmOptions, isPcmMimeType, type PcmOptions } from "@super-agent-tv/node-shared/pcmPreview";
+import { showNodeError } from "@super-agent-tv/node-shared/showNodeError";
 import { renderAudioEffect } from "../audioEffects";
 import type { AudioSegment } from "../audioProcessing";
 import audioClipEditor from "./audioClipEditor.vue";

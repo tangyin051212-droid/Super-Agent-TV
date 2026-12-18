@@ -2,7 +2,7 @@
   <el-dialog :modelValue="true" :title="title" width="min(560px, 94vw)" alignCenter appendToBody destroyOnClose
     :closeOnClickModal="false" :closeOnPressEscape="!saving" :showClose="!saving" @close="emit('close')">
     <div class="automationContent">
-      <el-alert v-if="error" :title="error" type="error" :closable="false" showIcon />
+      <el-alert v-if="error" type="error" :closable="false" showIcon><template #title><errorNotice :message="error" /></template></el-alert>
       <template v-if="view === 'list'">
         <div v-if="!tasks.length && !error" class="muted" role="status">{{ loading ? translate("加载中…") : translate("暂无自动化任务") }}</div>
         <article v-for="task in orderedTasks" :key="task.id" class="taskRow">
@@ -79,7 +79,7 @@
           <div class="taskCopy">
             <div>{{ formatTime(run.startedAt) }}</div>
             <div class="taskMeta">{{ runLabels[run.status] }}</div>
-            <p v-if="run.error" class="runError">{{ translate(run.error) }}</p>
+            <p v-if="run.error" class="runError"><errorNotice :message="run.error" /></p>
           </div>
           <el-button v-if="run.sessionFile && run.status === 'completed'" text @click="emit('result', run.sessionFile, run.id)">查看结果</el-button>
         </article>
@@ -104,12 +104,13 @@
 </template>
 
 <script setup lang="ts">
+import errorNotice from "@super-agent-tv/node-shared/errorNotice";
 import { computed, nextTick, onMounted, ref, useId, watch } from "vue";
 import { ElMessageBox, type ButtonInstance } from "element-plus";
 import { IconDots } from "@tabler/icons-vue";
-import { locale, translate } from "@toonflow/i18n/vue";
-import { useNodeModelSelection } from "@toonflow/nodes-scaffold/nodeAi";
-import type { AgentAutomation, AgentAutomationCommand, AgentSchedule } from "@toonflow/server/agent/types";
+import { locale, translate } from "@super-agent-tv/i18n/vue";
+import { useNodeModelSelection } from "@super-agent-tv/nodes-scaffold/nodeAi";
+import type { AgentAutomation, AgentAutomationCommand, AgentSchedule } from "@super-agent-tv/server/agent/types";
 import { modelChoices } from "@/stores/settings";
 import modelPopover from "@/components/modelPopover.vue";
 import type { AgentAutomationEntry } from "./types";

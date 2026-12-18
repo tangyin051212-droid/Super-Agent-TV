@@ -1,4 +1,4 @@
-import type { ProviderProgress } from "@toonflow/providers";
+import type { ProviderProgress } from "@super-agent-tv/providers";
 import type { LoginPromptSnapshot } from "./loginPrompt";
 
 export type MuseProxyConfig = {
@@ -14,13 +14,14 @@ export type MusePublicProxyConfig = {
 };
 
 export type MuseQuotaInfo = {
+  tokenRemaining?: number;
+  tokenTotal?: number;
   plan: string;
   weeklyReset: string;
   weeklyUsedPct: number | null;
   extraUsedPct: number | null;
   extraLeft: number | null;
   extraExpires: string;
-  rawText: string;
   checkedAt: number;
 };
 
@@ -29,6 +30,7 @@ export type MuseAccountStatus = "unknown" | "ok" | "error";
 export type MuseAccountRecord = {
   id: string;
   label: string;
+  loginAccount?: string;
   cookies: Record<string, string>;
   cookiesExp: Record<string, number>;
   expiryAnchor: number;
@@ -50,6 +52,9 @@ export type MuseExpirySource = "real" | "estimated" | "none";
 export type MusePublicAccount = {
   id: string;
   label: string;
+  loginAccount?: string;
+  tokenRemaining?: number;
+  tokenTotal?: number;
   enabled: boolean;
   status: MuseAccountStatus;
   lastError: string;
@@ -68,15 +73,14 @@ export type MusePublicAccount = {
   proxy: MusePublicProxyConfig | null;
   quota: MuseQuotaInfo | null;
   busy: boolean;
+  activeTasks: number;
+  taskLimit: number;
 };
 
 export type MuseConfig = {
   chromiumPath: string;
   concurrency: number;
-  imageTimeoutSec: number;
-  videoTimeoutSec: number;
-  keepaliveEnabled: boolean;
-  keepaliveDisabledAccounts: boolean;
+  perAccount: number;
 };
 
 export type MusePoolStats = {
@@ -106,22 +110,6 @@ export type MuseInteractiveLoginState = {
   prompt?: LoginPromptSnapshot | null;
 };
 
-export type MuseKeepaliveAccountResult = {
-  id: string;
-  label: string;
-  ok: boolean;
-  skipped?: boolean;
-  reason?: string;
-  vmState?: string;
-  rotated?: boolean;
-};
-
-export type MuseKeepaliveState = {
-  running: boolean;
-  lastRunAt: number;
-  lastResults: MuseKeepaliveAccountResult[];
-};
-
 export type MuseMediaInput =
   | { type: "url"; url: string; mimeType?: string; name?: string }
   | { type: "base64"; data: string; mimeType: string; name?: string }
@@ -133,6 +121,7 @@ export type MuseGenerateImageParams = {
   images?: MuseMediaInput[];
   signal?: AbortSignal;
   onProgress?: (progress: ProviderProgress) => void;
+  saveReceipt?: (data: import("@super-agent-tv/providers").ProviderTaskData) => Promise<void>;
 };
 
 export type MuseGenerateVideoParams = {
@@ -146,6 +135,7 @@ export type MuseGenerateVideoParams = {
   audios?: MuseMediaInput[];
   signal?: AbortSignal;
   onProgress?: (progress: ProviderProgress) => void;
+  saveReceipt?: (data: import("@super-agent-tv/providers").ProviderTaskData) => Promise<void>;
 };
 
 export type MuseGeneratedAsset = {

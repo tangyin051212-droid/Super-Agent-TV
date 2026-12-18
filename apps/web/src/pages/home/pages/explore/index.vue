@@ -18,7 +18,7 @@
     <div v-if="unavailable" class="loadStatus" role="status" aria-live="polite">未开放</div>
     <div v-else-if="loading || loadError" class="loadStatus" :role="loadError ? 'alert' : 'status'" aria-live="polite">
       <template v-if="loadError">
-        <span>{{ loadError }}</span>
+        <span><errorNotice :message="loadError" /></span>
         <el-button text @click="loadMore">重试</el-button>
       </template>
       <span v-else>正在加载作品…</span>
@@ -28,10 +28,11 @@
 </template>
 
 <script setup lang="ts">
+import errorNotice from "@super-agent-tv/node-shared/errorNotice";
 import { computed, nextTick, onMounted, onUnmounted, ref, watch } from "vue";
 import { useVirtualizer } from "@tanstack/vue-virtual";
 import { IconSearch } from "@tabler/icons-vue";
-import type { ExploreCategory, ExplorePage, ExploreProject } from "@toonflow/server/channel";
+import type { ExploreCategory, ExplorePage, ExploreProject } from "@super-agent-tv/server/channel";
 import http from "@/lib/http";
 import exploreCard from "./exploreCard.vue";
 import exploreDetail from "./exploreDetail.vue";

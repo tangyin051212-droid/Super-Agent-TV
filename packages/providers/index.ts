@@ -13,7 +13,7 @@ export type ProviderProgress = Parameters<NonNullable<ProviderContext["reportPro
 export type ProviderProgressStage = ProviderProgress["stage"];
 export type ProviderNotice = NonNullable<ProviderProgress["notice"]>;
 export type AudioConvertOptions = Parameters<ProviderTools["audio"]["convert"]>[1];
-export type { FfmpegFactory, FfmpegCommand } from "@toonflow/ffmpeg/types";
+export type { FfmpegFactory, FfmpegCommand } from "@super-agent-tv/ffmpeg/types";
 
 export const aspectRatioPattern = /^[1-9]\d{0,3}:[1-9]\d{0,3}$/;
 const defaultVideoRatios = ["16:9", "9:16", "1:1", "4:3", "3:4"];

@@ -1,3 +1,3 @@
-export { usePluginServer as useNodeServer } from "@toonflow/plugin-server/vue";
-export { createServerClient } from "@toonflow/plugin-server/client";
-export type { PluginServer } from "@toonflow/plugin-server";
+export { usePluginServer as useNodeServer } from "@super-agent-tv/plugin-server/vue";
+export { createServerClient } from "@super-agent-tv/plugin-server/client";
+export type { PluginServer } from "@super-agent-tv/plugin-server";

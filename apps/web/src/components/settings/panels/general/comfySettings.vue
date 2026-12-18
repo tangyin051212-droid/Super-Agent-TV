@@ -60,7 +60,7 @@ async function refresh() {
   if (loading.value) return;
   loading.value = true;
   try {
-    const result = await http<Status>({ method: "GET", url: "/api/comfy/status", headers: { "x-toonflow-workspace": "1" }, timeout: 60000 });
+    const result = await http<Status>({ method: "GET", url: "/api/comfy/status", headers: { "x-super-agent-tv-workspace": "1" }, timeout: 60000 });
     Object.assign(form, result.settings);
     saved.value = { ...result.settings };
     running.value = result.running === true;
@@ -76,7 +76,7 @@ async function refresh() {
 async function save() {
   saving.value = true;
   try {
-    const result = await http<ComfySettings>({ method: "PUT", url: "/api/comfy/save", data: { ...form }, headers: { "x-toonflow-workspace": "1" }, timeout: 30000 });
+    const result = await http<ComfySettings>({ method: "PUT", url: "/api/comfy/save", data: { ...form }, headers: { "x-super-agent-tv-workspace": "1" }, timeout: 30000 });
     Object.assign(form, result);
     saved.value = { ...result };
     ElMessage.success("ComfyUI 设置已保存");

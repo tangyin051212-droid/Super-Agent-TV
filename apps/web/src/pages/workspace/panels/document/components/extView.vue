@@ -1,7 +1,7 @@
 <template>
   <section class="extView" :aria-label="context.resource.label" @keydown.ctrl.s.capture.prevent="save" @keydown.meta.s.capture.prevent="save">
     <div v-if="context.error || runtimeError" class="extError" role="alert">
-      <span>{{ context.error || runtimeError }}</span>
+      <span><errorNotice :message="context.error || runtimeError" /></span>
       <span class="errorActions">
         <el-button v-if="session.conflict" text size="small" @click="reloadDisk">载入磁盘版本</el-button>
         <el-button v-if="context.dirty && session.extension.text" text size="small" @click="saveCopy">另存副本</el-button>
@@ -17,9 +17,10 @@
 </template>
 
 <script setup lang="ts">
+import errorNotice from "@super-agent-tv/node-shared/errorNotice";
 import { computed, onErrorCaptured, onBeforeUnmount, ref, shallowRef, watch } from "vue";
-import type { ExtContext } from "@toonflow/ext-scaffold/runtime";
-import { usePluginServerFactory } from "@toonflow/plugin-server/vue";
+import type { ExtContext } from "@super-agent-tv/ext-scaffold/runtime";
+import { usePluginServerFactory } from "@super-agent-tv/plugin-server/vue";
 import { ElMessage, ElMessageBox } from "element-plus";
 import type { IDockviewPanelProps } from "dockview-vue";
 import type { EditorParams } from "../documentSession";

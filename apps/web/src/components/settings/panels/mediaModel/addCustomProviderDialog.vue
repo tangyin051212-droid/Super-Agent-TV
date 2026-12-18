@@ -33,7 +33,7 @@
         <section v-if="mode === 'builtin' && (listLoading || builtinSourceLoading || listError || sourceError || !vendors.length)" class="providerContent" :aria-busy="listLoading || builtinSourceLoading">
           <el-text v-if="listLoading || builtinSourceLoading" type="info">正在获取…</el-text>
           <template v-else-if="listError || sourceError">
-            <el-alert :title="listError || sourceError" type="error" :closable="false" showIcon />
+            <el-alert type="error" :closable="false" showIcon><template #title><errorNotice :message="listError || sourceError" /></template></el-alert>
             <el-button @click="listError ? listRefresh++ : sourceRefresh++">重试</el-button>
           </template>
           <el-text v-else type="info">暂无供应商</el-text>
@@ -53,7 +53,7 @@
             <el-table-column prop="id" label="模型 ID" minWidth="220" showOverflowTooltip />
             <el-table-column prop="label" label="显示名称" minWidth="180" showOverflowTooltip />
           </el-table>
-          <el-alert v-if="formError" :title="formError" type="error" :closable="false" showIcon />
+          <el-alert v-if="formError" type="error" :closable="false" showIcon><template #title><errorNotice :message="formError" /></template></el-alert>
         </section>
         <section v-else v-loading="loadingSource" class="providerContent dialogContent">
           <el-form class="importForm" labelPosition="top" :disabled="saving || loadingSource || (!!provider && !revision)" @submit.prevent>
@@ -104,7 +104,7 @@
               <el-input v-if="promptExpanded" :modelValue="developmentPrompt" type="textarea" :rows="10" resize="none" readonly aria-label="供应商开发提示词" />
             </details>
           </section>
-          <el-alert v-if="formError" class="formError" :title="formError" type="error" :closable="false" showIcon />
+          <el-alert v-if="formError" class="formError" type="error" :closable="false" showIcon><template #title><errorNotice :message="formError" /></template></el-alert>
         </section>
       </el-scrollbar>
     </div>
@@ -117,17 +117,18 @@
 </template>
 
 <script setup lang="ts">
-import { translate } from "@toonflow/i18n/vue";
+import errorNotice from "@super-agent-tv/node-shared/errorNotice";
+import { translate } from "@super-agent-tv/i18n/vue";
 import axios from "axios";
 import { computed, defineAsyncComponent, onBeforeUnmount, ref, shallowRef, watch, type Component } from "vue";
-import formCreate, { copyProviderRules, type Api, type Options } from "@toonflow/provider-web/formCreate";
+import formCreate, { copyProviderRules, type Api, type Options } from "@super-agent-tv/provider-web/formCreate";
 import { IconFileCode, IconCode, IconFolderOpen, IconCopy, IconSparkles, IconLink } from "@tabler/icons-vue";
 import { ElMessage } from "element-plus";
 import { useBuiltinProviders } from "@/lib/builtinProviders";
-import { modelIcon } from "@toonflow/model-icons";
+import { modelIcon } from "@super-agent-tv/model-icons";
 import messageMarkdown from "@/components/messageMarkdown.vue";
-import { invalidateNodeModels } from "@toonflow/nodes-scaffold/nodeAi";
-import type { MediaProvider } from "@toonflow/provider-web/types";
+import { invalidateNodeModels } from "@super-agent-tv/nodes-scaffold/nodeAi";
+import type { MediaProvider } from "@super-agent-tv/provider-web/types";
 import { providerPrompt } from "./providerPrompt";
 import { modelChoices, saveSettings } from "@/stores/settings";
 import { writeClipboardText } from "@/lib/clipboard";
@@ -209,7 +210,7 @@ async function loadSource(fileName: string) {
   loadingSource.value = true;
   try {
     const { data } = await axios.get<{ code: number; data: { source: string; revision: string }; message?: string }>("/api/providers/media/source", {
-      params: { fileName }, headers: { "x-toonflow-workspace": "1" }, signal: controller.signal,
+      params: { fileName }, headers: { "x-super-agent-tv-workspace": "1" }, signal: controller.signal,
     });
     if (controller.signal.aborted) return;
     if (data.code !== 200 || !data.data) throw new Error(data.message || "读取供应商代码失败");
@@ -279,7 +280,7 @@ async function addProvider() {
     if (provider) {
       const response = await withTerminalConfirm(allowTerminal => axios.put<{ code: number; data: MediaProvider; message?: string }>("/api/providers/media/save", {
         fileName: provider.fileName, revision: revision.value, source: code.value, allowTerminal,
-      }, { headers: { "x-toonflow-workspace": "1" } }));
+      }, { headers: { "x-super-agent-tv-workspace": "1" } }));
       if (!response) return;
       const { data } = response;
       if (data.code !== 200 || !data.data) throw new Error(data.message || "保存供应商代码失败");

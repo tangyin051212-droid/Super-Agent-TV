@@ -2,7 +2,7 @@ import type { Edge, Node, ViewportTransform } from "@vue-flow/core";
 import axios from "axios";
 import type useWorkspaceFiles from "@/lib/workspaceFiles";
 import { isCanvasFile } from "@/pages/workspace/canvasFile";
-import { ASSET_ROOT, LEGACY_ASSET_ROOT, canvasAssetDirectory } from "@toonflow/asset-paths";
+import { ASSET_ROOT, LEGACY_ASSET_ROOT, canvasAssetDirectory } from "@super-agent-tv/asset-paths";
 
 /** 资产目录与 Agent 会话目录不参与画布发现：新布局用「资产」，旧布局用 assets。 */
 function isAssetDirectoryName(name: string) {
@@ -10,7 +10,7 @@ function isAssetDirectoryName(name: string) {
 }
 
 type Files = ReturnType<typeof useWorkspaceFiles>;
-type CanvasFile = { toonflowCanvas: true; nodes: Node[]; edges: Edge[]; viewport: ViewportTransform };
+type CanvasFile = { superAgentTvCanvas: true; nodes: Node[]; edges: Edge[]; viewport: ViewportTransform };
 
 /** 旧的独立图片/视频节点已并入对应的生成节点，读取画布时就地改写节点类型与端口。 */
 const mergedNodeTypes: Record<string, string> = {
@@ -89,7 +89,7 @@ export async function readCanvasFiles(files: Files, path = "", options: Omit<Doc
       if (!/\.json$/i.test(entry.name) || !await isCanvasFile(files, entry.path, signal)) continue;
       const data = await files.readJson<CanvasFile>(entry.path, signal);
       signal?.throwIfAborted();
-      if (data?.toonflowCanvas !== true || !Array.isArray(data.nodes) || !Array.isArray(data.edges) || !data.viewport
+      if (data?.superAgentTvCanvas !== true || !Array.isArray(data.nodes) || !Array.isArray(data.edges) || !data.viewport
         || ![data.viewport.x, data.viewport.y, data.viewport.zoom].every(Number.isFinite) || data.viewport.zoom <= 0
         || data.nodes.some(node => !node || typeof node.id !== "string" || !node.id || /[\\/\0]/.test(node.id) || [".", ".."].includes(node.id))) {
         throw new Error(`画布文件格式无效：${entry.path}`);
@@ -116,7 +116,7 @@ async function directoryExists(files: Files, path: string) {
 export async function copyCanvasFiles(files: Files, path: string, target: string) {
   const canvases = await readCanvasFiles(files, path);
   if (!canvases.length) { await files.copy(path, target); return []; }
-  const temporary = `.toonflowCopy${crypto.randomUUID()}`;
+  const temporary = `.superAgentTvCopy${crypto.randomUUID()}`;
   const root = canvases.length ? (await files.list()).entries : [];
   const hasAssetRoot = (name: string) => root.some(entry => entry.type === "directory" && entry.path === name);
   const copiedAssets: string[] = [];

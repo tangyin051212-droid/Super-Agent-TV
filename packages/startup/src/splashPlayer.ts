@@ -1,5 +1,5 @@
 import { dlopen, ptr } from "bun:ffi";
-import { existsSync, readFileSync } from "@toonflow/file";
+import { existsSync, readFileSync } from "@super-agent-tv/file";
 import { join, resolve } from "node:path";
 
 function createLogoBitmapPlayer(logoPath: string, width: number, height: number, pixels: Uint8Array) {

@@ -259,6 +259,7 @@ const props = withDefaults(
       titleDetail?: string;
       loading?: boolean;
       processing?: boolean | { text: string; cancelling?: boolean; cancel?: () => void };
+      taskActive?: boolean;
       progress?: NodeGenerationProgress | null;
       readOnly?: boolean;
       previewReady?: boolean;
@@ -306,6 +307,15 @@ const cardHeight = computed(() =>
   ),
 );
 const { id: nodeId, node } = useNode();
+const activeTaskNodes = inject<Set<string> | undefined>("activeTaskNodes", undefined);
+if (activeTaskNodes) {
+  // 只在任务开始和结束时通知入边，进度数值变化不刷新连线。卸载时同步清理。
+  watch(() => !props.readOnly && !props.loading && !!(props.taskActive || props.processing || props.progress), (active, _, onCleanup) => {
+    if (!active) return;
+    activeTaskNodes.add(nodeId);
+    onCleanup(() => activeTaskNodes.delete(nodeId));
+  }, { immediate: true });
+}
 const documentContext = inject<NodeDocumentContext | undefined>("nodeDocument", undefined);
 const documentTarget = computed(() => interactive.value ? documentContext?.targets.get(nodeId) : undefined);
 const skeletonElement = ref<HTMLElement>();
@@ -474,12 +484,12 @@ function resizeWithKeyboard(event: KeyboardEvent) {
 onScopeDispose(() => finishResize());
 watch(() => [interactive.value, props.loading, documentTarget.value], () => finishResize());
 const localStartHandle = computed(() => (connectionStartHandle.value?.nodeId === nodeId ? connectionStartHandle.value : undefined));
-// 输入命中区按卡片高度均分，起点相对 18px 端口的左上角计算。
+// 输入命中区按卡片高度均分，起点相对端口中心计算。
 function getHandleStyle(index: number, count: number) {
   const position = (index + 1) / (count + 1);
   return {
     top: `${position * 100}%`,
-    "--zoneTop": `calc(9px + ${(index / count - position) * 100}cqh)`,
+    "--zoneTop": `${(index / count - position) * 100}cqh`,
     "--zoneHeight": `${100 / count}cqh`,
   };
 }
@@ -691,10 +701,9 @@ function moveHandle(event: PointerEvent) {
   if (event.pointerType === "touch" || connectionStartHandle.value) return;
   const element = event.currentTarget as HTMLElement;
   const rect = element.getBoundingClientRect();
-  if (!rect.width || !rect.height) return;
-  // 以 Handle 中心为原点，按画布缩放还原距离，限制总偏移半径为 6px。
-  const x = ((event.clientX - rect.left - rect.width / 2) / rect.width) * 18;
-  const y = ((event.clientY - rect.top - rect.height / 2) / rect.height) * 18;
+  // 图标按固定 150% 屏幕尺寸显示，指针的屏幕距离也按同一比例换算。
+  const x = (event.clientX - rect.left) / 1.5;
+  const y = (event.clientY - rect.top) / 1.5;
   const strength = Math.min(0.3, 6 / (Math.hypot(x, y) || 1));
   element.style.setProperty("--handleX", `${x * strength}px`);
   element.style.setProperty("--handleY", `${y * strength}px`);
@@ -828,12 +837,12 @@ watch(
     opacity: 1;
   }
 
-  /* 连接点中心离卡片 12px，半径 9px。斜向接近时让这段空隙也保持悬停。 */
+  /* 斜向接近连接点时，让卡片到端口中心的间隙也保持悬停。 */
   &:hover .cardContainer .handleLayer:is(.left, .right)::before {
     content: "";
     position: absolute;
     inset-block: 0;
-    width: 21px;
+    width: 12px;
     pointer-events: auto;
   }
 
@@ -1129,8 +1138,11 @@ watch(
       display: flex;
       align-items: center;
       justify-content: center;
-      width: 18px;
-      height: 18px;
+      /* Vue Flow 用布局宽高和边界坐标定位连线。锚点始终留在圆心，只缩放图标和命中区。 */
+      width: 0;
+      height: 0;
+      min-width: 0;
+      min-height: 0;
       border: 0;
       background: transparent;
       color: var(--el-text-color-secondary);
@@ -1146,13 +1158,16 @@ watch(
       &::before {
         content: "";
         position: absolute;
-        inset: -13px;
+        inset: -22px;
         border-radius: 50%;
+        scale: min(1, calc(var(--canvasHandleScale, 1.5) / 1.5));
       }
 
       .handleIcon {
+        flex: none;
         pointer-events: none;
         opacity: 0;
+        scale: var(--canvasHandleScale, 1.5);
         transform: translate(var(--handleX, 0px), var(--handleY, 0px));
         transition: transform 120ms ease-out, opacity 120ms ease-out;
       }
@@ -1162,6 +1177,12 @@ watch(
       &.connecting .handleIcon,
       &[data-connection-status] .handleIcon {
         opacity: 1;
+        border-radius: 50%;
+        background: var(--canvasGridBackground, var(--el-bg-color));
+      }
+
+      &:is(.linking, .connecting, [data-connection-status]) .handleIcon {
+        transform: none;
       }
 
       &:hover,
@@ -1188,13 +1209,13 @@ watch(
       .handleLayer { z-index: 10; }
 
       .nodeHandle.target {
-        &::before {
-          inset: auto;
+        &::after {
+          content: "";
+          position: absolute;
           top: var(--zoneTop);
           left: 0;
-          width: calc(100cqw + 21px);
+          width: calc(100cqw + 12px);
           height: var(--zoneHeight);
-          border-radius: 0;
         }
       }
 

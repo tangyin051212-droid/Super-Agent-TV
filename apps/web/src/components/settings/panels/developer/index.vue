@@ -9,7 +9,7 @@
         <el-button type="primary" :icon="IconTerminal2" :loading="opening" :disabled="!actualPlatform.isDesktop" @click="openDevTools">打开 DevTools</el-button>
       </div>
       <el-text v-if="!actualPlatform.isDesktop" type="info">浏览器模式请从浏览器菜单打开开发者工具。</el-text>
-      <el-text v-if="requestError" type="danger" role="alert">{{ requestError }}</el-text>
+      <el-text v-if="requestError" type="danger" role="alert"><errorNotice :message="requestError" /></el-text>
       <div class="developerRow">
         <div class="toolDescription">
           <h3>模拟平台</h3>
@@ -61,7 +61,7 @@
           <el-button type="primary" :loading="savingUpdateUrl" @click="saveCustomUpdateUrl">保存</el-button>
         </div>
       </div>
-      <el-text v-if="!isRemoteConnection && updateUrlError" type="danger" role="alert">{{ updateUrlError }}</el-text>
+      <el-text v-if="!isRemoteConnection && updateUrlError" type="danger" role="alert"><errorNotice :message="updateUrlError" /></el-text>
       <div v-if="!isRemoteConnection" class="pluginInstaller">
         <div class="installerHeader">
           <h3>手动安装插件</h3>
@@ -80,7 +80,7 @@
           <el-input v-model="pluginUrl" :disabled="!!installing" :placeholder="`https://example.com/${selectedInstaller.example}`" :aria-label="`${selectedInstaller.label}文件地址`" clearable @keyup.enter="installUrl" />
           <el-button type="primary" :icon="IconDownload" :loading="installing === 'url'" :disabled="!!installing || !pluginUrl.trim()" @click="installUrl">从 URL 安装</el-button>
         </div>
-        <el-text v-if="installError" type="danger" role="alert">{{ installError }}</el-text>
+        <el-text v-if="installError" type="danger" role="alert"><errorNotice :message="installError" /></el-text>
         <el-text v-else-if="installedName" type="success" role="status">{{ installedName }} 已安装</el-text>
       </div>
       <div class="storageManager">
@@ -96,7 +96,7 @@
             <el-button :icon="IconRefresh" :disabled="storageBusy" @click="loadStorage">刷新列表</el-button>
           </div>
         </div>
-        <el-text v-if="storageError" type="danger" role="alert">{{ storageError }}</el-text>
+        <el-text v-if="storageError" type="danger" role="alert"><errorNotice :message="storageError" /></el-text>
         <el-text v-else-if="storageMessage" type="success" role="status">{{ translate(storageMessage) }}</el-text>
         <div v-for="entry in storageEntries" :key="entry.key" class="storageItem">
           <div class="storageHeader">
@@ -134,14 +134,15 @@
 </template>
 
 <script setup lang="ts">
-import { locale, msg, translate, type MessageDescriptor } from "@toonflow/i18n/vue";
+import errorNotice from "@super-agent-tv/node-shared/errorNotice";
+import { locale, msg, translate, type MessageDescriptor } from "@super-agent-tv/i18n/vue";
 import { computed, defineAsyncComponent, ref, watch } from "vue";
 import { useRouter } from "vue-router";
 import { useDeveloperStore } from "@/stores/developer";
 import { useHelloStore } from "@/stores/hello";
 import { saveSettings, settings } from "@/stores/settings";
 import { desktopUpdateSnapshot } from "@/stores/desktopUpdate";
-import type { updateSnapshot } from "@toonflow/server/desktop";
+import type { updateSnapshot } from "@super-agent-tv/server/desktop";
 import saveFile from "@/lib/saveFile";
 import { actualPlatform, isRemoteConnection, platformSimulation, setPlatformSimulation } from "@/lib/platform";
 import { installPluginFile } from "../../installPluginFile";
@@ -307,7 +308,7 @@ async function exportStorage() {
   storageMessage.value = "";
   try {
     const data = readStorage();
-    await saveFile(new Blob([JSON.stringify(data, null, 2)], { type: "application/json" }), "toonflowLocalStorage.json");
+    await saveFile(new Blob([JSON.stringify(data, null, 2)], { type: "application/json" }), "superAgentTvLocalStorage.json");
   } catch (err) {
     storageError.value = err instanceof Error ? err.message : "导出缓存失败";
   }
@@ -371,11 +372,11 @@ async function installPlugin(sourceType: "file" | "url", file?: File) {
     if (file) {
       installedName.value = await installPluginFile(type, file, forceInstall.value);
     } else {
-      const { data } = await axios.post(`/api/${type === "ext" ? "ext" : `${type}s`}/install`, { url: pluginUrl.value.trim(), force: forceInstall.value }, { headers: { "x-toonflow-workspace": "1" } });
+      const { data } = await axios.post(`/api/${type === "ext" ? "ext" : `${type}s`}/install`, { url: pluginUrl.value.trim(), force: forceInstall.value }, { headers: { "x-super-agent-tv-workspace": "1" } });
       if (data.code !== 200) throw new Error(data.message || "安装失败");
       installedName.value = data.data.name;
-      window.dispatchEvent(new CustomEvent("toonflow:plugin-installed", { detail: { type, name: data.data.name } }));
-      if (type === "ext") window.dispatchEvent(new CustomEvent("toonflow:ext-updated", { detail: { name: data.data.name } }));
+      window.dispatchEvent(new CustomEvent("superAgentTv:plugin-installed", { detail: { type, name: data.data.name } }));
+      if (type === "ext") window.dispatchEvent(new CustomEvent("superAgentTv:ext-updated", { detail: { name: data.data.name } }));
     }
   } catch (err) {
     installError.value = axios.isAxiosError<{ message?: string }>(err) ? err.response?.data.message || "安装失败，请检查网络后重试" : err instanceof Error ? err.message : "安装失败";
@@ -392,7 +393,7 @@ async function openDevTools() {
   opening.value = true;
   requestError.value = "";
   try {
-    const response = await fetch("/api/desktop/devtools", { method: "POST", headers: { "x-toonflow-desktop": "1", "Accept-Language": locale.value } });
+    const response = await fetch("/api/desktop/devtools", { method: "POST", headers: { "x-super-agent-tv-desktop": "1", "Accept-Language": locale.value } });
     if (!response.ok) throw new Error((await response.json()).message || "打开开发者工具失败，请重试。");
   } catch (error) {
     requestError.value = error instanceof Error ? error.message : "打开开发者工具失败，请重试。";

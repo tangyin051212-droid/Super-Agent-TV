@@ -1,4 +1,4 @@
-import { markMessages } from "@toonflow/i18n";
+import { markMessages } from "@super-agent-tv/i18n";
 import { getRuntimePlatform } from "@/lib/platform";
 import type { ModelAsset } from "@/utils/localModel/catalog";
 import { githubRawSources, githubSources } from "@/utils/localModel/assets/sources";

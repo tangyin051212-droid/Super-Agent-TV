@@ -1,6 +1,7 @@
 <template>
   <nodeSkeleton
     v-bind="nodeProps"
+    :taskActive="processing || !!player?.capturing"
     :titleDetail="metadata.width && metadata.height ? `${metadata.width}x${metadata.height}` : ''"
     v-model:bottomVisible="node.selected"
     :topVisible="node.selected"
@@ -35,8 +36,8 @@
       <div v-else-if="lastResultMatches" class="resultSummary">
         <span>{{ lastResult!.scenes.length }} 个镜头<span v-if="lastResult!.audio"> · 原音轨</span></span>
       </div>
-      <p v-if="errorMessage" class="errorMessage nodrag nopan nowheel" role="alert">{{ errorMessage }}</p>
-      <p v-else-if="lastResultMatches && lastResult?.ai?.overviewError" class="warningMessage">镜头分析已保存，全片总结失败：{{ lastResult.ai.overviewError }}</p>
+      <p v-if="errorMessage" class="errorMessage nodrag nopan nowheel" role="alert"><errorNotice :message="errorMessage" source="node" /></p>
+      <p v-else-if="lastResultMatches && lastResult?.ai?.overviewError" class="warningMessage">镜头分析已保存，全片总结失败：<errorNotice :message="lastResult.ai.overviewError" source="node" /></p>
       <p v-else-if="lastResultMatches && lastResult?.warning" class="warningMessage">{{ lastResult.warning }}</p>
     </div>
     <template #bottom>
@@ -82,7 +83,7 @@
             </template>
           </div>
         </div>
-        <p v-if="settings.aiEnabled && modelError" class="errorMessage" role="alert">{{ modelError }}</p>
+        <p v-if="settings.aiEnabled && modelError" class="errorMessage" role="alert"><errorNotice :message="modelError" source="node" /></p>
       </el-card>
     </template>
   </nodeSkeleton>
@@ -90,22 +91,23 @@
 </template>
 
 <script setup lang="ts">
+import errorNotice from "@super-agent-tv/node-shared/errorNotice";
 import { computed, inject, nextTick, onScopeDispose, reactive, ref, shallowRef, watch } from "vue";
 import { IconMovie, IconPhoto, IconUpload, IconFolder, IconWaveSine, IconScissors, IconAdjustmentsHorizontal, IconSparkles, IconTransfer, IconMaximize, IconFileText, IconArrowUp, IconPlayerStop } from "@tabler/icons-vue";
 import { ElMessage, ElSelect, ElOption, ElOptionGroup, ElButton, ElCard, ElCheckbox, ElPopover, ElInputNumber, ElSwitch, ElProgress } from "element-plus";
 import {
   findNodeModel, getNodeModelKey, isNodeOutput, nodeSkeleton, useNode, useNodeInputs, useNodeModelSelection, uploadNodeFile,
   type NodeHandle, type NodeMediaValue, type WorkspaceFiles, type NodeAiModel, type BrowserFfmpegFactory,
-} from "@toonflow/nodes-scaffold/runtime";
+} from "@super-agent-tv/nodes-scaffold/runtime";
 import { analyzeVideo, type AnalysisResult } from "./videoAnalysis";
 import { useResultNodes } from "./resultNodes";
 import { analyzeSceneDescriptions } from "./aiAnalysis";
 import analysisReport from "./analysisReport.vue";
-import videoPlayer from "@toonflow/node-video/videoPlayer";
-import promptInput from "@toonflow/node-shared/promptInput";
-import { groupNodeModels } from "@toonflow/node-shared/groupNodeModels";
-import modelLabel from "@toonflow/node-shared/modelLabel";
-import modelSelect from "@toonflow/node-shared/modelSelect";
+import videoPlayer from "@super-agent-tv/node-video/videoPlayer";
+import promptInput from "@super-agent-tv/node-shared/promptInput";
+import { groupNodeModels } from "@super-agent-tv/node-shared/groupNodeModels";
+import modelLabel from "@super-agent-tv/node-shared/modelLabel";
+import modelSelect from "@super-agent-tv/node-shared/modelSelect";
 
 defineOptions({
   inheritAttrs: false,

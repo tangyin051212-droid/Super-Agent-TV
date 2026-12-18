@@ -39,7 +39,7 @@ async function listCanvasFiles(directory: string) {
     const full = join(directory, entry.name);
     try {
       const head = (await readFile(full, "utf8")).slice(0, 4096);
-      if (/^\s*\{\s*"toonflowCanvas"\s*:\s*true\s*[,}]/.test(head) || JSON.parse(head.trimStart())?.toonflowCanvas === true) {
+      if (/^\s*\{\s*"superAgentTvCanvas"\s*:\s*true\s*[,}]/.test(head) || JSON.parse(head.trimStart())?.superAgentTvCanvas === true) {
         files.push(entry.name);
       }
     } catch { /* 非画布 JSON，跳过 */ }

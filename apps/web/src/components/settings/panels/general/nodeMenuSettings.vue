@@ -8,7 +8,7 @@
     </div>
     <p class="description">像右键菜单一样整理节点。拖动调整顺序或移入子菜单，点击眼睛隐藏，修改后自动保存。</p>
     <div v-if="loadError" class="loadError" role="alert">
-      <span>{{ loadError }}</span>
+      <span><errorNotice :message="loadError" /></span>
       <el-button size="small" :loading="loading" @click="loadNodes">重试</el-button>
     </div>
     <p v-else-if="loading" class="description" role="status">正在读取节点列表…</p>
@@ -128,12 +128,13 @@
 </template>
 
 <script setup lang="ts">
+import errorNotice from "@super-agent-tv/node-shared/errorNotice";
 import axios from "axios";
-import { translate } from "@toonflow/i18n/vue";
+import { translate } from "@super-agent-tv/i18n/vue";
 import { computed, onBeforeUnmount, onMounted, ref, watch, type Component } from "vue";
 import { ElMessage, type InputInstance } from "element-plus";
 import { IconBox, IconFolder, IconFolderOpen, IconFolderMinus, IconRestore, IconChevronRight, IconEdit, IconEye, IconEyeOff, IconPlus, IconDragDrop, IconFileText, IconMusic, IconMusicBolt, IconPhotoAi, IconCameraAi, IconArrowUp, IconArrowDown } from "@tabler/icons-vue";
-import { normalizeNodeMenu, resolveNodeMenu, serializeNodeMenu, type NodeMenuItem } from "@toonflow/server/nodeMenu";
+import { normalizeNodeMenu, resolveNodeMenu, serializeNodeMenu, type NodeMenuItem } from "@super-agent-tv/server/nodeMenu";
 import { generalSettings, updateGeneralSettings } from "@/stores/settings";
 import { touchScreen } from "@/lib/platform";
 
@@ -366,7 +367,7 @@ async function loadNodes() {
   loading.value = true;
   try {
     const { data } = await axios.get<{ code: number; data: { name: string; displayName: string; enabled?: boolean }[] }>("/api/nodes/get", {
-      headers: { "Cache-Control": "no-cache", "x-toonflow-workspace": "1" },
+      headers: { "Cache-Control": "no-cache", "x-super-agent-tv-workspace": "1" },
     });
     if (request !== loadRequest) return;
     if (data.code !== 200 || !Array.isArray(data.data) || data.data.some(node => !node || typeof node.name !== "string" || !/^[a-z][a-zA-Z0-9]*$/.test(node.name))) {
@@ -381,17 +382,17 @@ async function loadNodes() {
   }
 }
 
-function refreshInstalled(event: WindowEventMap["toonflow:plugin-installed"]) {
+function refreshInstalled(event: WindowEventMap["superAgentTv:plugin-installed"]) {
   if (event.detail.type === "node") void loadNodes();
 }
 
 onMounted(() => {
   void loadNodes();
-  window.addEventListener("toonflow:plugin-installed", refreshInstalled);
+  window.addEventListener("superAgentTv:plugin-installed", refreshInstalled);
 });
 onBeforeUnmount(() => {
   loadRequest++;
-  window.removeEventListener("toonflow:plugin-installed", refreshInstalled);
+  window.removeEventListener("superAgentTv:plugin-installed", refreshInstalled);
 });
 </script>
 

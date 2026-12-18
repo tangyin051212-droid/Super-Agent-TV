@@ -64,15 +64,15 @@
 import { computed, ref, watch } from "vue";
 import { IconMusic, IconUpload, IconFolder, IconTransfer, IconScissors, IconGauge, IconTextRecognition, IconPlayerStop } from "@tabler/icons-vue";
 import { ElButton, ElMessage } from "element-plus";
-import { nodeSkeleton, nodeTools, useNode, z, type NodeHandle } from "@toonflow/nodes-scaffold/runtime";
-import { useAudioTranscription } from "@toonflow/node-shared/useAudioTranscription";
-import { getMediaMimeType } from "@toonflow/node-shared/mediaTypes";
-import { isPcmMimeType, type PcmOptions } from "@toonflow/node-shared/pcmPreview";
-import { useMediaToolResult } from "@toonflow/node-shared/mediaTools";
-import { useToolProgress, useEstimatedProgress } from "@toonflow/node-shared/useToolProgress";
+import { nodeSkeleton, nodeTools, useNode, z, type NodeHandle } from "@super-agent-tv/nodes-scaffold/runtime";
+import { useAudioTranscription } from "@super-agent-tv/node-shared/useAudioTranscription";
+import { getMediaMimeType } from "@super-agent-tv/node-shared/mediaTypes";
+import { isPcmMimeType, type PcmOptions } from "@super-agent-tv/node-shared/pcmPreview";
+import { useMediaToolResult } from "@super-agent-tv/node-shared/mediaTools";
+import { useToolProgress, useEstimatedProgress } from "@super-agent-tv/node-shared/useToolProgress";
 import audioPlayer from "./components/audioPlayer.vue";
 import audioActions from "./components/audioActions.vue";
-import mediaToolMenu from "@toonflow/node-shared/mediaToolMenu";
+import mediaToolMenu from "@super-agent-tv/node-shared/mediaToolMenu";
 
 defineOptions({
   inheritAttrs: false,

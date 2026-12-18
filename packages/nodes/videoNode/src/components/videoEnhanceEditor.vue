@@ -7,7 +7,7 @@
       <el-button v-if="frameUrl" size="small" @click="closeFrame">返回视频</el-button>
       <el-button v-else size="small" :loading="!!capturing" :disabled="!playable || !width || seeking || oversized" @click="capture">查看当前帧细节</el-button>
     </div>
-    <p v-if="frameError" role="alert">{{ frameError }}</p>
+    <p v-if="frameError" role="alert"><errorNotice :message="frameError" /></p>
     <imageUpscaleEditor v-if="frameUrl" :src="frameUrl" :values="values" videoFrame @updateValues="emit('updateValues', $event)" />
     <videoScaleOptions :label="scaleLabel" :options="scales" :modelValue="factor" :isDisabled="scaleDisabled"
       @update:modelValue="emit('updateValues', { [key]: $event })">
@@ -23,15 +23,16 @@
 </template>
 
 <script setup lang="ts">
+import errorNotice from "@super-agent-tv/node-shared/errorNotice";
 import { computed, onScopeDispose, ref, shallowRef, watch } from "vue";
 import { ElButton } from "element-plus";
-import { translate } from "@toonflow/i18n/vue";
-import { useNode, useNodeFfmpeg, useNodeFiles, type NodeMediaValue } from "@toonflow/nodes-scaffold/runtime";
-import { probeMedia, runCommand } from "@toonflow/node-shared/mediaCommands";
-import { showNodeError } from "@toonflow/node-shared/showNodeError";
-import type { MediaTool } from "@toonflow/node-shared/mediaTools";
-import { fitsUpscaleSize, upscaleScales } from "@toonflow/node-image/upscaleTiles";
-import imageUpscaleEditor from "@toonflow/node-image/imageUpscaleEditor";
+import { translate } from "@super-agent-tv/i18n/vue";
+import { useNode, useNodeFfmpeg, useNodeFiles, type NodeMediaValue } from "@super-agent-tv/nodes-scaffold/runtime";
+import { probeMedia, runCommand } from "@super-agent-tv/node-shared/mediaCommands";
+import { showNodeError } from "@super-agent-tv/node-shared/showNodeError";
+import type { MediaTool } from "@super-agent-tv/node-shared/mediaTools";
+import { fitsUpscaleSize, upscaleScales } from "@super-agent-tv/node-image/upscaleTiles";
+import imageUpscaleEditor from "@super-agent-tv/node-image/imageUpscaleEditor";
 import videoPlayer from "./videoPlayer.vue";
 import videoScaleOptions, { interpolationFactors } from "./videoScaleOptions.vue";
 import { videoFrameRate } from "../videoToolJob";

@@ -1,5 +1,5 @@
 {
-  "name": "@toonflow/mobile",
+  "name": "@super-agent-tv/mobile",
   "private": true,
   "type": "module",
   "scripts": {
@@ -9,9 +9,9 @@
     "typecheck": "tsc"
   },
   "dependencies": {
-    "@toonflow/file": "workspace:*",
-    "@toonflow/server": "workspace:*",
-    "@toonflow/web": "workspace:*",
+    "@super-agent-tv/file": "workspace:*",
+    "@super-agent-tv/server": "workspace:*",
+    "@super-agent-tv/web": "workspace:*",
     "express": "^5.2.1"
   },
   "devDependencies": {

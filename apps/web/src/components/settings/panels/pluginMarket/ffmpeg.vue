@@ -11,7 +11,7 @@
         <el-button  :icon="IconRefresh" :loading="loading" :disabled="saving || submitting" @click="refreshStatus">重新检测</el-button>
       </div>
       <p class="introduction">Agent和部分节点插件、工具插件、供应商在处理音视频时可能需要 FFmpeg，按需安装即可。</p>
-      <el-alert v-if="statusError" :title="statusError" type="error" :closable="false" showIcon />
+      <el-alert v-if="statusError" type="error" :closable="false" showIcon><template #title><errorNotice :message="statusError" /></template></el-alert>
       <div class="downloadHeader">
         <span>下载线路</span>
         <el-text v-if="status" type="info" >{{ availableSourceCount }} 条可用线路</el-text>
@@ -55,7 +55,7 @@
           :indeterminate="busy && !download.total"
           :status="download.phase === 'error' ? 'exception' : download.phase === 'completed' ? 'success' : undefined" />
       </div>
-      <el-alert v-if="downloadError" :title="downloadError" type="error" :closable="false" showIcon />
+      <el-alert v-if="downloadError" type="error" :closable="false" showIcon><template #title><errorNotice :message="downloadError" /></template></el-alert>
     </el-card>
 
     <el-collapse class="advancedSettings">
@@ -91,7 +91,8 @@
 </template>
 
 <script setup lang="ts">
-import { translate } from "@toonflow/i18n/vue";
+import errorNotice from "@super-agent-tv/node-shared/errorNotice";
+import { translate } from "@super-agent-tv/i18n/vue";
 import { computed, onBeforeUnmount, ref, watch } from "vue";
 import axios from "axios";
 import { ElMessage } from "element-plus";
@@ -109,7 +110,7 @@ type FfmpegStatus = {
 };
 
 const props = withDefaults(defineProps<{ visible?: boolean; downloadOnOpen?: boolean }>(), { visible: true, downloadOnOpen: false });
-const headers = { "x-toonflow-workspace": "1" };
+const headers = { "x-super-agent-tv-workspace": "1" };
 const toolNames = ["ffmpeg", "ffprobe"] as const;
 const modeDescriptions = {
   auto: "优先使用已下载的版本；未下载时，从当前 Super-Agent-TV 服务的系统 PATH 查找。",

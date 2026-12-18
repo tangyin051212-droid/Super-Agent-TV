@@ -3,7 +3,7 @@ import type { Application, Request, Response, NextFunction } from "express";
 import type { Server } from "node:http";
 import type { Socket } from "node:net";
 import { posix } from "node:path";
-import type { AuthIdentity } from "@toonflow/multi-tenant-auth";
+import type { AuthIdentity } from "@super-agent-tv/multi-tenant-auth";
 import { authenticateHost, authenticateWeb } from "./index";
 import { creationPort, isEnabled } from "./mode";
 import { errorFromCause } from "@/lib/responseFormat";
@@ -163,7 +163,7 @@ export async function multiTenantAccess(req: Request, res: Response, next: NextF
   }
   const user: AuthIdentity | null = !publicWeb && authenticateHost(req)
     ? { id: "admin", userName: "", role: "admin" } : await authenticateWeb(req);
-  if (!user) throw Object.assign(new Error("请先登录 Toonflow"), { status: 401 });
+  if (!user) throw Object.assign(new Error("请先登录 Super-Agent-TV"), { status: 401 });
   res.locals.multiTenantUser = user;
   if (!["GET", "HEAD", "OPTIONS"].includes(req.method)) getAppOrigin(req);
   if (user.role === "admin") return runWithIdentity(user, next);

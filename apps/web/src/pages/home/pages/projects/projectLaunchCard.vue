@@ -1,9 +1,12 @@
 <template>
   <el-card class="projectLaunchCard" shadow="never" :bodyStyle="{ padding: '0', height: '100%' }">
     <button class="projectLaunch" type="button" :disabled="disabled || loading" :aria-busy="loading" title="输入名称一键新建项目" @click="emit('create')">
-      <span class="launchIcon">
-        <icon-loader-2 v-if="loading" class="isLoading" :size="24" aria-hidden="true" />
-        <icon-plus v-else :size="24" aria-hidden="true" />
+      <span class="launchArt">
+        <robotMascot class="launchRobot" scene="greet" />
+        <span class="launchIcon">
+          <icon-loader-2 v-if="loading" class="isLoading" :size="19" aria-hidden="true" />
+          <icon-plus v-else :size="19" aria-hidden="true" />
+        </span>
       </span>
       <span class="launchText">
         <span class="launchTitle">新建项目</span>
@@ -14,6 +17,8 @@
 </template>
 
 <script setup lang="ts">
+import robotMascot from "@/components/robotMascot.vue";
+
 defineProps<{ disabled: boolean; loading: boolean }>();
 const emit = defineEmits<{ create: [] }>();
 </script>
@@ -50,20 +55,35 @@ const emit = defineEmits<{ create: [] }>();
 
     &:focus-visible { outline: 2px solid var(--el-color-primary); outline-offset: -2px; }
     &:disabled { cursor: wait; opacity: 0.6; }
-    .launchIcon {
-      display: grid;
-      place-items: center;
-      width: 36px;
-      height: 36px;
-      border-radius: 50%;
-      background: var(--el-color-primary);
-      color: var(--el-color-white);
+    .launchArt {
+      position: relative;
+      width: 112px;
+      background: radial-gradient(closest-side, #a886f52b, transparent);
 
-      .isLoading { animation: launchSpin 1.5s linear infinite; }
-
-      @media (prefers-reduced-motion: reduce) {
-        .isLoading { animation: none; }
+      .launchRobot {
+        width: 100%;
+        filter: drop-shadow(0 5px 5px #381a6526);
       }
+
+      .launchIcon {
+        position: absolute;
+        right: 0;
+        bottom: 2px;
+        display: grid;
+        place-items: center;
+        width: 28px;
+        height: 28px;
+        border: 2px solid var(--el-bg-color-overlay);
+        border-radius: 50%;
+        background: var(--el-color-primary);
+        color: var(--el-color-white);
+      }
+    }
+
+    @media (prefers-reduced-motion: no-preference) {
+      .launchRobot { transition: transform 180ms ease-out; }
+      &:is(:hover, :focus-visible):enabled .launchRobot { transform: translateY(-4px) rotate(-3deg); }
+      .isLoading { animation: launchSpin 1.5s linear infinite; }
     }
 
     .launchText {

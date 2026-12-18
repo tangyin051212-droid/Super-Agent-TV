@@ -99,7 +99,7 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, ref, watch } from "vue";
 import { ElMessage } from "element-plus";
-import { t } from "@toonflow/i18n/vue";
+import { t } from "@super-agent-tv/i18n/vue";
 import { useWorkspaceStore, type Project } from "@/stores/workspace";
 import {
   extractErrorMessage,

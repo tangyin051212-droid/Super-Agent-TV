@@ -1,6 +1,6 @@
 import { $ } from "bun";
-import { copyFileSync, existsSync, mkdirSync, realpathSync, rmSync, writeAtomic } from "@toonflow/file";
-import { file } from "@toonflow/file/bun";
+import { copyFileSync, existsSync, mkdirSync, realpathSync, rmSync, writeAtomic } from "@super-agent-tv/file";
+import { file } from "@super-agent-tv/file/bun";
 import { homedir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { parseArgs } from "node:util";
@@ -79,7 +79,7 @@ if (!initial) {
     previousHash = previous.hash;
     if (platform === "linux" && previous.deb !== undefined) {
       const deb = previous.deb;
-      if (deb?.file !== `toonflow-${previous.version}-linux-${process.arch}.deb`
+      if (deb?.file !== `super-agent-tv-${previous.version}-linux-${process.arch}.deb`
         || !Number.isSafeInteger(deb.size) || deb.size <= 0 || typeof deb.sha256 !== "string" || !/^[0-9a-f]{64}$/.test(deb.sha256)) {
         throw new Error("上一构建的 Debian 安装包信息无效。");
       }

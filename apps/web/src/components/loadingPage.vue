@@ -1,11 +1,14 @@
 <template>
   <teleport to="body">
-    <div v-if="visible" class="loadingPage" role="status" aria-label="正在加载项目" />
+    <div v-if="visible" class="loadingPage" role="status" aria-label="正在加载项目">
+      <robotMascot class="loadingRobot" scene="making" />
+    </div>
   </teleport>
 </template>
 
 <script setup lang="ts">
 import { watch } from "vue";
+import robotMascot from "./robotMascot.vue";
 
 const props = defineProps<{ active: boolean }>();
 const visible = defineModel<boolean>("visible", { default: false });
@@ -22,7 +25,15 @@ watch(() => props.active, active => {
   position: fixed;
   inset: 0;
   z-index: 1100;
+  display: grid;
+  place-items: center;
   background: var(--el-bg-color);
+
+  .loadingRobot {
+    position: relative;
+    width: min(120px, 30vmin);
+    filter: drop-shadow(0 6px 8px #381a6526);
+  }
 
   // 网格单独成层，用 transform 从中心缩小入场，不逐帧重绘背景尺寸。
   &::before {

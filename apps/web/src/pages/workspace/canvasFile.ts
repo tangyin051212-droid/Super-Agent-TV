@@ -1,5 +1,5 @@
 import axios from "axios";
-import { ASSET_ROOT, LEGACY_ASSET_ROOT, canvasAssetDirectory } from "@toonflow/asset-paths";
+import { ASSET_ROOT, LEGACY_ASSET_ROOT, canvasAssetDirectory } from "@super-agent-tv/asset-paths";
 import type useWorkspaceFiles from "@/lib/workspaceFiles";
 
 type CanvasAssetNode = { id: string; data?: unknown };
@@ -48,16 +48,16 @@ export async function isCanvasFile(files: Pick<ReturnType<typeof useWorkspaceFil
     signal?.throwIfAborted();
     if (!/^\s*\{/.test(header)) return false;
     // ACT: 自有保存格式将标记置于根对象首字段；其他顺序完整解析，避免嵌套标记误判。
-    if (/^\s*\{\s*"toonflowCanvas"\s*:\s*true\s*[,}]/.test(header)) return true;
+    if (/^\s*\{\s*"superAgentTvCanvas"\s*:\s*true\s*[,}]/.test(header)) return true;
     try {
-      return JSON.parse(header.trimStart())?.toonflowCanvas === true;
+      return JSON.parse(header.trimStart())?.superAgentTvCanvas === true;
     } catch (error) {
       if (!(error instanceof SyntaxError)) throw error;
       if (new TextEncoder().encode(header).byteLength < headerBytes) return false;
     }
     const content = await files.readText(path, undefined, signal);
     signal?.throwIfAborted();
-    return JSON.parse(content.trimStart())?.toonflowCanvas === true;
+    return JSON.parse(content.trimStart())?.superAgentTvCanvas === true;
   } catch (error) {
     signal?.throwIfAborted();
     if (error instanceof SyntaxError) return false;

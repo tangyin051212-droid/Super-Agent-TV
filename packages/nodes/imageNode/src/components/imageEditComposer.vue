@@ -24,8 +24,8 @@ import { computed, inject, onScopeDispose, ref, watch } from "vue";
 import { useNode, useVueFlow } from "@vue-flow/core";
 import { ElMessage } from "element-plus";
 import { IconFocus2, IconHandClick, IconPlus } from "@tabler/icons-vue";
-import { useNodeReferences } from "@toonflow/node-shared/useNodeReferences";
-import referenceItem from "@toonflow/node-shared/referenceItem";
+import { useNodeReferences } from "@super-agent-tv/node-shared/useNodeReferences";
+import referenceItem from "@super-agent-tv/node-shared/referenceItem";
 
 const props = defineProps<{ disabled?: boolean }>();
 const { id } = useNode();

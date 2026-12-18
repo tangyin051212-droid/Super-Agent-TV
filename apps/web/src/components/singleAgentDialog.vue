@@ -25,11 +25,11 @@
               <messageMarkdown v-else-if="part.type === 'text' && part.content" :content="part.content" :streaming="!!message.streaming" :directory="sessionDirectory" />
             </template>
             <span v-if="message.streaming && !message.parts?.length && !message.content" class="replyPending" role="status">正在处理…</span>
-            <div v-if="message.error" class="messageError" role="alert">{{ message.error }}</div>
+            <div v-if="message.error" class="messageError" role="alert"><errorNotice :message="message.error" /></div>
           </article>
         </div>
         <div class="composerArea">
-          <div v-if="formError" class="formError" role="alert">{{ formError }}</div>
+          <div v-if="formError" class="formError" role="alert"><errorNotice :message="formError" /></div>
           <div class="messageComposer">
             <el-input v-model="draft" type="textarea" :rows="3" resize="none" :placeholder="placeholder" :disabled="busy" aria-label="对话消息输入" @keydown="handleInputKeydown" />
             <div class="composerActions">
@@ -54,7 +54,7 @@
 </template>
 
 <script lang="ts">
-import type { SingleAgentToolDescriptor, SingleAgentToolReference, SingleAgentToolResult, SingleAgentResult } from "@toonflow/server/singleAgent/types";
+import type { SingleAgentToolDescriptor, SingleAgentToolReference, SingleAgentToolResult, SingleAgentResult } from "@super-agent-tv/server/singleAgent/types";
 import type { AgentMessage } from "./agent/types";
 
 export type SingleAgentTool = SingleAgentToolReference | (SingleAgentToolDescriptor & {
@@ -64,15 +64,16 @@ export type SingleAgentDialogResult = SingleAgentResult & { messages: AgentMessa
 </script>
 
 <script setup lang="ts">
+import errorNotice from "@super-agent-tv/node-shared/errorNotice";
 import axios from "axios";
-import { translate } from "@toonflow/i18n/vue";
+import { translate } from "@super-agent-tv/i18n/vue";
 import { computed, nextTick, onBeforeUnmount, reactive, ref, useSlots, watch } from "vue";
 import { ElMessage } from "element-plus";
 import { IconArrowUp, IconChevronRight, IconPlayerPause, IconPlayerPlay, IconPlayerStopFilled } from "@tabler/icons-vue";
-import type { SingleAgentEvent } from "@toonflow/server/singleAgent/types";
-import type { ThinkingLevel } from "@toonflow/server/modelReasoning";
-import type { ToolCall } from "@toonflow/tools-scaffold/runtime";
-import { useNodeModelSelection } from "@toonflow/nodes-scaffold/nodeAi";
+import type { SingleAgentEvent } from "@super-agent-tv/server/singleAgent/types";
+import type { ThinkingLevel } from "@super-agent-tv/server/modelReasoning";
+import type { ToolCall } from "@super-agent-tv/tools-scaffold/runtime";
+import { useNodeModelSelection } from "@super-agent-tv/nodes-scaffold/nodeAi";
 import modelPopover from "@/components/modelPopover.vue";
 import messageMarkdown from "@/components/messageMarkdown.vue";
 import toolMessage from "./agent/toolMessage.vue";
@@ -111,7 +112,7 @@ const messageList = ref<HTMLElement>();
 const tools = computed<ToolCall[]>(() => msgList.value.flatMap(message => message.parts?.flatMap(part => part.type === "tool" ? [part.tool] : []) ?? []));
 const reasoningEffort = computed({ get: () => thinkingLevel.value ?? "", set: (value: string) => { thinkingLevel.value = value ? value as ThinkingLevel : undefined; } });
 const statusLabels = { idle: "", running: "执行中", pausing: "等待当前操作结束…", paused: "已暂停，可人工操作" };
-const requestHeaders = { "x-toonflow-workspace": "1" };
+const requestHeaders = { "x-super-agent-tv-workspace": "1" };
 let lifecycle = new AbortController();
 let turnController: AbortController | undefined;
 let turnId: string | undefined;

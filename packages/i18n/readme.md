@@ -1,4 +1,4 @@
-# Toonflow 多语言
+# Super-Agent-TV 多语言
 
 [返回项目首页](../../README.md) · [文档目录](../../docs/readme.md) · [开发与扩展指南](../../docs/development.md)
 
@@ -12,14 +12,14 @@ Web 设置和首次引导复用 `languageSelect.vue`：设置页直接展示语�
 
 亚洲新增语言支持地区形式（如 `id-ID`、`bn-BD`、`ar-SA`）与 `tl-PH` → `fil`、`in-ID` → `id` 别名。每种语言目前只提供一种文字体系，`pa-PK` / `pa-Arab` 不会误用 Gurmukhi 旁遮普语，未支持的文字体系继续尝试系统语言列表的下一项。阿拉伯语、波斯语、乌尔都语使用 RTL；画布坐标、代码、地址、密钥和 JSON 等技术内容保留 LTR。阿拉伯语和波斯语卡片分别使用沙特阿拉伯、伊朗国旗。葡萄牙语的 `pt-PT` 等地区形式同样使用巴西葡萄牙语（`pt`）译文，卡片使用巴西国旗。国旗用于视觉辅助，同一国家的不同语言会复用图标。
 
-Element Plus 使用 `src/elementPlus/` 中的 22 份完整语言 JSON，通过 `@toonflow/i18n/elementPlus` 接入全局 ConfigProvider；分页、日期、上传、筛选及无障碍提示随语言即时更新，不再因官方语言包缺失而回退英语。日期格式和星期名称使用 Web 已注册的 Day.js 语言包；菲律宾语映射为 `tl-ph`，Gurmukhi 旁遮普语映射为 `pa-in`，巴西葡萄牙语映射为 `pt-br`。TDesign 缺少的语言仍使用英语基底，聊天控件由应用字典补齐；Zod 的 `fil/te/mr/pa` 通用校验提示仍回退英语。
+Element Plus 使用 `src/elementPlus/` 中的 22 份完整语言 JSON，通过 `@super-agent-tv/i18n/elementPlus` 接入全局 ConfigProvider；分页、日期、上传、筛选及无障碍提示随语言即时更新，不再因官方语言包缺失而回退英语。日期格式和星期名称使用 Web 已注册的 Day.js 语言包；菲律宾语映射为 `tl-ph`，Gurmukhi 旁遮普语映射为 `pa-in`，巴西葡萄牙语映射为 `pt-br`。TDesign 缺少的语言仍使用英语基底，聊天控件由应用字典补齐；Zod 的 `fil/te/mr/pa` 通用校验提示仍回退英语。
 
-Web 静态文本和明确的展示属性由 `@toonflow/i18n/vite` 在 Vue 编译前转换，业务源码继续写中文。转换仅作用于 `apps/web/src`；编译器只处理已知显示位置，不遍历 DOM，不调用在线翻译，不关闭 Vue 静态优化，也不通过重新挂载页面切换语言。
+Web 静态文本和明确的展示属性由 `@super-agent-tv/i18n/vite` 在 Vue 编译前转换，业务源码继续写中文。转换仅作用于 `apps/web/src`；编译器只处理已知显示位置，不遍历 DOM，不调用在线翻译，不关闭 Vue 静态优化，也不通过重新挂载页面切换语言。
 
 动态文案可以使用原生 JavaScript 标签模板，无需 Babel 宏：
 
 ```ts
-import { t, msg, translate } from "@toonflow/i18n/vue";
+import { t, msg, translate } from "@super-agent-tv/i18n/vue";
 
 // 操作发生时显示当前语言。
 ElMessage.success(t`文件 ${fileName} 已保存`);
@@ -34,7 +34,7 @@ const countLabel = computed(() => t`已选择 ${selectedCount.value} 个节点`)
 
 `msg` 保留模板与参数，`t` 立即翻译。Vue 入口中的翻译函数读取响应式语言；模块初始化或 setup 中一次性得到的普通字符串不会自动更新。参数原样插入，不被当成新模板解析；花括号与引号由标签模板转义。需要复数时，译文可使用 ICU MessageFormat 的 `plural`，不要把句子拆开拼接。
 
-后端使用 `apps/server/src/lib/i18n.ts` 的请求上下文。`success/error` 兼容旧中文字符串和消息描述；动态错误使用该模块的 `t`。FFmpeg 服务端错误可用 `@toonflow/i18n/errors` 的 `messageError`，传入 `msg` 标签模板生成的描述，保存原文和参数，到系统错误出口再翻译。后端不要调用 core 的 `setLocale` 切换全局语言。
+后端使用 `apps/server/src/lib/i18n.ts` 的请求上下文。`success/error` 兼容旧中文字符串和消息描述；动态错误使用该模块的 `t`。FFmpeg 服务端错误可用 `@super-agent-tv/i18n/errors` 的 `messageError`，传入 `msg` 标签模板生成的描述，保存原文和参数，到系统错误出口再翻译。后端不要调用 core 的 `setLocale` 切换全局语言。
 
 语言来源按每个请求的 `Accept-Language`（含 q 权重）隔离；无支持的请求语言时使用保存的应用语言或系统语言。Zod 使用一次注册、按请求读取的语言分派器。SSE、MCP 和 FFmpeg 仅处理已识别的系统错误，模型正文、工具成功结果、供应商未知错误、用户内容和日志详情保持原样。
 
@@ -49,10 +49,10 @@ packages/nodes/imageNode/
     en.json      “中文原文 → 译文”，文件名与 src/locales 相同（zhTw、ja、pt……）
 ```
 
-- 插件目录存在 `i18n/` 时，构建器对插件自身源码执行与 Web 相同的编译期转换，界面继续写中文；显式文案同样使用 `import { t, msg, translate, locale } from "@toonflow/i18n/vue"`。工具服务端代码使用 `import { t, msg, translate } from "@toonflow/i18n"`，按当前请求语言翻译。
+- 插件目录存在 `i18n/` 时，构建器对插件自身源码执行与 Web 相同的编译期转换，界面继续写中文；显式文案同样使用 `import { t, msg, translate, locale } from "@super-agent-tv/i18n/vue"`。工具服务端代码使用 `import { t, msg, translate } from "@super-agent-tv/i18n"`，按当前请求语言翻译。
 - 构建时读取并校验 `i18n/*.json`，内联进产物 `.umd.js` / `.tool.js`，不生成额外资源。文件名不属于支持语言或内容不是字符串对象时构建失败；缺少的语言或词条回退中文原文。
-- 语言与 ICU 格式化由宿主提供：节点读取 `toonflowNodeHost.i18n`，工具组件读取 `toonflowToolHost.i18n`，工具服务端读取 `toonflow:tool-i18n`。使用多语言的插件需要配套宿主版本；没有 `i18n/` 也不导入 `@toonflow/i18n` 的插件产物不变。
-- 插件有 `i18n/` 时，随插件打包且自身也有 `i18n/` 的工作区依赖（`nodeScaffold`、`nodeShared`、被引用的 `@toonflow/node-image` 等节点包）一并转换，字典按依赖合并、插件自身优先；共享文案只在所属包维护一份。没有 `i18n/` 的共享包不转换。插件名称、元数据、提示词与预设保持原值。类型提示需要插件 `package.json` 声明 `"@toonflow/i18n": "workspace:*"`。
+- 语言与 ICU 格式化由宿主提供：节点读取 `superAgentTvNodeHost.i18n`，工具组件读取 `superAgentTvToolHost.i18n`，工具服务端读取 `superAgentTv:tool-i18n`。使用多语言的插件需要配套宿主版本；没有 `i18n/` 也不导入 `@super-agent-tv/i18n` 的插件产物不变。
+- 插件有 `i18n/` 时，随插件打包且自身也有 `i18n/` 的工作区依赖（`nodeScaffold`、`nodeShared`、被引用的 `@super-agent-tv/node-image` 等节点包）一并转换，字典按依赖合并、插件自身优先；共享文案只在所属包维护一份。没有 `i18n/` 的共享包不转换。插件名称、元数据、提示词与预设保持原值。类型提示需要插件 `package.json` 声明 `"@super-agent-tv/i18n": "workspace:*"`。
 - 自动转换只覆盖已知显示位置。显示数组、配置对象里的文案（如 `name` 字段、代码里比较或交给 Agent 的数据）保持原文，用 `markMessages(...)` 包住定义，让抽取收进字典，显示时再调用 `translate(item.name)`；`markMessages` 原样返回参数，不改变数据。计算属性的块状函数体、`notice` 等非约定变量里的文案，直接写 `t\`...\`` 或 `translate("...")`。变量名含 `prompt` 的声明会整体跳过抽取，界面文案不要放在这类变量里。
 - 工具只翻译界面组件与显式 `t`；返回给模型的工具结果和错误保持原样，没有界面的工具不建 `i18n/`。
 
@@ -90,6 +90,6 @@ Element Plus JSON 独立于应用文案抽取维护，基于 2.14.5 的完整 14
 
 未支持的显示代码应在显示边界显式调用 `translate/t`，不要扩大规则到任意 `message`、`label` 或所有中文字符串。`data`、`inputs`、`outputs` 等用户数据不属于自动翻译范围。已有 `[aria-label="中文"]` 逻辑定位应改为稳定的 `data-*` 标识。
 
-字典随应用打包，运行时不依赖翻译服务。当前 20 份译文字典已完成 AI 辅助的全量逐条语义校对，并对术语、否定条件、操作对象、数字和模板参数进行复核；这不等同于各语言母语人员的出版级审校。新增的巴西葡萄牙语（`pt`）基于社区贡献的译文（[PR #400](https://github.com/HBAI-Ltd/Toonflow-app/pull/400)），已核对键集合、模板参数和技术标识，尚未纳入上述全量逐条校对。供应商、tools、nodes 子包、第三方网站与安装器不在本次翻译范围。
+字典随应用打包，运行时不依赖翻译服务。当前 20 份译文字典已完成 AI 辅助的全量逐条语义校对，并对术语、否定条件、操作对象、数字和模板参数进行复核；这不等同于各语言母语人员的出版级审校。新增的巴西葡萄牙语（`pt`）基于社区贡献的译文（[PR #400](https://github.com/tangyin051212-droid/Super-Agent-TV/pull/400)），已核对键集合、模板参数和技术标识，尚未纳入上述全量逐条校对。供应商、tools、nodes 子包、第三方网站与安装器不在本次翻译范围。
 
 本次验证过程见 [回归记录](./regression.md)。

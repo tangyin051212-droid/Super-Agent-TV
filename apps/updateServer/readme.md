@@ -28,7 +28,7 @@ bun run publish <桌面构建产物目录>
 
 发布器同时复制同平台、渠道前缀的 `.patch` 和 Electrobun 2.0.7 的 `*-checksum.json`，保留旧补丁，最后原子替换 `*-update.json`。校验清单的 `hash` 对应本次构建，`tarSha256` 和 `tarSize` 对应解压后的 TAR。发布无校验清单的旧产物时，如果公开目录已存在其他构建的同名校验文件，发布会在写入前停止。
 
-macOS 清单包含 `pkg` 时，发布器校验 `toonflow-<版本>-macos-<架构>.pkg` 的文件名、大小和 SHA-256，再将完整 PKG 和 TAR 发布到同一目录。已有的 macOS 快照仍可只提供原 TAR 和补丁。
+macOS 清单包含 `pkg` 时，发布器校验 `super-agent-tv-<版本>-macos-<架构>.pkg` 的文件名、大小和 SHA-256，再将完整 PKG 和 TAR 发布到同一目录。已有的 macOS 快照仍可只提供原 TAR 和补丁。
 
 `public/` 是所有平台共用的静态目录，文件名前缀区分平台和架构。Windows x64 保持 `releases/<version>/` 快照；其他目标分别保存到 `releases/windowsArm64/<version>/`、`releases/macX64/<version>/`、`releases/macArm64/<version>/`、`releases/linuxX64/<version>/`、`releases/linuxArm64/<version>/`。六个目标可以发布相同版本号，同一目标的同版本禁止重复发布。静态下载只开放平铺 ASCII 文件名的 GET/HEAD，并禁止缓存。
 

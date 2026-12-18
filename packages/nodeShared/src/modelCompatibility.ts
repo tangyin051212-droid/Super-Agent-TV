@@ -6,7 +6,7 @@ export const emptyReferenceCounts: ReferenceCounts = { image: 0, video: 0, audio
 
 /**
  * 只依赖结构字段，不依赖某个包里的 NodeMediaModel 类型身份。
- * 不同节点包各自解析 @toonflow/nodes-scaffold 时类型可能来自不同副本，
+ * 不同节点包各自解析 @super-agent-tv/nodes-scaffold 时类型可能来自不同副本，
  * 用结构类型可以避免“同形不同名”导致的赋值错误。
  */
 export type CompatibleModel = {

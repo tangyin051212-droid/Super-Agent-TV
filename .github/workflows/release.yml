@@ -1,5 +1,5 @@
-name: Release Toonflow
-run-name: Release Toonflow ${{ github.event_name == 'push' && github.ref_name || (startsWith(inputs.version, 'v') && inputs.version || format('v{0}', inputs.version)) }}
+name: Release Super-Agent-TV
+run-name: Release Super-Agent-TV ${{ github.event_name == 'push' && github.ref_name || (startsWith(inputs.version, 'v') && inputs.version || format('v{0}', inputs.version)) }}
 
 on:
   workflow_dispatch:
@@ -14,12 +14,14 @@ on:
   push:
     tags:
       - "v*"
+      # 四段版本由 Windows 单独发布 EXE，不触发只支持 X.Y.Z 的全平台发布。
+      - "!v*.*.*.*"
 
 permissions:
   contents: read
 
 concurrency:
-  group: toonflow-release
+  group: super-agent-tv-release
   cancel-in-progress: false
 
 jobs:
@@ -76,7 +78,7 @@ jobs:
       - name: 下载各平台产物
         uses: actions/download-artifact@v8
         with:
-          pattern: toonflow-${{ needs.build.outputs.version }}-*
+          pattern: super-agent-tv-${{ needs.build.outputs.version }}-*
           path: artifacts
           merge-multiple: true
       - name: 生成下载说明
@@ -93,13 +95,13 @@ jobs:
             if (names.length !== 1) throw new Error(`${label} 安装包数量应为 1，实际为 ${names.length}`);
             return names[0];
           };
-          const windows = findInstaller("Windows x64", name => name === `toonflow-${version}-Setup.exe`);
-          const windowsArm = findInstaller("Windows ARM64", name => name === `toonflow-${version}-win-arm64-Setup.exe`);
-          const macArm = findInstaller("macOS ARM64", name => name === `toonflow-${version}-macos-arm64.pkg`);
-          const macIntel = findInstaller("macOS x64", name => name === `toonflow-${version}-macos-x64.pkg`);
-          const linux = findInstaller("Linux x64", name => name === `toonflow-${version}-linux-x64.deb`);
-          const linuxArm = findInstaller("Linux ARM64", name => name === `toonflow-${version}-linux-arm64.deb`);
-          const android = findInstaller("Android ARM64", name => name === `toonflow-${version}-android-arm64.apk`);
+          const windows = findInstaller("Windows x64", name => name === `super-agent-tv-${version}-Setup.exe`);
+          const windowsArm = findInstaller("Windows ARM64", name => name === `super-agent-tv-${version}-win-arm64-Setup.exe`);
+          const macArm = findInstaller("macOS ARM64", name => name === `super-agent-tv-${version}-macos-arm64.pkg`);
+          const macIntel = findInstaller("macOS x64", name => name === `super-agent-tv-${version}-macos-x64.pkg`);
+          const linux = findInstaller("Linux x64", name => name === `super-agent-tv-${version}-linux-x64.deb`);
+          const linuxArm = findInstaller("Linux ARM64", name => name === `super-agent-tv-${version}-linux-arm64.deb`);
+          const android = findInstaller("Android ARM64", name => name === `super-agent-tv-${version}-android-arm64.apk`);
           const baseUrl = `${process.env.GITHUB_SERVER_URL}/${process.env.GITHUB_REPOSITORY}/releases/download/v${version}`;
           const download = name => `${baseUrl}/${encodeURIComponent(name)}`;
           writeFileSync("releaseBody.md", [
@@ -122,8 +124,8 @@ jobs:
             "## 🚀 安装说明",
             "",
             "- 💻 **Windows**：双击下载的安装包，按提示完成安装。",
-            "- 🍎 **Mac（macOS 14 及以上）**：双击下载的 `.pkg`，按提示继续安装；安装期间会自动下载并准备必要运行时，完成后从“应用程序”打开 Toonflow。",
-            "- 🐧 **Linux（Debian / Ubuntu）**：选择对应架构的 DEB，在下载目录执行 `sudo apt install ./toonflow-版本号-linux-架构.deb`。安装后可在「设置 → 关于」更新；使用 2.0.10 的用户需先手动覆盖安装一次。",
+            "- 🍎 **Mac（macOS 14 及以上）**：双击下载的 `.pkg`，按提示继续安装；安装期间会自动下载并准备必要运行时，完成后从“应用程序”打开 Super-Agent-TV。",
+            "- 🐧 **Linux（Debian / Ubuntu）**：选择对应架构的 DEB，在下载目录执行 `sudo apt install ./super-agent-tv-版本号-linux-架构.deb`。安装后可在「设置 → 关于」更新；使用 2.0.10 的用户需先手动覆盖安装一次。",
             "- 📱 **Android**：在手机上打开 APK，按系统提示允许此来源安装应用。后续版本可直接覆盖安装。",
             "",
             "两种 Mac 应用使用 Developer ID Application 签名，PKG 安装包使用 Developer ID Installer 签名，并完成 Apple 公证。首次打开时，macOS 仍可能提示确认打开从互联网下载的应用。",
@@ -138,7 +140,7 @@ jobs:
         with:
           tag_name: v${{ needs.build.outputs.version }}
           target_commitish: ${{ needs.build.outputs.commit }}
-          name: Toonflow ${{ needs.build.outputs.version }}
+          name: Super-Agent-TV ${{ needs.build.outputs.version }}
           make_latest: true
           body_path: releaseBody.md
           generate_release_notes: true
@@ -179,7 +181,7 @@ jobs:
 
           // ACT: Android APK 随 GitHub Release 发布，现有更新托管接口仅登记桌面版本。
           const names = readdirSync("artifacts", { withFileTypes: true }).filter(entry => entry.isFile()).map(entry => entry.name)
-            .filter(name => name !== `toonflow-${version}-android-arm64.apk`);
+            .filter(name => name !== `super-agent-tv-${version}-android-arm64.apk`);
           const targets = [
             { platform: "win", arch: "x64" },
             { platform: "win", arch: "arm64" },
@@ -191,9 +193,9 @@ jobs:
           const plans = await Promise.all(targets.map(async target => {
             const prefix = `stable-${target.platform}-${target.arch}-`;
             const installers = names.filter(name => target.platform === "win"
-              ? name === (target.arch === "x64" ? `toonflow-${version}-Setup.exe` : `toonflow-${version}-win-arm64-Setup.exe`)
-              : target.platform === "linux" ? name === `toonflow-${version}-linux-${target.arch}.deb`
-              : name === `toonflow-${version}-macos-${target.arch}.pkg`);
+              ? name === (target.arch === "x64" ? `super-agent-tv-${version}-Setup.exe` : `super-agent-tv-${version}-win-arm64-Setup.exe`)
+              : target.platform === "linux" ? name === `super-agent-tv-${version}-linux-${target.arch}.deb`
+              : name === `super-agent-tv-${version}-macos-${target.arch}.pkg`);
             if (installers.length !== 1) throw new Error(`${prefix}安装包数量应为 1，实际为 ${installers.length}`);
             const manifestName = `${prefix}update.json`;
             if (!names.includes(manifestName)) throw new Error(`缺少更新清单：${manifestName}`);

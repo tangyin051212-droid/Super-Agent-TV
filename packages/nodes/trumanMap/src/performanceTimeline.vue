@@ -29,7 +29,7 @@
           <button type="button" class="deleteAction" :disabled="disabled || interacting || !deleteTarget" :aria-label="deleteTarget?.label ?? '删除所选'" :title="`${deleteTarget?.label ?? '删除所选'}（Delete）`" @click="deleteSelection"><icon-trash :size="16" /></button>
         </div>
       </template>
-      <span v-if="error" class="timelineError" role="alert" :title="error">{{ error }}</span>
+      <span v-if="error" class="timelineError" role="alert"><errorNotice :message="error" /></span>
       <div v-if="!collapsed" class="zoomGroup" role="group" aria-label="时间轴缩放">
         <button type="button" class="snapToggle" :class="{ active: snapping }" :aria-pressed="snapping" :title="snapping ? '吸附已开：拖动时贴到播放头、镜头段和片段边缘（按住 Alt 临时关闭）' : '吸附已关：可自由放到任意时刻'" @click="emit('update:snapping', !snapping)"><icon-magnet :size="16" /></button>
         <button type="button" aria-label="适应全片" title="缩放到正好放下整部成片" :disabled="interacting" @click="fitZoom"><icon-arrows-horizontal :size="16" /></button>
@@ -92,9 +92,10 @@
 </template>
 
 <script setup lang="ts">
+import errorNotice from "@super-agent-tv/node-shared/errorNotice";
 import { computed, onBeforeUnmount, onMounted, ref, shallowRef, watch } from "vue";
 import { nextTick } from "vue";
-import { markMessages, translate } from "@toonflow/i18n/vue";
+import { markMessages, translate } from "@super-agent-tv/i18n/vue";
 import { extractSpeakers, findAxisCrossings, splitScenes } from "./shotCoverage";
 import { lineOverrun } from "./shotList";
 // 对白框里识别到的角色（按出场先后），让人点之前就知道谁会被站位、拍到。

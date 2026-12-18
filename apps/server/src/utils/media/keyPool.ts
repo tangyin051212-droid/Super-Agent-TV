@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import type { ProviderKeyLease, ProviderKeyPool } from "@toonflow/providers";
+import type { ProviderKeyLease, ProviderKeyPool } from "@super-agent-tv/providers";
 
 type CooldownEntry = {
   until: number;

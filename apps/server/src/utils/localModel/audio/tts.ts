@@ -2,7 +2,7 @@ import { spawn } from "node:child_process";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { existsSync } from "node:fs";
-import { mkdir, mkdtemp, open, readFile, rm } from "@toonflow/file";
+import { mkdir, mkdtemp, open, readFile, rm } from "@super-agent-tv/file";
 import conf from "@/utils/conf";
 import { safeFetch } from "@/utils/media/safeFetch";
 import { prepareWorkspaceFfmpeg } from "@/utils/ffmpeg";
@@ -207,7 +207,7 @@ export type TtsSpeakResult = { pcm: Uint8Array; sampleRate: number };
 /** 参考素材可能是 MP3/AAC/浏览器临时 blob；统一为标准 24kHz 单声道 WAV，避免 Breeze 解码差异与虚假 blob 文件名。 */
 async function normalizeReferenceAudio(reference: { path: string; mimeType: string }, signal?: AbortSignal) {
   const { ffmpeg } = await prepareWorkspaceFfmpeg(signal);
-  const temporary = await mkdtemp(join(tmpdir(), "toonflow-tts-reference-"));
+  const temporary = await mkdtemp(join(tmpdir(), "super-agent-tv-tts-reference-"));
   const output = join(temporary, "reference.wav");
   try {
     await runAudioCommand(ffmpeg, [

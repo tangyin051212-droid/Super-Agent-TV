@@ -1,6 +1,6 @@
 import { createApp, h, nextTick, ref, type App } from "vue";
 import { ElButton, ElResult } from "element-plus";
-import { isRtlLocale } from "@toonflow/i18n";
+import { isRtlLocale } from "@super-agent-tv/i18n";
 import "@/assets/main.scss";
 import "element-plus/es/components/message-box/style/css";
 import "element-plus/es/components/button/style/css";
@@ -12,9 +12,13 @@ import { createCreationApp } from "@/bootstrap/creation";
 import { actualPlatform } from "@/lib/platform";
 import { getMissingBrowserFeatures } from "@/lib/browserCapabilities";
 import { publicWeb } from "@/stores/multiTenant";
-import { detectLocale, locale, setLocale, translate } from "@toonflow/i18n/vue";
+import { detectLocale, locale, setLocale, translate } from "@super-agent-tv/i18n/vue";
+
+import errorNotice from "@super-agent-tv/node-shared/errorNotice";
+import { registerErrorReports, showRuntimeError } from "@/lib/errorReport";
 
 setLocale(detectLocale(navigator.languages));
+registerErrorReports();
 document.documentElement.classList.toggle("dark", window.matchMedia("(prefers-color-scheme: dark)").matches);
 document.documentElement.lang = locale.value;
 document.documentElement.dir = isRtlLocale(locale.value) ? "rtl" : "ltr";
@@ -28,7 +32,7 @@ async function notifyDesktopReady(failed = false) {
   if (!actualPlatform.isDesktop || publicWeb.value) return;
   const response = await fetch("/api/desktop/ready", {
     method: "POST",
-    headers: { "x-toonflow-desktop": "1", "Content-Type": "application/json", "Accept-Language": locale.value },
+    headers: { "x-super-agent-tv-desktop": "1", "Content-Type": "application/json", "Accept-Language": locale.value },
     body: JSON.stringify({ failed }),
   });
   if (!response.ok) throw new Error((await response.json()).message || `通知桌面就绪失败（${response.status}）`);
@@ -40,6 +44,7 @@ async function initialize() {
   if (requiresMobileWebViewUpdate) throw new Error("当前移动端浏览器内核缺少 Super-Agent-TV 所需能力。请更新 Super-Agent-TV 和系统浏览器内核；部分系统需要通过系统更新升级。更新完成后，请完全退出并重新打开 Super-Agent-TV。");
   const { session, app: tenantApp } = await initializeMultiTenant();
   app = tenantApp ?? await createCreationApp(session);
+  app.config.errorHandler ??= showRuntimeError;
   app.mount("#app");
   isMounted = true;
   if (!actualPlatform.isDesktop || session.publicWeb) return;
@@ -49,10 +54,15 @@ async function initialize() {
     await new Promise<void>((resolve) => window.addEventListener("load", () => resolve(), { once: true }));
   }
   await notifyDesktopReady();
+  if (actualPlatform.isLocalDesktop) {
+    void import("@/stores/desktopUpdate").then(({ startDesktopUpdate }) => startDesktopUpdate()).catch(() => {
+      // 启动检查不影响应用就绪，仍可从关于页手动重试。
+    });
+  }
 }
 
 void initialize().catch(async (error) => {
-  console.error("页面初始化失败：", error);
+  console.error("页面初始化失败");
   if (isMounted) app?.unmount();
   const disconnecting = ref(false);
   const recoveryError = ref("");
@@ -61,11 +71,11 @@ void initialize().catch(async (error) => {
     disconnecting.value = true;
     recoveryError.value = "";
     try {
-      const response = await fetch("/api/connection/disconnect", { method: "POST", headers: { "x-toonflow-workspace": "1" } });
+      const response = await fetch("/api/connection/disconnect", { method: "POST", headers: { "x-super-agent-tv-workspace": "1" } });
       if (!response.ok) throw new Error((await response.json()).message || "切回本机失败，请重试");
-      if ((await response.json()).restart === "mobile") window.location.href = "toonflow://restart";
+      if ((await response.json()).restart === "mobile") window.location.href = "super-agent-tv://restart";
     } catch (cause) {
-      recoveryError.value = cause instanceof Error ? cause.message : "切回本机失败，请重试";
+      recoveryError.value = translate("切回本机失败，请重试");
       disconnecting.value = false;
     }
   }
@@ -73,8 +83,9 @@ void initialize().catch(async (error) => {
     render: () => h(ElResult, {
       icon: "error",
       title: requiresWebView2Update ? translate("需要更新 WebView2") : requiresMobileWebViewUpdate ? "需要更新系统浏览器内核" : translate("启动失败"),
-      subTitle: error instanceof Error ? error.message : translate("无法加载应用，请重试。"),
     }, {
+      subTitle: () => requiresWebView2Update || requiresMobileWebViewUpdate
+        ? translate("请更新系统浏览器内核后重新启动。") : h(errorNotice, { message: error, source: "startup" }),
       extra: () => [h(ElButton, {
         type: "primary",
         disabled: disconnecting.value,

@@ -71,7 +71,7 @@
 
 <script setup lang="ts">
 import { computed, defineAsyncComponent, ref, watch } from "vue";
-import { translate } from "@toonflow/i18n/vue";
+import { translate } from "@super-agent-tv/i18n/vue";
 import { canvasLayouts } from "@/lib/canvasLayouts";
 import { generalSettings, getMediaCostReminder } from "@/stores/settings";
 import canvasLayoutOptions from "@/components/canvasLayoutOptions.vue";

@@ -59,7 +59,7 @@ async function refresh() {
   loading.value = true;
   try {
     const result = await http<{ settings: VoiceSettings; running: boolean }>({
-      method: "GET", url: "/api/tts/status", headers: { "x-toonflow-workspace": "1" }, timeout: 60000,
+      method: "GET", url: "/api/tts/status", headers: { "x-super-agent-tv-workspace": "1" }, timeout: 60000,
     });
     Object.assign(form, result.settings);
     saved.value = { ...result.settings };
@@ -76,7 +76,7 @@ async function save() {
   try {
     const result = await http<VoiceSettings>({
       method: "PUT", url: "/api/tts/save", data: { ...form },
-      headers: { "x-toonflow-workspace": "1" }, timeout: 30000,
+      headers: { "x-super-agent-tv-workspace": "1" }, timeout: 30000,
     });
     Object.assign(form, result);
     saved.value = { ...result };

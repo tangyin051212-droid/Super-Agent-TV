@@ -122,7 +122,7 @@ function classifyWorkflowMode(name: string, prompt?: ApiPrompt): ComfyWorkflow["
 
 export async function listComfyWorkflows(signal?: AbortSignal): Promise<ComfyWorkflow[]> {
   const { workflowsDir } = getComfySettings();
-  const { readdir, lstat } = await import("@toonflow/file");
+  const { readdir, lstat } = await import("@super-agent-tv/file");
   const entries = await readdir(workflowsDir, { withFileTypes: true }).catch((error: NodeJS.ErrnoException) => {
     if (error.code === "ENOENT") return [];
     throw error;
@@ -545,7 +545,7 @@ export async function fetchComfyOutput(item: ComfyOutputItem, signal?: AbortSign
     const response = await fetch(`${baseUrl}/view?${query}`, { signal });
     if (response.ok) return new Uint8Array(await response.arrayBuffer());
   } catch { /* 回退到本地目录读取 */ }
-  const { readFile } = await import("@toonflow/file");
+  const { readFile } = await import("@super-agent-tv/file");
   const rel = item.subfolder ? `${item.subfolder}/${item.filename}` : item.filename;
   return readFile(comfyOutputPath(rel), { signal }).catch(() => undefined);
 }

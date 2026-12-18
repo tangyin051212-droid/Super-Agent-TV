@@ -1,4 +1,4 @@
-import { mkdir, readdir, realpath, rmdir } from "@toonflow/file";
+import { mkdir, readdir, realpath, rmdir } from "@super-agent-tv/file";
 import { join, resolve } from "node:path";
 import { Router } from "express";
 import { z } from "zod";
@@ -23,7 +23,7 @@ export default router.post("/", validateFields({
     ? await u.workspace.resolveWorkspace(req, rawParent)
     : workspaceRoot;
 
-  const initialCanvas = `${JSON.stringify({ toonflowCanvas: true, nodes: [], edges: [], viewport: { x: 0, y: 0, zoom: 1 } }, null, 2)}\n`;
+  const initialCanvas = `${JSON.stringify({ superAgentTvCanvas: true, nodes: [], edges: [], viewport: { x: 0, y: 0, zoom: 1 } }, null, 2)}\n`;
 
   if (useParentDirectly) {
     if (!rawParent || u.workspace.isSamePath(parent, workspaceRoot)) {

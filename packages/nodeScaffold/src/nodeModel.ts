@@ -1,7 +1,7 @@
 import { onScopeDispose } from "vue";
-import { createLocalModelClient } from "@toonflow/plugin-server/localModelClient";
+import { createLocalModelClient } from "@super-agent-tv/plugin-server/localModelClient";
 
-export * from "@toonflow/plugin-server/localModelClient";
+export * from "@super-agent-tv/plugin-server/localModelClient";
 
 export function useNodeModel() {
   const lifetime = new AbortController();

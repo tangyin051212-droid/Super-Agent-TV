@@ -7,7 +7,7 @@
       <el-button size="small" :loading="!!pending" :disabled="!ready || !!sizeError" @click="inspect">{{ sample && showResult ? '查看原画面' : '预览当前帧效果' }}</el-button>
       <span aria-live="polite">{{ pending ? '正在识别当前帧主体…' : outputLabel }}</span>
     </div>
-    <span v-if="sizeError || error" class="feedback" role="alert">{{ sizeError || error }}</span>
+    <span v-if="sizeError || error" class="feedback" role="alert"><errorNotice :message="sizeError || error" /></span>
     <label v-if="reframe" class="aspectField"><span>成片比例</span>
       <el-radio-group :modelValue="values.aspect" size="small" aria-label="成片比例" @update:modelValue="value => emit('updateValues', { aspect: String(value) })">
         <el-radio-button v-for="option in tool.fields?.[0]?.options" :key="option.value" :value="option.value">{{ option.label }}</el-radio-button>
@@ -23,10 +23,11 @@
 </template>
 
 <script setup lang="ts">
+import errorNotice from "@super-agent-tv/node-shared/errorNotice";
 import { computed, onScopeDispose, ref, shallowRef, useId, watch } from "vue";
 import { ElButton, ElRadioButton, ElRadioGroup, ElSlider } from "element-plus";
-import { useNodeModel } from "@toonflow/nodes-scaffold/nodeModel";
-import type { MediaTool } from "@toonflow/node-shared/mediaTools";
+import { useNodeModel } from "@super-agent-tv/nodes-scaffold/nodeModel";
+import type { MediaTool } from "@super-agent-tv/node-shared/mediaTools";
 import videoPlayer from "./videoPlayer.vue";
 import { createSubjectMasker, createSubjectRenderer, getSubjectFrameSize, type SubjectOptions } from "../videoSubject";
 

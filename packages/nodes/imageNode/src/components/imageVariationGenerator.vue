@@ -24,12 +24,12 @@ import { computed, onMounted, onScopeDispose, ref, watch } from "vue";
 import { useNode, useVueFlow } from "@vue-flow/core";
 import { ElButton, ElOption, ElOptionGroup, ElPopover, ElSelect } from "element-plus";
 import { IconArrowUp } from "@tabler/icons-vue";
-import { getNodeModelKey, useNodeAi, useNodeModelSelection, useNodeToolsContext, type NodeMediaModel, type NodeMediaValue } from "@toonflow/nodes-scaffold/runtime";
-import { groupNodeModels } from "@toonflow/node-shared/groupNodeModels";
-import { compatibleModels, type CompatibleModel } from "@toonflow/node-shared/modelCompatibility";
-import modelLabel from "@toonflow/node-shared/modelLabel";
-import modelSelect from "@toonflow/node-shared/modelSelect";
-import { showNodeError } from "@toonflow/node-shared/showNodeError";
+import { getNodeModelKey, useNodeAi, useNodeModelSelection, useNodeToolsContext, type NodeMediaModel, type NodeMediaValue } from "@super-agent-tv/nodes-scaffold/runtime";
+import { groupNodeModels } from "@super-agent-tv/node-shared/groupNodeModels";
+import { compatibleModels, type CompatibleModel } from "@super-agent-tv/node-shared/modelCompatibility";
+import modelLabel from "@super-agent-tv/node-shared/modelLabel";
+import modelSelect from "@super-agent-tv/node-shared/modelSelect";
+import { showNodeError } from "@super-agent-tv/node-shared/showNodeError";
 import { useImageVariationNode } from "../useImageVariationNode";
 
 const props = defineProps<{

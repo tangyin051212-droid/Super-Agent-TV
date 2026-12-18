@@ -1,10 +1,10 @@
 {
-  "name": "@toonflow/startup",
+  "name": "@super-agent-tv/startup",
   "version": "0.0.0",
   "private": true,
   "type": "module",
   "exports": "./src/index.ts",
   "dependencies": {
-    "@toonflow/file": "workspace:*"
+    "@super-agent-tv/file": "workspace:*"
   }
 }

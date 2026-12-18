@@ -29,7 +29,7 @@
   <img src="https://img.shields.io/badge/Bun-1.4.5-14151A?style=flat-square&logo=bun&logoColor=white" alt="Bun 1.4.5" />
   <img src="https://img.shields.io/badge/Vue-3-42B883?style=flat-square&logo=vuedotjs&logoColor=white" alt="Vue 3" />
   <img src="https://img.shields.io/badge/Electrobun-Desktop-8257E5?style=flat-square" alt="Electrobun" />
-  <img src="https://img.shields.io/badge/MCP-54_Tools_%7C_61_Ops_%7C_103_Skills-9333ea?style=flat-square" alt="MCP Protocol" />
+  <img src="https://img.shields.io/badge/MCP-Streamable_HTTP_%7C_stdio-9333ea?style=flat-square" alt="MCP Protocol" />
   <img src="https://img.shields.io/badge/%E9%BB%98%E8%AE%A4%E5%A4%96%E8%A7%82-%E6%9A%96%E6%9A%96%E7%9A%84%E5%BE%88%E8%B4%B4%E5%BF%83-da7756?style=flat-square" alt="暖暖的很贴心主题" />
 </p>
 
@@ -90,7 +90,7 @@
 > **豆包（国内豆包 / 海外 Dola）** 与 **Muse** 渠道本质上都是**在本机真实浏览器会话中自动帮你输入提示词、上传参考图并回收结果，绝非逆向协议、非抓包伪造接口、非第三方黑产反代**。
 >
 > - ✅ **非反代，一般不会封号**：模拟真实用户的正常网页创作流程，不经过公共中转反代池，不共享高危出口 IP。
-> - ✅ **登录态与凭证完全本地化**：由你本人在本机扫码/登录，凭据仅存于本地数据目录，内置后台登录态保活。
+> - ✅ **登录态与凭证完全本地化**：由你本人在本机扫码/登录，凭据仅存于本地数据目录。
 > - ✅ **多账号池与风控保护**：支持多账号自动轮询、单账号自定义独立代理、代理测速与限流自动冷却恢复。
 > - 💡 *请遵守各平台官方使用条款，合理控制并发频率与合规内容。*
 
@@ -109,8 +109,7 @@
       <h3>✨ Muse（内置开箱即用）</h3>
       <ul>
         <li>原生接入 Muse 图像生成工作台，支持画布节点与自由画布直接调用。</li>
-        <li>独立后台浏览器会话自动保活登录态，降低创作中途掉线频率。</li>
-        <li>在「设置 → Muse 账号」集中管理多账号状态、额度查询与代理连通性测试。</li>
+        <li>在「设置 → Muse 账号」管理登录账号、查询词元额度与调整代理设置。平台未提供的数值显示为未知。</li>
         <li>本地目录完全隔离存储，不经过任何外部中转服务器。</li>
       </ul>
     </td>
@@ -137,12 +136,13 @@
 
 ## 🤖 MCP + Agent Skill
 
-内置完整 **MCP（Model Context Protocol）** 服务端与 **Agent Skill** 知识库，支持 **Claude Code、Cursor、Codex、Trae、Antigravity、OpenClaw** 等外部 AI 助手直接操控软件画布：
+在 **设置 → MCP** 开启服务，选择自动识别、Claude Code 或 Codex，点击 **复制安装提示词**，粘贴到可信的目标客户端。提示词包含完整的 [Super-Agent-TV 操作手册](packages/mcp/skills/superAgentTv/SKILL.md)，指导客户端合并原有配置、备份、安装和校验。可使用同一入口更新已有安装。
 
-- **54 个 MCP 工具**：涵盖项目创建/打开、画布切换、节点增删改查、端口连线、自动排版、资产读写、自由画布与媒体生成触发。
-- **61 项运维操作（`appOperation`）**：外部 AI 可直接查询/配置豆包、Muse、ComfyUI、本地模型、媒体供应商与节点工具。
-- **103 项内置技能资源**：内置完整节点规范、短剧分镜与视频生产工作流指南。
-- **双协议 + 一键复制接入**：同时支持 Streamable HTTP 与内置 Bun `stdio`；在 **设置 → MCP** 中开启服务后，点击 **「一键复制安装提示词」**（已自动内嵌地址、Token 与完整 `SKILL.md`）粘贴给 AI 助手即可直接开工。
+- 同机优先使用 **stdio**，无需复制访问凭证。**Streamable HTTP** 配置与提示词含凭证，请勿公开或提交到仓库。远程访问请使用 HTTPS。
+- 重连后调用 `getAppState({})` 查看已连接界面、实际工具数、应用操作数、缺失的画布工具与手册摘要。多个窗口须按工作区和画布定位，连接列表为空时先打开应用界面。
+- 画布工具支持项目与节点操作、批量接线、自动布局和生成。通过 `listAppOperations` 发现媒体报价、余额、进度和豆包/Dola、Muse 原任务复查等操作。中断时先按原任务 ID 查询，避免重复提交。
+- **自由画布精细控制**：通过节点函数读取真实布局、批量调整图层与选区、画笔和擦除、设置文字样式和视口、撤销或重做。可本地合成 PNG，也可在确认模型后单独发起生成。参考 [自由画布操作示例](packages/mcp/skills/superAgentTv/SKILL.md#自由画布精细控制)。
+- `resources/list` 提供外部手册和已启用的内置技能资料。详细配置、调用示例及升级注意事项见 [MCP 接入指南](packages/mcp/README.md)。
 
 ---
 
@@ -175,9 +175,11 @@
 
 ### 1. Windows 一键安装包（推荐 · 开箱即用）
 
-内置独立 Bun 运行时、全部内置节点/技能、四大内置媒体渠道与 MCP 服务端，双击即可安装运行：
+包含内置节点、技能、媒体渠道与 MCP 服务端。安装时按需下载 Bun 运行时。
 
-👉 **[下载最新版 `Super-Agent-TV-1.0.0.3-Setup.exe`（GitHub Releases）](https://github.com/tangyin051212-droid/Super-Agent-TV/releases/latest)**
+👉 **[下载最新版 `Super-Agent-TV-1.0.0.4-Setup.exe`（Windows x64）](https://github.com/tangyin051212-droid/Super-Agent-TV/releases/latest/download/Super-Agent-TV-1.0.0.4-Setup.exe)**
+
+请使用 EXE 手动升级。[最新发布页](https://github.com/tangyin051212-droid/Super-Agent-TV/releases/latest) 集中提供各版本 Windows 安装包和最新版源码压缩包。
 
 ### 2. 本地源码运行（Windows / macOS / Linux）
 
@@ -209,6 +211,12 @@ docker compose up -d --build
 
 ---
 
+### 可选：GitHub 错误反馈
+
+报错时点击「反馈到 GitHub」可预览本次诊断日志和提示区域截图。只有点击「确认提交」后，本机服务才会将预览内容写到 `tangyin051212-droid/Super-Agent-TV` 的 `bug-reports` 分支。该分支内容公开可见；请勿提交任何敏感信息。截图仅含报错提示，无法截取时只提交日志，不收集完整屏幕、账号、工作区路径、提示词、堆栈或原始响应。
+
+维护者可以将本机服务的 `SUPER_AGENT_REPORT_GH` 设置为已登录 GitHub CLI 的可执行文件绝对路径。预览前只读检查目标仓库写权限，确认后使用该账号提交，提交者身份公开。另一种方式是在受信任的服务进程配置 `SUPER_AGENT_REPORT_TOKEN`（仅限目标仓库的 Contents 读写权限，优先于 CLI）。配置后重启服务生效。请勿将写入令牌打包到客户端、写进源码或分发给用户。未配置时不会上传。首次提交会创建独立分支，此后每条反馈以一个提交写入 `reports/日期/随机编号/` 下的 `log.json` 和可选的 `error.png`。不写主分支，不强制推送。
+
 ## 💬 加入交流群
 
 欢迎扫码加入 **Super-Agent-TV 交流群**，交流自由画布构图、ComfyUI 工作流、MCP 自动化与短剧制作经验，也欢迎提交 [GitHub Issues](https://github.com/tangyin051212-droid/Super-Agent-TV/issues)。
@@ -218,12 +226,6 @@ docker compose up -d --build
   <br />
   <sub>▲ 扫码加入 Super-Agent-TV 交流群</sub>
 </div>
-
----
-
-## 🙏 开源参考与致谢
-
-**Super-Agent-TV** 借鉴参考自开源项目 [**Toonflow**](https://github.com/HBAI-Ltd/Toonflow-app)，在此基础上持续深度定制与独立演进形成了当前版本。特此注明来源，感谢 [**HBAI-Ltd/Toonflow-app**](https://github.com/HBAI-Ltd/Toonflow-app) 原项目团队与开源社区的贡献。
 
 ---
 

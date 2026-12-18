@@ -4,7 +4,7 @@ import { z } from "zod";
 import { validateFields } from "@/lib/middleware";
 import { success, error, errorFromCause } from "@/lib/responseFormat";
 import u from "@/utils";
-import { translateMessage, validationOptions } from "@/lib/i18n";
+import { validationOptions } from "@/lib/i18n";
 
 export default Router().post("/", validateFields({
   directory: z.string().min(1).max(4096), mediaType: z.enum(["image", "video", "audio"]), taskId: z.uuid().optional(),
@@ -13,7 +13,7 @@ export default Router().post("/", validateFields({
   const { directory, mediaType, taskId, nodeId, canvasPath, ...request } = req.body;
   const parsed = (mediaType === "image" ? u.mediaSchemas.imageGenerationSchema : mediaType === "video" ? u.mediaSchemas.videoGenerationSchema : u.mediaSchemas.audioGenerationSchema).safeParse(request, validationOptions());
   if (!parsed.success) {
-    res.status(400).json(error("参数错误", parsed.error.issues.map(issue => ({ ...issue, message: translateMessage(issue.message) })), 400));
+    res.status(400).json(error("参数错误", parsed.error.issues.map(({ code }) => ({ code })), 400));
     return;
   }
   const cwd = await u.workspace.resolveWorkspace(req, directory);

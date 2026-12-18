@@ -1,1 +1,1 @@
-export { createServerClient } from "@toonflow/plugin-server/client";
+export { createServerClient } from "@super-agent-tv/plugin-server/client";

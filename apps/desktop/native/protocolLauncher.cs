@@ -19,10 +19,10 @@ internal static class protocolLauncher
             Uri url;
             if (args.Length != 1 || args[0].Length > 8192
                 || !Uri.TryCreate(args[0], UriKind.Absolute, out url)
-                || url.Scheme != "toonflow")
-                throw new InvalidOperationException("安装链接无效，须为不超过 8192 个字符的 toonflow://install?type=node&url=编码后的下载地址。");
+                || url.Scheme != "super-agent-tv")
+                throw new InvalidOperationException("安装链接无效，须为不超过 8192 个字符的 super-agent-tv://install?type=node&url=编码后的下载地址。");
 
-            string mutexName = "Local\\ToonflowProtocol-" + WindowsIdentity.GetCurrent().User.Value;
+            string mutexName = "Local\\SuperAgentTvProtocol-" + WindowsIdentity.GetCurrent().User.Value;
             using (var mutex = new Mutex(false, mutexName))
             {
                 bool locked = false;
@@ -92,7 +92,7 @@ internal static class protocolLauncher
         request.Method = "POST";
         request.ContentType = "application/json";
         request.Headers["Origin"] = origin;
-        request.Headers["x-toonflow-desktop"] = "1";
+        request.Headers["x-super-agent-tv-desktop"] = "1";
         request.ContentLength = body.Length;
         request.Proxy = null;
         request.AllowAutoRedirect = false;

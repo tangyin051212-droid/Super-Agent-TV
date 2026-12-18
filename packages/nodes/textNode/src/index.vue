@@ -2,6 +2,7 @@
   <nodeSkeleton
     v-bind="nodeProps"
     :processing="task"
+    :taskActive="generating"
     :bottomVisible="node.selected && !task"
     :topVisible="node.selected && !task"
     topWidth="max-content"
@@ -58,18 +59,18 @@
 import { computed, inject, onMounted, ref, watch } from "vue";
 import { ElAlert, ElButton, ElCard, ElDialog, ElOption, ElOptionGroup, ElMessage, ElMessageBox } from "element-plus";
 import { IconEdit, IconFileText, IconSparkles, IconArrowUp } from "@tabler/icons-vue";
-import { getNodeModelIdentity, getNodeModelKey, nodeSkeleton, nodeTools, useNode, useNodeModelSelection, z, type NodeAiModel, type NodeHandle } from "@toonflow/nodes-scaffold/runtime";
-import { groupNodeModels } from "@toonflow/node-shared/groupNodeModels";
-import modelLabel from "@toonflow/node-shared/modelLabel";
-import modelSelect from "@toonflow/node-shared/modelSelect";
-import { useNodeReferences } from "@toonflow/node-shared/useNodeReferences";
-import { useMediaToolResult } from "@toonflow/node-shared/mediaTools";
+import { getNodeModelIdentity, getNodeModelKey, nodeSkeleton, nodeTools, useNode, useNodeModelSelection, z, type NodeAiModel, type NodeHandle } from "@super-agent-tv/nodes-scaffold/runtime";
+import { groupNodeModels } from "@super-agent-tv/node-shared/groupNodeModels";
+import modelLabel from "@super-agent-tv/node-shared/modelLabel";
+import modelSelect from "@super-agent-tv/node-shared/modelSelect";
+import { useNodeReferences } from "@super-agent-tv/node-shared/useNodeReferences";
+import { useMediaToolResult } from "@super-agent-tv/node-shared/mediaTools";
 import markdownEditor from "./markdownEditor.vue";
 import markdownPreview from "./markdownPreview.vue";
-import referenceItem from "@toonflow/node-shared/referenceItem";
-import promptInput from "@toonflow/node-shared/promptInput";
-import { useNodeDocumentState, type NodeDocumentContext } from "@toonflow/nodes-scaffold/nodeDocument";
-import { nodeTextPath } from "@toonflow/asset-paths";
+import referenceItem from "@super-agent-tv/node-shared/referenceItem";
+import promptInput from "@super-agent-tv/node-shared/promptInput";
+import { useNodeDocumentState, type NodeDocumentContext } from "@super-agent-tv/nodes-scaffold/nodeDocument";
+import { nodeTextPath } from "@super-agent-tv/asset-paths";
 
 type PromptModel = NonNullable<InstanceType<typeof promptInput>["$props"]["modelValue"]>;
 

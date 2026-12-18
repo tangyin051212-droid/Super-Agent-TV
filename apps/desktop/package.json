@@ -1,5 +1,5 @@
 {
-  "name": "@toonflow/desktop",
+  "name": "@super-agent-tv/desktop",
   "private": true,
   "type": "module",
   "scripts": {
@@ -9,10 +9,10 @@
     "typecheck": "bun scripts/build.ts typecheck"
   },
   "dependencies": {
-    "@toonflow/file": "workspace:*",
-    "@toonflow/server": "workspace:*",
-    "@toonflow/startup": "workspace:*",
-    "@toonflow/i18n": "workspace:*",
+    "@super-agent-tv/file": "workspace:*",
+    "@super-agent-tv/server": "workspace:*",
+    "@super-agent-tv/startup": "workspace:*",
+    "@super-agent-tv/i18n": "workspace:*",
     "express": "^5.2.1"
   },
   "devDependencies": {

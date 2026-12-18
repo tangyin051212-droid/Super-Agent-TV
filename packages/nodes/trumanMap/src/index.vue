@@ -1,10 +1,10 @@
 <template>
-  <nodeSkeleton v-bind="nodeProps" class="trumanMapNode" :topVisible="false" :fullscreenVisible="false">
+  <nodeSkeleton v-bind="nodeProps" class="trumanMapNode" :taskActive="agentRunning || publicBusy || pendingHostJobs > 0 || !!editor?.taskActive" :topVisible="false" :fullscreenVisible="false">
     <button type="button" class="sceneCover nodrag nopan" :disabled="saving || closing" aria-label="打开 TrumanMap 场景编辑器" @pointerdown.stop @mousedown.stop @dblclick.stop @keydown.stop @click.stop="openEditor">
       <icon-cube-3d-sphere :size="46" stroke="1.2" />
       <span>{{ sceneLoading ? "正在载入场景" : "打开场景编辑器" }}</span>
     </button>
-    <p v-if="errorMessage && !editing" class="nodeError" role="alert">{{ errorMessage }}</p>
+    <p v-if="errorMessage && !editing" class="nodeError" role="alert"><errorNotice :message="errorMessage" source="node" /></p>
   </nodeSkeleton>
   <el-dialog v-if="editing || closing" :modelValue="editing" class="trumanMapDialog" fullscreen appendToBody :destroyOnClose="true" :showClose="false" :closeOnClickModal="false" :closeOnPressEscape="false" :beforeClose="closeEditor" @closed="closing = false">
     <sceneStudio ref="editor" v-model="document" :loadModel="loadModel" :prepareAsset="prepareAsset" :importModel="importModel" :saving="saving" :statusMessage="statusMessage" :error="errorMessage" :aiModels="aiModels" :modelsLoading="modelsLoading" :generateAi="generateAi" :saveAi="saveAi" :generateText="generateText" :listSkills="listSkills" :conversationStore="conversationStore" :canSnapshotRuntime="canSnapshotRuntime" :exportCanvas="project ? undefined : exportCanvas" :exportAssets="project?.saveAssets" :chooseAssetFolder="project?.chooseAssetFolder" :upstreamText="upstreamText" @loadModels="loadModels" @save="saveScene" @close="project ? closeProject() : closeEditor()" />
@@ -12,13 +12,14 @@
 </template>
 
 <script setup lang="ts">
+import errorNotice from "@super-agent-tv/node-shared/errorNotice";
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, toRaw, watch } from "vue";
 import { ElDialog } from "element-plus";
-import { translate } from "@toonflow/i18n/vue";
+import { translate } from "@super-agent-tv/i18n/vue";
 import { useVueFlow } from "@vue-flow/core";
 import { IconCube3dSphere } from "@tabler/icons-vue";
-import { nodeSkeleton, useNode, uploadNodeFile, type NodeHandle, type WorkspaceFiles, type NodeAiModel, z } from "@toonflow/nodes-scaffold/runtime";
-import { useNodePersistence, useNodeProject, type NodePersistenceContext } from "@toonflow/nodes-scaffold/nodeDocument";
+import { nodeSkeleton, useNode, uploadNodeFile, type NodeHandle, type WorkspaceFiles, type NodeAiModel, z } from "@super-agent-tv/nodes-scaffold/runtime";
+import { useNodePersistence, useNodeProject, type NodePersistenceContext } from "@super-agent-tv/nodes-scaffold/nodeDocument";
 import sceneStudio from "./sceneStudio.vue";
 import { imageTypes } from "./promptImages";
 import { builtinAssets, downloadAsset, validateModel } from "./assetLibrary";
@@ -126,8 +127,8 @@ const currentDocument = shallowRef<SceneDocument>(createSceneDocument());
 let workspace: WorkspaceFiles | undefined;
 let persistence: NodePersistenceContext | undefined;
 let disposed = false;
-let agentRunning = false;
-let publicBusy = false;
+const agentRunning = ref(false);
+const publicBusy = ref(false);
 let saveAfterClose = false;
 let sceneSave: Promise<boolean> | undefined;
 let publicDraft: { draft: ReturnType<typeof makeWorldDraft>; context: WorldContext; base: SceneDocument; signature: string; catalogWarning?: string } | undefined;
@@ -273,7 +274,7 @@ async function openEditor() {
   try {
     workspace = files.getWorkspaceFiles();
     persistence = getPersistence?.();
-    if (!persistence) throw new Error("当前宿主未提供画布保存能力，请更新 Toonflow 后重试");
+    if (!persistence) throw new Error("当前宿主未提供画布保存能力，请更新 Super-Agent-TV 后重试");
     await loadScene();
     if (!disposed) editing.value = true;
   } catch (error) { reportError(error); }
@@ -332,7 +333,7 @@ async function listSkills(signal: AbortSignal) {
 }
 async function generateText(input: { modelKey: string; systemPrompt: string; prompt: string; signal: AbortSignal }) {
   const selectedModel = aiModels.value.find(model => JSON.stringify([model.providerId, model.modelId]) === input.modelKey);
-  if (!selectedModel) throw new Error("请先选择已配置的 Toonflow 文本模型");
+  if (!selectedModel) throw new Error("请先选择已配置的 Super-Agent-TV 文本模型");
   const signal = AbortSignal.any([input.signal, controller.signal, AbortSignal.timeout(120000)]);
   const result = await ai.generate({ providerId: selectedModel.providerId, modelId: selectedModel.modelId, systemPrompt: input.systemPrompt, prompt: input.prompt, signal });
   signal.throwIfAborted();
@@ -345,7 +346,7 @@ function currentScene() {
   if (!sceneLoaded) throw new Error("场景还没载入完，请稍后重试");
   return currentDocument.value;
 }
-function canSnapshotRuntime() { return !agentRunning && (!publicDraft || !sceneLoaded || publicDraft.signature !== sceneSignature(currentScene())); }
+function canSnapshotRuntime() { return !agentRunning.value && (!publicDraft || !sceneLoaded || publicDraft.signature !== sceneSignature(currentScene())); }
 function sceneSignature(scene: SceneDocument) { const { view, ...content } = scene; return JSON.stringify(content); }
 async function getWorldContext(signal: AbortSignal): Promise<WorldContext> {
   signal.throwIfAborted();
@@ -513,9 +514,9 @@ async function saveWorldRevision(scene: SceneDocument, context: WorldContext, si
   return path;
 }
 async function generateAi(input: AiCreationInput) {
-  if (agentRunning || publicBusy) throw new Error("当前世界已有Agent任务，请等待或停止后重试");
+  if (agentRunning.value || publicBusy.value) throw new Error("当前世界已有Agent任务，请等待或停止后重试");
   const selectedModel = aiModels.value.find(model => JSON.stringify([model.providerId, model.modelId]) === input.modelKey);
-  if (!selectedModel) throw new Error("请先选择已配置的 Toonflow 文本模型");
+  if (!selectedModel) throw new Error("请先选择已配置的 Super-Agent-TV 文本模型");
   const images: NonNullable<AiCreationInput["images"]> = [];
   function imageLabels(attachments?: AiCreationInput["images"]) {
     return attachments?.length ? `\n附图：${attachments.map(image => { images.push(image); return `图片 ${images.length}（${JSON.stringify(image.name)}）`; }).join("、")}` : "";
@@ -541,7 +542,7 @@ async function generateAi(input: AiCreationInput) {
 
 画布上连进来的上游剧本（场景、人物、对白以它为准，用户本轮要求优先）：
 ${upstreamText.value}` : ""}`;
-  agentRunning = true;
+  agentRunning.value = true;
   clearPublicDraft();
   const signal = AbortSignal.any([input.signal, controller.signal]);
   let draft: ReturnType<typeof makeWorldDraft> | undefined;
@@ -598,7 +599,7 @@ ${upstreamText.value}` : ""}`;
       throw new Error(`${message}\n${recoveryPath ? `未采用的生成草稿已保留：${recoveryPath}` : `生成草稿备份失败：${recoveryError}`}`, { cause: error });
     }
     throw error;
-  } finally { draft?.dispose(); agentRunning = false; }
+  } finally { draft?.dispose(); agentRunning.value = false; }
 }
 
 async function getPublicDraft(signal: AbortSignal, anchor?: SceneAnchor) {
@@ -616,8 +617,8 @@ async function getPublicDraft(signal: AbortSignal, anchor?: SceneAnchor) {
   return publicDraft;
 }
 async function runPublic<T>(operation: (signal: AbortSignal) => Promise<T>, signal?: AbortSignal) {
-  if (saving.value || agentRunning || publicBusy) throw new Error("场景正在保存或执行另一项Agent操作");
-  publicBusy = true;
+  if (saving.value || agentRunning.value || publicBusy.value) throw new Error("场景正在保存或执行另一项Agent操作");
+  publicBusy.value = true;
   const operationSignal = signal ? AbortSignal.any([signal, controller.signal]) : controller.signal;
   try {
     await loadScene();
@@ -625,7 +626,7 @@ async function runPublic<T>(operation: (signal: AbortSignal) => Promise<T>, sign
     return await operation(operationSignal);
   }
   catch (error) { if (operationSignal.aborted) clearPublicDraft(); throw error; }
-  finally { publicBusy = false; }
+  finally { publicBusy.value = false; }
 }
 nodeTools.register({
   name: "worldBegin", description: "从当前已接受场景创建Holodeck私有草稿，返回完整协议、世界工具参数及Kiln服务端工具入口。不会修改场景；重新调用会放弃上个未采用草稿。必须先worldRead读取状态。",
@@ -737,6 +738,7 @@ nodeTools.register({
 // 宿主每次调用最多等120秒：超过100秒的操作（导出视频、内置Agent回复）先返回jobId，后台照常做完，用 editorWait 取结果。
 type HostJob = { id: string; event: EditorEventName; startedAt: number; done: boolean; promise: Promise<void>; result?: unknown; error?: unknown };
 const hostJobs = new Map<string, HostJob>();
+const pendingHostJobs = ref(0);
 const hostWaitMs = 100000;
 const wait = (ms: number) => new Promise(resolve => setTimeout(resolve, ms));
 async function ensureEditor() {
@@ -781,7 +783,12 @@ function hostJobList() {
 }
 function startHostJob(event: EditorEventName, run: () => Promise<unknown>) {
   const job: HostJob = { id: crypto.randomUUID().slice(0, 8), event, startedAt: Date.now(), done: false, promise: Promise.resolve() };
-  job.promise = run().then(value => { job.result = value; }, error => { job.error = error; }).finally(() => { job.done = true; });
+  const task = run();
+  if (event !== "editorState") pendingHostJobs.value++;
+  job.promise = task.then(value => { job.result = value; }, error => { job.error = error; }).finally(() => {
+    job.done = true;
+    if (event !== "editorState") pendingHostJobs.value--;
+  });
   hostJobs.set(job.id, job);
   for (const [key, old] of hostJobs) if (hostJobs.size > 20 && old.done) hostJobs.delete(key);
   return job;
@@ -956,7 +963,7 @@ const upstreamText = ref("");
 nodeEvent.on("input:in", (values: { dataType: string | string[]; value: unknown }[]) => {
   upstreamText.value = values.filter(item => item.dataType === "STRING" && typeof item.value === "string" && item.value.trim()).map(item => (item.value as string).trim()).join("\n\n").slice(0, 8000);
 });
-nodeEvent.on("delete", () => { if (saving.value || agentRunning || publicBusy) throw new Error("场景正在保存或执行Agent任务，请稍后删除节点"); });
+nodeEvent.on("delete", () => { if (saving.value || agentRunning.value || publicBusy.value) throw new Error("场景正在保存或执行Agent任务，请稍后删除节点"); });
 onBeforeUnmount(() => {
   disposed = true;
   clearPublicDraft();

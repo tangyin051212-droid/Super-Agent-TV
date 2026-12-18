@@ -6,7 +6,7 @@
         <p>按需下载或导入，在本机处理图片、视频和音频。</p>
         <el-button :icon="IconRefresh" :loading="checking" :disabled="busy" @click="refresh">重新检测</el-button>
       </header>
-      <el-alert v-if="statusError" :title="statusError" type="error" :closable="false" showIcon />
+      <el-alert v-if="statusError" type="error" :closable="false" showIcon><template #title><errorNotice :message="statusError" /></template></el-alert>
       <ul class="modelList">
         <li v-for="item in status?.items" :key="item.id" class="runtimeRow">
           <div class="runtimeInfo">
@@ -49,7 +49,7 @@
             <el-button v-else-if="item.sources.length" :icon="IconDownload" :disabled="busy || checking" @click="install(item)">{{ buttonLabel(item) }}</el-button>
             <el-button :icon="IconUpload" :disabled="busy || checking" :loading="item.progress?.phase === 'importing'" @click="chooseFile(item)">导入文件</el-button>
           </div>
-          <el-alert v-if="installError?.id === item.id" :title="installError.message" type="error" :closable="false" showIcon />
+          <el-alert v-if="installError?.id === item.id" type="error" :closable="false" showIcon><template #title><errorNotice :message="installError.message" /></template></el-alert>
         </li>
       </ul>
       <input ref="fileInput" type="file" hidden @change="importFile" />
@@ -58,10 +58,11 @@
 </template>
 
 <script setup lang="ts">
+import errorNotice from "@super-agent-tv/node-shared/errorNotice";
 import { computed, reactive, ref } from "vue";
 import { IconDownload, IconRefresh, IconUpload } from "@tabler/icons-vue";
-import { translate } from "@toonflow/i18n/vue";
-import type { LocalModelItem } from "@toonflow/server/localModels";
+import { translate } from "@super-agent-tv/i18n/vue";
+import type { LocalModelItem } from "@super-agent-tv/server/localModels";
 import { formatModelSize, getModelSource, installModelAsset, installPhaseLabel, modelTitle, useModelCatalog } from "./modelInstallation";
 import modelInstallProgress from "./modelInstallProgress.vue";
 

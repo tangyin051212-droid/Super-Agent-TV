@@ -1,7 +1,7 @@
 import { inject, nextTick } from "vue";
 import { useNode, useVueFlow, type GraphNode } from "@vue-flow/core";
 import type { ImageInpaint } from "./imageInpaint";
-import { isTypeCompatible, validateConnection, type NodeHandle } from "@toonflow/nodes-scaffold/connection";
+import { isTypeCompatible, validateConnection, type NodeHandle } from "@super-agent-tv/nodes-scaffold/connection";
 
 type VariationReference = { source: string; sourceHandle: string; dataType: string | string[] };
 

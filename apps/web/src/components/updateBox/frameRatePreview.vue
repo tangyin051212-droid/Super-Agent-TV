@@ -10,8 +10,8 @@
 import "element-plus/es/components/radio-button/style/css";
 import "element-plus/es/components/radio-group/style/css";
 import { computed } from "vue";
-import { translate } from "@toonflow/i18n/vue";
-import videoScaleOptions, { interpolationFactors } from "@toonflow/node-video/videoScaleOptions";
+import { translate } from "@super-agent-tv/i18n/vue";
+import videoScaleOptions, { interpolationFactors } from "@super-agent-tv/node-video/videoScaleOptions";
 
 const label = computed(() => translate("每秒画面数"));
 const factors = interpolationFactors.map(factor => `${factor}×`).join(" / ");

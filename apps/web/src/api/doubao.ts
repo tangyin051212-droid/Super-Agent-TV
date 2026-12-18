@@ -37,11 +37,15 @@ export type DoubaoPublicQuotaPoolState = {
 export type DoubaoPublicAccount = {
   id: string;
   label: string;
+  loginAccount?: string;
+  nickname?: string;
   platform: DoubaoPlatform;
   enabled: boolean;
   health: DoubaoAccountHealth;
   available: boolean;
   busy: boolean;
+  activeTasks: number;
+  taskLimit: number;
   weight: number;
   cooldownRemainingMs: number;
   dailyUsed: number;
@@ -73,8 +77,8 @@ export type DoubaoPublicAccount = {
 export type DoubaoConfig = {
   chromiumPath: string;
   concurrency: number;
-  imageTimeoutSec: number;
-  videoTimeoutSec: number;
+  perAccount: number;
+  dolaConcurrency: number;
   preferPlatform: "auto" | "doubao" | "dola";
 };
 
@@ -137,6 +141,7 @@ export function addDoubaoAccounts(data: {
   platform: DoubaoPlatform;
   rawCookies: string;
   label?: string;
+  loginAccount?: string;
   notes?: string;
   proxy?: MuseProxyInput;
   batch?: boolean;
@@ -152,6 +157,7 @@ export function addDoubaoAccounts(data: {
 export function updateDoubaoAccount(data: {
   id: string;
   label?: string;
+  loginAccount?: string;
   enabled?: boolean;
   notes?: string;
   weight?: number;

@@ -5,7 +5,7 @@ import { isNodeOutput, type NodeOutputs } from "./values";
 import { useNodeEvent } from "./nodeEvent";
 import { nodeTools } from "./nodeTools";
 import { useNodeFiles } from "./workspaceFiles";
-import type { MediaKind } from "@toonflow/asset-paths";
+import type { MediaKind } from "@super-agent-tv/asset-paths";
 import { useNodeAi } from "./nodeAi";
 import { useNodeModel } from "./nodeModel";
 import { useNodeFfmpeg } from "./nodeFfmpeg";

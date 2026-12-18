@@ -16,6 +16,9 @@
       @rename="renameConversation"
       @remove="removeConversation"
       @close="visible = false">
+      <template v-if="visible && canvasAgentScene" #logo>
+        <robotMascot class="panelLogo" :scene="conversationRefs.get(conversationKey)?.running ? 'working' : canvasAgentScene" />
+      </template>
       <template #actions>
         <el-button v-if="!multiTenantEnabled && !selectedConversation?.parentFile" text circle :disabled="!initialized || loading"
           :aria-label="automationLabel" :title="automationLabel" @click="conversationRefs.get(conversationKey)?.openAutomations(false)">
@@ -56,9 +59,10 @@ const fallbackReads = new Map<string, string>();
 </script>
 
 <script setup lang="ts">
-import { computed, h, nextTick, onBeforeUnmount, ref, watch, type ComponentPublicInstance } from "vue";
+import { computed, h, inject, nextTick, onBeforeUnmount, ref, shallowReactive, watch, type ComponentPublicInstance } from "vue";
+import robotMascot, { canvasAgentSceneKey } from "@/components/robotMascot.vue";
 import axios from "axios";
-import { translate } from "@toonflow/i18n/vue";
+import { translate } from "@super-agent-tv/i18n/vue";
 import { ElButton, ElMessage, ElMessageBox, ElNotification } from "element-plus";
 import { IconCalendarClock } from "@tabler/icons-vue";
 import { useWorkspaceStore } from "@/stores/workspace";
@@ -67,7 +71,7 @@ import useWorkspaceFiles from "@/lib/workspaceFiles";
 import http from "@/lib/http";
 import { stopAgent } from "@/lib/agentControl";
 import type { AgentAutomationEntry, AgentConversation, AgentHistory, AgentMessage } from "./types";
-import type { AgentAutomation, AgentAutomationCommand, AgentEvent, AgentSubAgent } from "@toonflow/server/agent/types";
+import type { AgentAutomation, AgentAutomationCommand, AgentEvent, AgentSubAgent } from "@super-agent-tv/server/agent/types";
 import agentMenu from "./menu.vue";
 import conversation from "./conversation.vue";
 import automationDialog from "./automationDialog.vue";
@@ -93,7 +97,8 @@ const historyLoading = ref(false);
 const initialized = ref(false);
 let requestId = 0;
 let nextConversationKey = 0;
-const conversationRefs = new Map<number, InstanceType<typeof conversation>>();
+const canvasAgentScene = inject(canvasAgentSceneKey, undefined);
+const conversationRefs = shallowReactive(new Map<number, InstanceType<typeof conversation>>());
 const pendingEvents = new Map<number, AgentEvent[]>();
 const automations = ref<AgentAutomation[]>([]);
 const cancellingAutomation = ref(false);
@@ -103,7 +108,7 @@ const automationSource = computed(() => conversations.value.find(item => item.ke
 const readScope = computed(() => {
   const directory = workspaceStore.project?.directory;
   if (!directory || multiTenantEnabled.value) return;
-  return "toonflow.automationReadRuns." + JSON.stringify(["local", directory, null]);
+  return "superAgentTv.automationReadRuns." + JSON.stringify(["local", directory, null]);
 });
 const unreadRuns = ref(new Map<string, string>());
 function readMarker(key: string) {
@@ -416,7 +421,7 @@ async function newConversation(source?: { file?: string; message: AgentMessage }
     const { data } = await axios.post<{ code: number; data: AgentConversation; message?: string }>(source ? "/api/agent/branch" : "/api/agent/create", {
       directory,
       ...(source ? { sessionFile: source.file, ...(source.message.entryId ? { entryId: source.message.entryId } : { replyTo: source.message.replyTo }) } : {}),
-    }, { headers: { "x-toonflow-workspace": "1" } });
+    }, { headers: { "x-super-agent-tv-workspace": "1" } });
     if (data.code !== 200) throw new Error(data.message || errorMessage);
     if (currentRequest !== requestId) return;
     const session = data.data;
@@ -437,7 +442,7 @@ async function newConversation(source?: { file?: string; message: AgentMessage }
 
 async function readConversation(directory: string, file: string) {
   const { data } = await axios.get<{ code: number; data: AgentConversation; message?: string }>("/api/agent/get", {
-    params: { directory, sessionFile: file }, headers: { "x-toonflow-workspace": "1" },
+    params: { directory, sessionFile: file }, headers: { "x-super-agent-tv-workspace": "1" },
   });
   if (data.code !== 200) throw new Error(data.message || "读取对话失败");
   return data.data;
@@ -451,7 +456,7 @@ async function loadHistory(openLatest = false) {
   loading.value = openLatest;
   try {
     const { data } = await axios.get<{ code: number; data: AgentHistory[]; message?: string }>("/api/agent/list", {
-      params: { directory }, headers: { "x-toonflow-workspace": "1" },
+      params: { directory }, headers: { "x-super-agent-tv-workspace": "1" },
     });
     if (data.code !== 200) throw new Error(data.message || "读取历史对话失败");
     if (currentRequest !== requestId) return;
@@ -515,7 +520,7 @@ async function renameConversation(file: string, value: string) {
   try {
     const { data } = await axios.patch<{ code: number; data: { name: string }; message?: string }>("/api/agent/rename", {
       directory, sessionFile: file, name: nextName,
-    }, { headers: { "x-toonflow-workspace": "1" } });
+    }, { headers: { "x-super-agent-tv-workspace": "1" } });
     if (data.code !== 200) throw new Error(data.message || "重命名对话失败");
     if (currentRequest !== requestId) return;
     if (item) item.name = data.data.name;
@@ -639,6 +644,7 @@ onBeforeUnmount(() => {
   min-width: 0;
   min-height: 0;
   box-sizing: border-box;
+  container: agentPanel / inline-size;
   padding-bottom: 8px;
   overflow: hidden;
   font-size: 13px;

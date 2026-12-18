@@ -24,9 +24,9 @@ function queueRead(read: () => Promise<void>) {
 <script setup lang="ts">
 import { computed, inject, onMounted, onScopeDispose, ref, watch } from "vue";
 import { IconFile, IconFileText, IconMusic, IconPhoto, IconVideo } from "@tabler/icons-vue";
-import { translate } from "@toonflow/i18n/vue";
-import type { NodeMediaValue } from "@toonflow/nodes-scaffold/values";
-import { useNodeFiles, type WorkspaceFiles } from "@toonflow/nodes-scaffold/workspaceFiles";
+import { translate } from "@super-agent-tv/i18n/vue";
+import type { NodeMediaValue } from "@super-agent-tv/nodes-scaffold/values";
+import { useNodeFiles, type WorkspaceFiles } from "@super-agent-tv/nodes-scaffold/workspaceFiles";
 import { useMediaPreview } from "../mediaPreview";
 import { getMediaMimeType } from "../mediaTypes";
 

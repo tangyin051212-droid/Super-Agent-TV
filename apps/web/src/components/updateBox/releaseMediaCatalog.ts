@@ -1,4 +1,4 @@
-import { markMessages } from "@toonflow/i18n";
+import { markMessages } from "@super-agent-tv/i18n";
 
 export const releaseMediaCatalog = markMessages([
   {

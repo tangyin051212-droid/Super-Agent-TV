@@ -1,5 +1,5 @@
-import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync } from "@toonflow/file";
-import { file } from "@toonflow/file/bun";
+import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync } from "@super-agent-tv/file";
+import { file } from "@super-agent-tv/file/bun";
 import { dirname, join, resolve } from "node:path";
 
 const args = process.argv.slice(2);
@@ -40,7 +40,7 @@ if (hasChecksum || existsSync(join(publicDir, checksumName))) {
 }
 files.push(manifestName);
 if (manifest.platform === "macos" && manifest.pkg !== undefined) {
-  const pkgName = `toonflow-${version}-macos-${manifest.arch}.pkg`;
+  const pkgName = `super-agent-tv-${version}-macos-${manifest.arch}.pkg`;
   if (manifest.pkg?.file !== pkgName || !names.includes(pkgName)) throw new Error("macOS 更新清单引用的 PKG 安装包不存在或文件名无效");
   const pkg = file(join(artifactDir, pkgName));
   if (pkg.size <= 0 || pkg.size !== manifest.pkg.size) throw new Error("macOS 安装包大小与更新清单不一致");
@@ -50,7 +50,7 @@ if (manifest.platform === "macos" && manifest.pkg !== undefined) {
   files.unshift(pkgName);
 }
 if (manifest.platform === "linux" && manifest.deb) {
-  const debName = `toonflow-${version}-linux-${manifest.arch}.deb`;
+  const debName = `super-agent-tv-${version}-linux-${manifest.arch}.deb`;
   if (manifest.deb.file !== debName || !names.includes(debName)) throw new Error("Linux 更新清单引用的 Debian 安装包不存在或文件名无效");
   files.unshift(debName);
 }

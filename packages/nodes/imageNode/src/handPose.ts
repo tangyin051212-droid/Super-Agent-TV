@@ -1,4 +1,4 @@
-import { packLocalTensor, unpackLocalTensor, type LocalModelClient, type LocalModelTensor } from "@toonflow/plugin-server/localModelClient";
+import { packLocalTensor, unpackLocalTensor, type LocalModelClient, type LocalModelTensor } from "@super-agent-tv/plugin-server/localModelClient";
 
 type ImagePixels = { width: number; height: number; rgba: Uint8Array };
 type Point = { x: number; y: number };

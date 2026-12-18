@@ -5,7 +5,7 @@
 </template>
 
 <script setup lang="ts">
-import { translate } from "@toonflow/i18n/vue";
+import { translate } from "@super-agent-tv/i18n/vue";
 import skillMenu from "@/components/agent/skillMenu.vue";
 </script>
 

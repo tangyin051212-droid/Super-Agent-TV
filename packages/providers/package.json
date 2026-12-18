@@ -1,13 +1,14 @@
 {
-  "name": "@toonflow/providers",
+  "name": "@super-agent-tv/providers",
   "version": "2.0.0",
   "private": true,
   "type": "module",
   "dependencies": {
-    "@toonflow/ffmpeg": "workspace:*"
+    "@super-agent-tv/ffmpeg": "workspace:*"
   },
   "exports": {
     ".": "./index.ts",
-    "./types": "./types.d.ts"
+    "./types": "./types.d.ts",
+    "./loginAccount": "./loginAccount.ts"
   }
 }

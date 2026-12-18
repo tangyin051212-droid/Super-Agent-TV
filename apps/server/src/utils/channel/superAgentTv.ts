@@ -143,7 +143,7 @@ function parseModelJson<T>(value: string, schema: z.ZodType<T>): T {
 }
 
 function authenticated(options: AuthenticatedOptions) {
-  if (typeof options?.token !== "string" || !options.token.trim()) fail("请先在账号与余额中登录 Toonflow 账号", 401);
+  if (typeof options?.token !== "string" || !options.token.trim()) fail("请先在账号与余额中登录 Super-Agent-TV 账号", 401);
   return { token: options.token.trim(), signal: options.signal };
 }
 
@@ -193,7 +193,7 @@ const homeAdvertisement = z.object({
   return advertisementSettingsPanels.includes(advertisement.actionTarget);
 });
 
-export class Toonflow implements Channel {
+export class SuperAgentTv implements Channel {
   private async request<T>(_params: {
     path: string; method: "GET" | "POST"; data?: unknown; token?: string; signal?: AbortSignal; timeout?: number; sensitiveValues?: string[]; cache?: "no-store";
   }): Promise<T> {
@@ -202,7 +202,7 @@ export class Toonflow implements Channel {
   }
 
   async getCaptcha(options?: RequestOptions): Promise<Captcha> {
-    const data = await this.request<Captcha>({ method: "GET", path: "/web/toonflow/user/getCaptcha", signal: options?.signal });
+    const data = await this.request<Captcha>({ method: "GET", path: "/web/superAgentTv/user/getCaptcha", signal: options?.signal });
     if (!data || typeof data.svg !== "string" || !data.svg.trim() || typeof data.captcha !== "string" || !data.captcha.trim()) {
       fail("图形验证码响应格式不正确", 502);
     }
@@ -215,7 +215,7 @@ export class Toonflow implements Channel {
     requireText(params.verify?.randstr, "请先完成人机验证");
     if (params.isForget != null && params.isForget !== 0 && params.isForget !== 1) fail("短信验证码场景无效");
     const data = await this.request<number>({
-      method: "POST", path: "/web/toonflow/user/sendSmsCode", signal: options?.signal,
+      method: "POST", path: "/web/superAgentTv/user/sendSmsCode", signal: options?.signal,
       data: {
         phone: params.phone.trim(), verify: { ticket: params.verify.ticket, randstr: params.verify.randstr },
         ...(params.isForget !== undefined ? { isForget: params.isForget } : {}),
@@ -232,7 +232,7 @@ export class Toonflow implements Channel {
     requireText(params.verificationCode, "请输入短信验证码");
     if (params.invitationCode !== undefined && typeof params.invitationCode !== "string") fail("邀请码格式不正确");
     const data = await this.request<{ userCode: string }>({
-      method: "POST", path: "/web/toonflow/user/register", signal: options?.signal,
+      method: "POST", path: "/web/superAgentTv/user/register", signal: options?.signal,
       data: {
         userName: params.userName.trim(), phone: params.phone.trim(), password: params.password,
         verificationCode: params.verificationCode.trim(),
@@ -249,7 +249,7 @@ export class Toonflow implements Channel {
     requireText(params.captcha, "请输入图形验证码");
     requireText(params.originalCaptcha, "请先获取图形验证码");
     const data = await this.request<Login>({
-      method: "POST", path: "/web/toonflow/user/login", signal: options?.signal,
+      method: "POST", path: "/web/superAgentTv/user/login", signal: options?.signal,
       data: {
         userName: params.userName.trim(), password: params.password,
         captcha: params.captcha.trim(), originalCaptcha: params.originalCaptcha,
@@ -266,7 +266,7 @@ export class Toonflow implements Channel {
     if (typeof params.newPassword !== "string" || params.newPassword.length < 6) fail("新密码至少 6 位");
     if (params.confirmPassword !== params.newPassword) fail("两次输入的密码不一致");
     const data = await this.request<string>({
-      method: "POST", path: "/web/toonflow/user/forgotPassword", signal: options?.signal,
+      method: "POST", path: "/web/superAgentTv/user/forgotPassword", signal: options?.signal,
       data: {
         phone: params.phone.trim(), verificationCode: params.verificationCode.trim(),
         newPassword: params.newPassword, confirmPassword: params.confirmPassword,
@@ -669,7 +669,7 @@ export class Toonflow implements Channel {
   async getVendors(kind: VendorKind, options?: RequestOptions): Promise<Vendor[]> {
     if (!vendorKind.safeParse(kind).success) fail("供应商类型无效");
     const data = await this.request<unknown>({
-      method: "GET", path: `/web/toonflow/provider/getVendors?${new URLSearchParams({ kind })}`, signal: options?.signal, cache: "no-store",
+      method: "GET", path: `/web/superAgentTv/provider/getVendors?${new URLSearchParams({ kind })}`, signal: options?.signal, cache: "no-store",
     });
     const parsed = z.array(vendor).safeParse(data);
     if (!parsed.success || new Set(parsed.data.map(item => item.id.toLowerCase())).size !== parsed.data.length) fail("供应商列表响应格式不正确", 502);
@@ -679,7 +679,7 @@ export class Toonflow implements Channel {
   async getVendorSource(id: string, kind: VendorKind, options?: RequestOptions): Promise<VendorSource> {
     if (!vendorKind.safeParse(kind).success || !vendor.shape.id.safeParse(id).success) fail("供应商参数无效");
     const data = await this.request<unknown>({
-      method: "GET", path: `/web/toonflow/provider/getVendorSource?${new URLSearchParams({ id, kind })}`, signal: options?.signal, cache: "no-store",
+      method: "GET", path: `/web/superAgentTv/provider/getVendorSource?${new URLSearchParams({ id, kind })}`, signal: options?.signal, cache: "no-store",
     });
     const parsed = vendor.extend({ language: z.string().optional(), media: z.string().optional() }).safeParse(data);
     if (!parsed.success || parsed.data.id !== id) fail("供应商源码响应格式不正确", 502);
@@ -804,19 +804,19 @@ export class Toonflow implements Channel {
 
   async getExploreUploadSignature(params: ExploreUploadSignatureParams, options: AuthenticatedOptions): Promise<ExploreUploadSignature> {
     const data = await this.request<ExploreUploadSignature>({
-      ...authenticated(options), method: "POST", path: "/web/toonflow/explore/getUploadSignature", data: params,
+      ...authenticated(options), method: "POST", path: "/web/superAgentTv/explore/getUploadSignature", data: params,
     });
     const contentTypes: Record<string, string> = { jpg: "image/jpeg", jpeg: "image/jpeg", png: "image/png", webp: "image/webp", mp4: "video/mp4", webm: "video/webm", zip: "application/zip" };
     const extension = params.fileName.split(".").at(-1)?.toLowerCase() ?? "";
     if (!data || !isExploreUrl(data.uploadUrl) || new URL(data.uploadUrl).protocol !== "https:"
-      || typeof data.fileKey !== "string" || !data.fileKey.startsWith(`toonflow/explore/${params.kind}/`) || data.fileKey.length > 512
+      || typeof data.fileKey !== "string" || !data.fileKey.startsWith(`superAgentTv/explore/${params.kind}/`) || data.fileKey.length > 512
       || !contentTypes[extension] || data.contentType !== contentTypes[extension]) fail("作品上传签名格式不正确", 502);
     return data;
   }
 
   async uploadExploreProject(params: UploadExploreProjectParams, options: AuthenticatedOptions): Promise<ExploreSubmission> {
     const data = await this.request<ExploreSubmission>({
-      ...authenticated(options), method: "POST", path: "/web/toonflow/explore/uploadProject", data: params, timeout: 60000,
+      ...authenticated(options), method: "POST", path: "/web/superAgentTv/explore/uploadProject", data: params, timeout: 60000,
     });
     if (!data || !Number.isSafeInteger(data.id) || data.id < 1 || data.state !== 0) fail("作品提交响应格式不正确", 502);
     return data;

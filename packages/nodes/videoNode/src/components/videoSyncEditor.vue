@@ -32,19 +32,20 @@
         aria-label="微调声音偏移" :formatTooltip="value => value.toFixed(2) + ' 秒'" @input="value => changeAmount(Number(value))" />
       <span>{{ fineLimit }} 秒</span>
     </div>
-    <p v-if="error || playbackError" role="alert">{{ error || playbackError }}</p>
+    <p v-if="error || playbackError" role="alert"><errorNotice :message="error || playbackError" /></p>
     <p v-else-if="!ready" role="status">{{ videoPreview.preparing.value || audioPreview.preparing.value ? '正在生成兼容预览…' : '正在读取画面和音轨…' }}</p>
   </section>
 </template>
 
 <script setup lang="ts">
+import errorNotice from "@super-agent-tv/node-shared/errorNotice";
 import { computed, onBeforeUnmount, ref, watch } from "vue";
 import { ElButton, ElInputNumber, ElRadioButton, ElRadioGroup, ElSlider } from "element-plus";
 import { IconPlayerPause, IconPlayerPlay } from "@tabler/icons-vue";
-import { useNodeFfmpeg, type NodeMediaValue } from "@toonflow/nodes-scaffold/runtime";
-import { probeMedia } from "@toonflow/node-shared/mediaCommands";
-import { useMediaPreview } from "@toonflow/node-shared/mediaPreview";
-import type { MediaTool } from "@toonflow/node-shared/mediaTools";
+import { useNodeFfmpeg, type NodeMediaValue } from "@super-agent-tv/nodes-scaffold/runtime";
+import { probeMedia } from "@super-agent-tv/node-shared/mediaCommands";
+import { useMediaPreview } from "@super-agent-tv/node-shared/mediaPreview";
+import type { MediaTool } from "@super-agent-tv/node-shared/mediaTools";
 import videoFilmstrip from "./videoFilmstrip.vue";
 
 const props = defineProps<{ tool: MediaTool; source: NodeMediaValue; src: string; values: Record<string, string | number> }>();

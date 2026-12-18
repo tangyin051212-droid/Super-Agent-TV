@@ -1,18 +1,20 @@
-# @toonflow/mcp
+# @super-agent-tv/mcp
 
-Super-Agent-TV（底层包名 `@toonflow/mcp`）的独立 MCP 适配包。宿主提供独立的本机 HTTP 监听端口，同时保留现有 Server 的 `/mcp` 路径；stdio 入口只连接正在运行的 Super-Agent-TV，不创建第二个应用进程。使用官方 MCP TypeScript SDK v2 的 Streamable HTTP 会话传输，兼容 2025 年版客户端协议并支持取消工具调用。
+Super-Agent-TV（底层包名 `@super-agent-tv/mcp`）的独立 MCP 适配包。宿主提供独立的本机 HTTP 监听端口，同时保留现有 Server 的 `/mcp` 路径；stdio 入口只连接正在运行的 Super-Agent-TV，不创建第二个应用进程。使用官方 MCP TypeScript SDK v2 的 Streamable HTTP 会话传输，兼容 2025 年版客户端协议并支持取消工具调用。
 
 已验证 `2025-03-26`、`2025-06-18`、`2025-11-25` 初始化、SDK v2 自动协商回退、HTTP/stdio 工具调用与取消。未启用 2026 年版无会话 HTTP 协议。
 
 ## 开启
 
-1. 启动 Toonflow，进入 **设置 → MCP**。
-2. 打开 MCP 开关，复制连接地址和客户端配置。
-3. 在外部 Coding 工具中添加 MCP 服务，重新连接后调用 `getAppState`。
+1. 启动 Super-Agent-TV，进入 **设置 → MCP**，打开开关。MCP 服务名为 `superAgentTv`，外部技能名为 `superagenttv`（全小写）。
+2. 在“一键安装提示词”选择自动识别、Claude Code 或 Codex。同机优先 stdio，桥接程序读取本机运行信息，提示词只带启动路径和参数。显式选 HTTP 时提示词、剪贴板与导出文件含凭证，请仅提供给可信客户端。远程 HTTP 明文页面不生成带密钥的配置，须使用 HTTPS。
+3. 点击 **复制安装提示词**，在目标客户端粘贴。按当前用户范围合并配置，只维护一份同名 Skill。Claude Code 默认使用 `~/.claude/skills/superagenttv/SKILL.md`，Codex 默认使用 `~/.agents/skills/superagenttv/SKILL.md`。重复安装须保留其他服务和本地自定义内容。
+4. 重连后以 `{}` 调用 `getAppState`。返回状态即 MCP 可用，`connections` 为空表示没有页面连接。多页面按实际 `id` 和 `state.directory` 绑定。`capabilities` 包含 `toolCount`、`operationCount`、`missingCanvasTools` 和页面数。缺少画布工具时核查 `pluginError` 与画布操作插件。源码运行需先构建工具产物 `build/tools`，只构建服务端不会生成这些插件。
+5. `operatorSkill.uri` 指向 `super-agent-tv://operator/SKILL.md`，`operatorSkill.sha256` 可用于核对安装文件（UTF-8 无 BOM、LF、末尾一个换行）。该资源与页面导出及提示词共用正文。旧版安装可重新复制提示词升级。应用内 `data/skills` 会保留已安装内容，更新前请先核对本地定制。
 
-开关默认关闭。访问凭证由设置管理；关闭或更换凭证会取消进行中的控制调用。画布、节点、当前文档和切换项目等界面操作需要打开的 Toonflow 窗口或网页。服务端文件、技能和媒体能力可以在没有前端连接时使用指定的工作区目录；Linux 部署的目录必须位于 `data/workspaces` 内。
+开关默认关闭。访问凭证由设置管理；关闭或更换凭证会取消进行中的控制调用。画布、节点、当前文档和切换项目等界面操作需要打开的 Super-Agent-TV 窗口或网页。服务端文件、技能和媒体能力可以在没有前端连接时使用指定的工作区目录；Linux 部署的目录必须位于 `data/workspaces` 内。
 
-本机 MCP 默认地址为 `http://127.0.0.1:10588/mcp`，仅监听本机回环地址。可在 **设置 → MCP** 手动修改首选端口，保存后自动切换 MCP 服务，无需重启 Toonflow。MCP 端口独立于桌面页面的随机端口，切换只影响 MCP 监听服务。
+本机 MCP 默认地址为 `http://127.0.0.1:10588/mcp`，仅监听本机回环地址。可在 **设置 → MCP** 手动修改首选端口，保存后自动切换 MCP 服务，无需重启 Super-Agent-TV。MCP 端口独立于桌面页面的随机端口，切换只影响 MCP 监听服务。
 
 首选端口已被占用时，实例会向后顺延尝试端口；达到重试上限仍无法监听时报告失败。切换端口时先监听新地址，成功后再关闭旧地址；切换失败时保留原地址，并在设置中显示错误。多开时每个实例使用自己的实际地址，例如 `10588`、`3002`，请从目标实例的设置中复制配置。实际顺延端口不会覆盖保存的首选端口，已有实例也不会因较低端口空闲而自动迁移。共用同一 `data` 目录的实例共用首选端口、MCP 开关和访问凭证；保存新的首选端口后，各实例会自动应用并分别顺延。这些配置不是各窗口独立设置。
 
@@ -31,7 +33,8 @@ Authorization: Bearer <设置中的访问凭证>
 ```json
 {
   "mcpServers": {
-    "toonflow": {
+    "superAgentTv": {
+      "type": "http",
       "url": "http://127.0.0.1:<实际端口>/mcp",
       "headers": { "Authorization": "Bearer <访问凭证>" }
     }
@@ -50,7 +53,7 @@ MCP 凭证只保护 MCP 入口。现有 Web 页面及其接口本身就是管理
 ```json
 {
   "mcpServers": {
-    "toonflow": {
+    "superAgentTv": {
       "command": "node",
       "args": ["<build/mcp/stdio.js 绝对路径>", "--runtime", "<运行信息文件绝对路径>"]
     }
@@ -69,10 +72,10 @@ stdio 配置绑定所选数据目录内的实际端口，不会自动跟随某�
 ```json
 {
   "mcpServers": {
-    "toonflow": {
+    "superAgentTv": {
       "command": "node",
-      "args": ["<build/mcp/stdio.js 绝对路径>", "--url", "https://<服务域名>/mcp", "--token-env", "TOONFLOW_MCP_TOKEN"],
-      "env": { "TOONFLOW_MCP_TOKEN": "<访问凭证>" }
+      "args": ["<build/mcp/stdio.js 绝对路径>", "--url", "https://<服务域名>/mcp", "--token-env", "SUPER_AGENT_TV_MCP_TOKEN"],
+      "env": { "SUPER_AGENT_TV_MCP_TOKEN": "<访问凭证>" }
     }
   }
 }
@@ -82,7 +85,7 @@ Node.js 需要 20 或更新版本，也支持 Bun。源码开发可使用 `bun p
 
 ## Skill
 
-`skills/toonflow/SKILL.md` 面向外部 Agent，随包打包到 `build/mcp/skills/toonflow/SKILL.md`，也可以从 **设置 → MCP** 导出，或直接使用 **一键安装提示词** 让 Claude Code / Codex 自动完成 MCP 配置、Skill 安装与连通性校验。将整个 `toonflow` 目录放进外部工具支持的 Skill 目录。
+`skills/superAgentTv/SKILL.md` 面向外部 Agent，随包打包到 `build/mcp/skills/superAgentTv/SKILL.md`，也可以从 **设置 → MCP** 导出，或直接使用 **一键安装提示词** 让 Claude Code / Codex 自动完成 MCP 配置、Skill 安装与连通性校验。手动安装时将正文放入客户端的 `superagenttv/SKILL.md`，不要同时保留多个可激活的版本。
 
 Skill 介绍 Super-Agent-TV 的实时画布、全量内置节点（图片/视频/统一语音与本地 TTS/自由画布/老照片修复/SeedVR2 放大/3D 白模预演）、多渠道模型（豆包/Dola、Muse、ComfyUI、本地模型与云端 API）、规范资产目录（`资产/<画布名>/...`）及 `appOperation` 的操作顺序。连接 MCP 不会自动安装 Skill；不安装 Skill 也能根据工具说明调用。
 
@@ -93,7 +96,7 @@ Skill 介绍 Super-Agent-TV 的实时画布、全量内置节点（图片/视频
 1. 调用 `resources/list` 发现文件及其 URI。
 2. 将返回的 URI 传入 `resources/read`，读取所需技能或附属资料。
 
-URI 结构为 `toonflow://skills/<技能名称编码>/<技能内文件路径分段编码>`。技能名称整体使用 `encodeURIComponent`，文件路径中的每段独立编码并保留 `/` 层级；使用列表返回的 URI 即可，无需猜测磁盘路径。
+URI 结构为 `super-agent-tv://skills/<技能名称编码>/<技能内文件路径分段编码>`。技能名称整体使用 `encodeURIComponent`，文件路径中的每段独立编码并保留 `/` 层级；使用列表返回的 URI 即可，无需猜测磁盘路径。
 
 资源接口和工具共用 MCP 开关及 Bearer 凭证。每次请求读取最新目录或文件，stdio 桥接也会刷新上游资源，不缓存技能内容；不提供资源订阅或变更推送，模板列表为空。资源读取不会执行技能中的脚本，也不会自动安装 Skill 到外部客户端。
 
@@ -130,10 +133,30 @@ URI 结构为 `toonflow://skills/<技能名称编码>/<技能内文件路径分�
 
 安装并启用开发工具后，MCP 在 `tools/list` 中提供 `developPlugin`。本机 HTTP 或 stdio 客户端可直接用 `guide` 读取 SDK 指南，用 `build` 和显式的 `target.directory` 构建该工作区内的插件。远程开发调用需要连接已打开的本机工作区页面。安装与上传都在工作区界面中确认或提交。
 
+## 自由画布节点 2.1
+
+自由画布使用已有 `getNodeTools`、`nodeTools` 和 `batchNodeTools`，不在 MCP 顶层重复注册编辑器。内置 Agent 与外部客户端使用同一节点实例、相同权限和工作区保存队列。初次接入时读取 `super-agent-tv://operator/SKILL.md`，已启用的画布技能另有 `references/freeCanvas.md`；优先用 `resources/list` 中的地址。
+
+操作顺序：`node:getCanvasState` → `node:editCanvas`（expectedRevision + operations）→ 回读 → `node:exportCanvas` 本地导出或 `node:getConfig` → `node:setConfig` → 获准后 `node:generateImage`。`node:setCanvasView` 切换工具、视角和结果；`node:canvasHistory` 按批次撤销/重做；`node:stopCanvasGeneration` 指定 runId。详细参数见 [操作手册](skills/superAgentTv/SKILL.md#自由画布精细控制)。
+
+## 报价和原任务复查
+
+`listAppOperations` 返回 `parameters` 输入结构和 `requiresWorkspace`。需要工作区时明确传入 `target.directory` 或选定已打开项目的连接。目录由服务注入，查询历史画布时通过 `parameters.canvasPath` 指定画布相对路径。
+
+| 操作名 | 使用条件与结果 |
+| --- | --- |
+| `getMediaPrice` | 按 `mediaType` 选择 image、video 或 audio 分支，传 `providerId`、`modelId`、`prompt` 及实际规格。可给空提示词。不会启动生成，null 表示未知。 |
+| `getMediaBalance` | 只传 `providerId`，查询已配置供应商的余额，保留原始单位。 |
+| `getMediaTaskStatus` | 用 1–100 个原 `taskIds` 查询状态、进度和产物，运行中的任务可能继续回收。仅在确认恢复可恢复的中断任务时传 `resume:true`。 |
+| `listReviewableMediaTasks` | 传 `canvasPath`、`nodeId` 和 `mediaType`（image 或 video），查找本地豆包/Dola、Muse 可复查的回执。 |
+| `reviewMediaTask` | 经用户授权，追加上一步确认的 `taskId` 复查原作品。可能访问原账号和保存取回文件，随后查询原 ID。不会新发生成或自动切换当前节点输出。 |
+
+画布生成前后用 `node:getGenerationStatus` 对照 `task`、`tasks` 和当前产物。停止等待不能保证平台撤单或退费。`saveDoubaoConfig` 和 `saveMuseConfig` 的 `concurrency` 为总并发（1–16），`perAccount` 为单账号并发（1–4），Dola 单账号使用 `dolaConcurrency`（1–4）。
+
 ## 宿主接入
 
 ```ts
-import { createMcpRouter } from "@toonflow/mcp";
+import { createMcpRouter } from "@super-agent-tv/mcp";
 
 const mcp = createMcpRouter({
   getTools: async () => tools,
@@ -148,13 +171,13 @@ app.use("/mcp", mcp);
 
 每项工具包含 `name`、`description`、`inputSchema`（JSON Schema）与 `execute(args, signal)`。SDK 校验工具输入，普通结果转换为文本与结构化结果，已有工具的 content 保留为 MCP 内容块；执行异常返回 `isError: true`。`mcp.close()` 释放协议资源，业务任务的取消由宿主同时处理。
 
-`resources` 可选，提供时声明 MCP 资源能力。`list(signal)` 返回 `Promise<Resource[]>`，`read(uri, signal)` 返回 `Promise<ReadResourceResult>`；这两个官方 SDK 类型可从 `@toonflow/mcp` 导入。目录扫描、URI 校验、文件读取和权限检查由宿主实现，包负责协议转发与取消信号传递。
+`resources` 可选，提供时声明 MCP 资源能力。`list(signal)` 返回 `Promise<Resource[]>`，`read(uri, signal)` 返回 `Promise<ReadResourceResult>`；这两个官方 SDK 类型可从 `@super-agent-tv/mcp` 导入。目录扫描、URI 校验、文件读取和权限检查由宿主实现，包负责协议转发与取消信号传递。
 
 宿主负责 MCP 开关、Bearer 凭证、Host/Origin 校验和工作区权限。包不依赖 `apps/server/src` 或前端组件，也不自行创建 HTTP 监听端口。
 
 ```sh
-bun run --filter @toonflow/mcp typecheck
-bun run --filter @toonflow/mcp build
+bun run --filter @super-agent-tv/mcp typecheck
+bun run --filter @super-agent-tv/mcp build
 ```
 
 产物位于 `build/mcp/`，包括 HTTP 模块、stdio 入口、README 和 Skill。stdio 所需 SDK 已打包，可直接使用 Node.js/Bun 运行；独立导入 HTTP 模块时宿主需提供 Express 5。

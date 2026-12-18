@@ -89,12 +89,12 @@
 </template>
 
 <script setup lang="ts">
-import { acceptsMediaFile, getMediaMimeType } from "@toonflow/node-shared/mediaTypes";
+import { acceptsMediaFile, getMediaMimeType } from "@super-agent-tv/node-shared/mediaTypes";
 import { computed, nextTick, ref, watch } from "vue";
-import { t, translate } from "@toonflow/i18n/vue";
+import { t, translate } from "@super-agent-tv/i18n/vue";
 import type { InputInstance } from "element-plus";
 import { IconChevronRight, IconDots, IconEye, IconFile, IconFolder, IconFolderOpen, IconFolderPlus, IconLayoutGrid, IconMusic, IconPhoto, IconPlayerPlay, IconSearch, IconUpload, IconVideo } from "@tabler/icons-vue";
-import { mentionAssetType } from "@toonflow/server/agent/mentionSources";
+import { mentionAssetType } from "@super-agent-tv/server/agent/mentionSources";
 import mentionThumbnail from "@/components/agent/mentionThumbnail.vue";
 import { generalSettings } from "@/stores/settings";
 

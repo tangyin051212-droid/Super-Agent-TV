@@ -1,13 +1,13 @@
 import axios from "axios";
-import { normalizeLocale } from "@toonflow/i18n";
+import { normalizeLocale } from "@super-agent-tv/i18n";
 import { computed, nextTick, ref, watch } from "vue";
 import { ElMessage } from "element-plus";
-import { getNodeModelKey, invalidateNodeModels, readNodeModels, subscribeNodeModels } from "@toonflow/nodes-scaffold/nodeAi";
+import { getNodeModelKey, invalidateNodeModels, readNodeModels, subscribeNodeModels } from "@super-agent-tv/nodes-scaffold/nodeAi";
 import { canvasShortcutFields, defaultCanvasShortcuts, getShortcutBindings, isShortcutAllowed, normalizeShortcut, type CanvasShortcuts } from "@/lib/canvasShortcuts";
 import { resolveCanvasLayout } from "@/lib/canvasLayouts";
-import { normalizeNodeMenu, type StoredNodeMenuItem } from "@toonflow/server/nodeMenu";
-import { nodeToolPermissionsSchema } from "@toonflow/tool-canvas/runtime";
-import type { ReasoningEfforts, ThinkingLevel } from "@toonflow/server/modelReasoning";
+import { normalizeNodeMenu, type StoredNodeMenuItem } from "@super-agent-tv/server/nodeMenu";
+import { nodeToolPermissionsSchema } from "@super-agent-tv/tool-canvas/runtime";
+import type { ReasoningEfforts, ThinkingLevel } from "@super-agent-tv/server/modelReasoning";
 import http from "@/lib/http";
 import { warmThemeConfig } from "@/lib/warmTheme";
 import { currentUser, publicWeb } from "@/stores/multiTenant";
@@ -214,13 +214,13 @@ subscribeNodeModels(type => {
 
 export async function loadSettings() {
   if (settingsReady) return;
-  const { data, headers } = await axios.get("/api/settings/get", { headers: { "Cache-Control": "no-cache", "x-toonflow-workspace": "1" } });
+  const { data, headers } = await axios.get("/api/settings/get", { headers: { "Cache-Control": "no-cache", "x-super-agent-tv-workspace": "1" } });
   if (settingsReady) return;
   if (data.code !== 200 || !data.data || typeof data.data !== "object" || Array.isArray(data.data)) {
     throw new Error("读取设置失败");
   }
   settings.value = data.data;
-  settingsRevision = headers["x-toonflow-settings-revision"] === undefined ? undefined : Number(headers["x-toonflow-settings-revision"]);
+  settingsRevision = headers["x-super-agent-tv-settings-revision"] === undefined ? undefined : Number(headers["x-super-agent-tv-settings-revision"]);
   await refreshModelChoices();
   // 等初始化引发的监听执行完，再允许自动保存。
   await nextTick();
@@ -239,11 +239,11 @@ export function saveSettings(update?: (current: Record<string, unknown>) => Reco
     const requestedProviders = providerFields.map(field => JSON.stringify(requestedSettings[field]));
     const requestedNodeMenu = JSON.stringify(((patch?.general ?? settings.value.general) as { nodeMenu?: unknown } | undefined)?.nodeMenu);
     const { data, headers } = await axios.put<{ code: number; data: { customProviders?: CustomProvider[]; mediaProviderConfigs?: Record<string, unknown>; nodeMenu?: StoredNodeMenuItem[] | null; aiModels?: ResolvedAiModel[]; multiTenantEnabled?: boolean } | null }>(
-      "/api/settings/save", { settings: requestedSettings, ...(settingsRevision === undefined ? {} : { expectedRevision: settingsRevision }) }, { signal, headers: { "x-toonflow-workspace": "1" } },
+      "/api/settings/save", { settings: requestedSettings, ...(settingsRevision === undefined ? {} : { expectedRevision: settingsRevision }) }, { signal, headers: { "x-super-agent-tv-workspace": "1" } },
     );
     signal?.throwIfAborted();
     if (data.code !== 200) throw new Error("保存设置失败");
-    if (headers["x-toonflow-settings-revision"] !== undefined) settingsRevision = Number(headers["x-toonflow-settings-revision"]);
+    if (headers["x-super-agent-tv-settings-revision"] !== undefined) settingsRevision = Number(headers["x-super-agent-tv-settings-revision"]);
     if (typeof data.data?.multiTenantEnabled === "boolean" && requestedMultiTenantVersion === multiTenantVersion) {
       applyMultiTenantEnabled(data.data.multiTenantEnabled);
     }
@@ -277,7 +277,7 @@ export function saveSettings(update?: (current: Record<string, unknown>) => Reco
     if (accountChanged || selectionChanged) invalidateNodeModels("language");
     if (accountChanged || selectionChanged) invalidateNodeModels("media");
     if (accountChanged || selectionChanged || Object.hasOwn(savedPatch, "mediaProviderConfigs")) {
-      window.dispatchEvent(new Event("toonflow:provider-config-changed"));
+      window.dispatchEvent(new Event("superAgentTv:provider-config-changed"));
     }
     return true;
   });

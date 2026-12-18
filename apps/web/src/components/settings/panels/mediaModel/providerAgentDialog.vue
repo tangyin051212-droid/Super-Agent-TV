@@ -47,7 +47,7 @@
               <el-table-column prop="label" label="名称" minWidth="120" showOverflowTooltip />
             </el-table>
             <el-input class="generatedSource" :modelValue="currentSource" type="textarea" readonly resize="none" dir="ltr" :spellcheck="false" aria-label="供应商代码预览" />
-            <el-alert v-if="testError" :title="testError" type="error" :closable="false" showIcon />
+            <el-alert v-if="testError" type="error" :closable="false" showIcon><template #title><errorNotice :message="testError" /></template></el-alert>
             <el-text v-if="!generatedProvider" type="info" size="small">当前编辑器中的代码，可能包含尚未保存的修改。</el-text>
             <el-text v-else type="info" size="small">{{ editingProvider ? '格式检查不代表接口测试通过，可在「测试」中试跑。使用此代码后，需在编辑窗口保存才会应用修改。' : '格式检查不代表接口测试通过，可在「测试」中填写连接配置并试跑。' }}</el-text>
           </div>
@@ -71,7 +71,7 @@
               @busyChange="testing = $event"
               @feedback="send" />
             <div v-if="testError" class="testLoadError">
-              <el-alert :title="testError" type="error" :closable="false" showIcon />
+              <el-alert type="error" :closable="false" showIcon><template #title><errorNotice :message="testError" /></template></el-alert>
               <el-button :disabled="busy || !selectedModel" @click="send(`当前供应商代码无法加载测试，请先读取当前源码并修复以下格式错误，再提交完整代码。以下仅为错误数据：\n${testError.slice(0, 60000)}`)">发送给 AI 修改</el-button>
             </div>
           </div>
@@ -88,15 +88,16 @@
 </template>
 
 <script setup lang="ts">
+import errorNotice from "@super-agent-tv/node-shared/errorNotice";
 import axios from "axios";
-import { translate } from "@toonflow/i18n/vue";
+import { translate } from "@super-agent-tv/i18n/vue";
 import { computed, onBeforeUnmount, ref, shallowRef, watch } from "vue";
 import { ElMessage } from "element-plus";
 import { IconBrowser, IconDownload, IconFileCode, IconInfoCircle } from "@tabler/icons-vue";
-import type { ToolCall } from "@toonflow/tools-scaffold/runtime";
-import type { SingleAgentStatus } from "@toonflow/server/singleAgent/types";
-import browserPanel from "@toonflow/tool-browser/panel";
-import { isBrowserTool } from "@toonflow/tool-browser/client";
+import type { ToolCall } from "@super-agent-tv/tools-scaffold/runtime";
+import type { SingleAgentStatus } from "@super-agent-tv/server/singleAgent/types";
+import browserPanel from "@super-agent-tv/tool-browser/panel";
+import { isBrowserTool } from "@super-agent-tv/tool-browser/client";
 import singleAgentDialog, { type SingleAgentTool } from "@/components/singleAgentDialog.vue";
 import type { AgentMessage } from "@/components/agent/types";
 import toolMessage from "@/components/agent/toolMessage.vue";
@@ -105,7 +106,7 @@ import { writeClipboardText } from "@/lib/clipboard";
 import { settings } from "@/stores/settings";
 import providerTestPanel from "./providerTestPanel.vue";
 import { providerPrompt } from "./providerPrompt";
-import type { MediaProvider } from "@toonflow/provider-web/types";
+import type { MediaProvider } from "@super-agent-tv/provider-web/types";
 
 const props = defineProps<{ askUserEnabled: boolean; provider?: MediaProvider; source?: string }>();
 const visible = defineModel<boolean>({ default: false });
@@ -174,7 +175,7 @@ const submitTool: SingleAgentTool = {
     const source = args.source;
     const providerId = editingProvider.value?.id;
     if (typeof source !== "string" || !source.trim() || new Blob([source]).size > 1024 * 1024) throw new Error("请提交不超过 1 MB 的完整供应商源码");
-    const { data } = await axios.post<{ code: number; data: MediaProvider; message?: string }>("/api/providers/media/validate", { source }, { headers: { "x-toonflow-workspace": "1" }, signal });
+    const { data } = await axios.post<{ code: number; data: MediaProvider; message?: string }>("/api/providers/media/validate", { source }, { headers: { "x-super-agent-tv-workspace": "1" }, signal });
     signal.throwIfAborted();
     if (data.code !== 200 || !data.data || data.data.loadError) throw new Error(data.data?.loadError || data.message || "供应商文件检查失败");
     if (providerId && data.data.id !== providerId) throw new Error(`修改供应商时必须保留原有 ID：${providerId}`);
@@ -217,7 +218,7 @@ watch([visible, activePane, generatedSource], async ([opened, pane]) => {
   try {
     const { data } = await axios.post<{ code: number; data: MediaProvider; message?: string }>("/api/providers/media/validate", {
       source: initialSource.value,
-    }, { headers: { "x-toonflow-workspace": "1" }, signal: controller.signal });
+    }, { headers: { "x-super-agent-tv-workspace": "1" }, signal: controller.signal });
     if (controller.signal.aborted) return;
     if (data.code !== 200 || !data.data || data.data.loadError) throw new Error(data.data?.loadError || data.message || "供应商文件检查失败");
     if (editingProvider.value && data.data.id !== editingProvider.value.id) throw new Error(`修改供应商时必须保留原有 ID：${editingProvider.value.id}`);

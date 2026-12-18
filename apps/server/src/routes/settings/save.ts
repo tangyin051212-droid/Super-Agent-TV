@@ -7,7 +7,7 @@ import { maxSystemPromptLength } from "@/agent/runtime/prompt";
 import { t } from "@/lib/i18n";
 import { accountProviderSchema, providerSchema } from "@/utils/ai";
 import { modelSelectionSchema } from "@/utils/media/modelSelection";
-import { nodeToolPermissionsSchema } from "@toonflow/tool-canvas/runtime";
+import { nodeToolPermissionsSchema } from "@super-agent-tv/tool-canvas/runtime";
 
 const router = Router();
 let saveQueue = Promise.resolve();
@@ -16,7 +16,7 @@ export default router.put("/", validateFields({ expectedRevision: z.number().int
   agentSystemPrompt: z.string().max(maxSystemPromptLength, { error: () => t`系统提示词不能超过 ${maxSystemPromptLength} 个字符` }).optional(),
   agentNodeTools: nodeToolPermissionsSchema.optional(),
   customProviders: z.array(providerSchema.extend({
-    id: z.string().min(1).refine(value => value.toLowerCase() !== "toonflow", "toonflow 为账号供应商保留 ID"), label: z.string(),
+    id: z.string().min(1).refine(value => value.toLowerCase() !== "superagenttv", "superAgentTv 为账号供应商保留 ID"), label: z.string(),
   })).optional(),
   modelSelection: modelSelectionSchema.optional(),
   multiTenantEnabled: z.boolean().optional(),
@@ -33,7 +33,7 @@ export default router.put("/", validateFields({ expectedRevision: z.number().int
   const user = u.multiTenant.requestIdentity(req);
   if (user?.role === "user") {
     const saved = await u.multiTenant.writeUserSettings(user.id, u.multiTenant.userSettings(settings), req.body.expectedRevision);
-    res.set("X-Toonflow-Settings-Revision", String(saved.revision));
+    res.set("X-Super-Agent-Tv-Settings-Revision", String(saved.revision));
     return res.json(success({ multiTenantEnabled: true, aiModels: await u.ai.listAiModels() }, "设置已保存"));
   }
   // ACT: 串行保存完整快照，避免较早的请求覆盖较晚的配置。
@@ -63,7 +63,7 @@ export default router.put("/", validateFields({ expectedRevision: z.number().int
     }
     u.conf.set("settings", settings);
     await u.mcpRuntime.reloadMcpRuntime();
-    return { customProviders: settings.customProviders ?? [], mediaProviderConfigs: settings.mediaProviderConfigs ?? {}, toonflowProvider: settings.toonflowProvider ?? null,
+    return { customProviders: settings.customProviders ?? [], mediaProviderConfigs: settings.mediaProviderConfigs ?? {}, superAgentTvProvider: settings.superAgentTvProvider ?? null,
       aiModels: await u.ai.listAiModels(), nodeMenu: u.conf.get("settings.general.nodeMenu") ?? null, multiTenantEnabled: u.multiTenant.isEnabled() };
   });
   saveQueue = saving.then(() => {}, () => {});

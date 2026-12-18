@@ -1,6 +1,6 @@
-import type { BrowserFfmpegCommand } from "@toonflow/ffmpeg/browser";
-import type { MediaTool, MediaToolContext, MediaToolResult, ToolField } from "@toonflow/node-shared/mediaTools";
-import { probeMedia, runCommand } from "@toonflow/node-shared/mediaCommands";
+import type { BrowserFfmpegCommand } from "@super-agent-tv/ffmpeg/browser";
+import type { MediaTool, MediaToolContext, MediaToolResult, ToolField } from "@super-agent-tv/node-shared/mediaTools";
+import { probeMedia, runCommand } from "@super-agent-tv/node-shared/mediaCommands";
 
 export function numeric(key: string, label: string, value: number, min: number, max: number, step = 1): ToolField {
   return { key, label, type: "number", value, min, max, step };

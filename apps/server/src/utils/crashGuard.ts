@@ -1,4 +1,4 @@
-import { mkdirSync, readFileSync, rmSync, writeFileSync } from "@toonflow/file";
+import { mkdirSync, readFileSync, rmSync, writeFileSync } from "@super-agent-tv/file";
 import { join } from "node:path";
 /**
  * 崩溃标记与启动自愈。

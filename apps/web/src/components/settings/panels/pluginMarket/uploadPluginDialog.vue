@@ -46,11 +46,11 @@
           <el-progress v-if="mediaProgress >= 0" :percentage="mediaProgress" :strokeWidth="4" />
         </div>
       </el-form-item>
-      <el-alert v-if="formError" :title="formError" type="error" :closable="false" showIcon />
-      <el-alert v-if="fileError" :title="fileError" type="error" :closable="false" showIcon>
+      <el-alert v-if="formError" type="error" :closable="false" showIcon><template #title><errorNotice :message="formError" /></template></el-alert>
+      <el-alert v-if="fileError" type="error" :closable="false" showIcon><template #title><errorNotice :message="fileError" /></template>
         <el-button v-if="canLoadLocalFile && !marketPlugin" size="small" :disabled="loadingFile || uploading" @click="loadFile">重新读取</el-button>
       </el-alert>
-      <el-alert v-if="uploadError" :title="uploadError" type="error" :closable="false" showIcon />
+      <el-alert v-if="uploadError" type="error" :closable="false" showIcon><template #title><errorNotice :message="uploadError" /></template></el-alert>
     </el-form>
     <template #footer>
       <el-button @click="visible = false">取消</el-button>
@@ -60,13 +60,14 @@
 </template>
 
 <script setup lang="ts">
+import errorNotice from "@super-agent-tv/node-shared/errorNotice";
 import axios from "axios";
 import { computed, onBeforeUnmount, onMounted, reactive, ref, shallowRef, useId, watch } from "vue";
 import { ElMessage } from "element-plus";
-import { t, translate } from "@toonflow/i18n/vue";
+import { t, translate } from "@super-agent-tv/i18n/vue";
 import http from "@/lib/http";
 import videoPlayer from "@/components/videoPlayer.vue";
-import type { PluginUploadSignature } from "@toonflow/server/channel";
+import type { PluginUploadSignature } from "@super-agent-tv/server/channel";
 import type { Plugin, PluginType } from "./types";
 
 const props = defineProps<{ plugin?: Plugin; pluginFile?: File; marketPlugin?: Plugin; token: string }>();
@@ -137,7 +138,7 @@ async function loadFile() {
   try {
     const { data } = await axios.get<Blob>("/api/plugins/export", {
       params: { type: plugin.type, name: plugin.name }, responseType: "blob", signal: request.signal,
-      headers: { "x-toonflow-workspace": "1", "Cache-Control": "no-cache" },
+      headers: { "x-super-agent-tv-workspace": "1", "Cache-Control": "no-cache" },
     });
     if (request.signal.aborted) return;
     const message = validateFile(data, fileName.value);

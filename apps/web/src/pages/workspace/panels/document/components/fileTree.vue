@@ -25,7 +25,7 @@
       <el-button text size="small" :disabled="busy" @click="runChecked('cut')">剪切</el-button>
       <el-button text size="small" :disabled="busy" @click="runChecked('delete')">删除</el-button>
     </div>
-    <el-alert v-if="loadError" class="loadError" :title="loadError" type="error" :closable="false" showIcon />
+    <el-alert v-if="loadError" class="loadError" type="error" :closable="false" showIcon><template #title><errorNotice :message="loadError" /></template></el-alert>
     <div ref="treeContent" v-loading="searching" class="treeContent" :class="{ dropTarget: dropTargetKey === 'root' }" role="tree" aria-label="工作区文件树" :aria-multiselectable="multiple" :aria-busy="searching || loadingKeys.size > 0" :aria-activedescendant="activeRowId" tabindex="0" @contextmenu.prevent="openBackgroundMenu" @keydown="onTreeKeydown" @pointerdown="locatingKey = undefined" @wheel.passive="locatingKey = undefined" @touchstart.passive="locatingKey = undefined"
       @dragover.stop="dragOver($event, rootItem)" @dragleave="dragLeave" @drop.stop="dropFiles($event, rootItem)">
       <div v-if="directory && !treeRows.length && !loadingKeys.size && !searching" class="emptyTree">{{ searchTerm.trim() ? '没有匹配的文件或节点' : '暂无文件' }}</div>
@@ -83,6 +83,7 @@
 </template>
 
 <script setup lang="ts">
+import errorNotice from "@super-agent-tv/node-shared/errorNotice";
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowReactive, shallowRef, useId, watch, type ShallowRef } from "vue";
 import axios from "axios";
 import type { IDockviewPanelProps } from "dockview-vue";
@@ -94,7 +95,7 @@ import useWorkspaceFiles from "@/lib/workspaceFiles";
 import { settingsStorage } from "@/stores/settings";
 import { writeClipboardText } from "@/lib/clipboard";
 import { isMobile, isRemoteConnection, touchScreen } from "@/lib/platform";
-import { t, translate } from "@toonflow/i18n/vue";
+import { t, translate } from "@super-agent-tv/i18n/vue";
 import { isCanvasFile } from "@/pages/workspace/canvasFile";
 import { extensionCandidates, extensionIcon, listExtensions } from "../extensions";
 import { getNodeIcon } from "../../canvas/loadNodeComponent";
@@ -152,7 +153,7 @@ const clipboard = shallowRef<{ directory: string; items: FileTreeItem[]; cut: bo
 const dragged = shallowRef<typeof clipboard.value>();
 const draggedKey = ref<string>();
 const dropTargetKey = ref<string>();
-const treeDragType = "application/x-toonflow-file-tree";
+const treeDragType = "application/x-super-agent-tv-file-tree";
 let expandTimer: ReturnType<typeof setTimeout> | undefined;
 const multiple = ref(false);
 const checkedItems = shallowRef<FileTreeItem[]>([]);
@@ -213,7 +214,7 @@ function pathIdentity(path: string) {
 }
 function storageKey(workspaceDirectory = directory.value ?? "") {
   const normalized = workspaceDirectory.replaceAll("\\", "/").replace(/\/+$/, "");
-  return `toonflow:documentTree:${/^(?:[a-z]:[\\/]|\\\\|\/\/)/i.test(workspaceDirectory) ? normalized.toLowerCase() : normalized}`;
+  return `superAgentTv:documentTree:${/^(?:[a-z]:[\\/]|\\\\|\/\/)/i.test(workspaceDirectory) ? normalized.toLowerCase() : normalized}`;
 }
 function persistTreeState(workspaceDirectory = directory.value) {
   if (!workspaceDirectory) return;
@@ -680,7 +681,7 @@ async function readCanvasItems(currentDirectory: string, path: string, signal: A
     return canvasItems({ nodes: nodes.map(node => ({ id: node.nodeId, type: node.nodeType, parentNode: node.parentNode, data: { label: node.label } })) }, path);
   }
   const canvas = await useWorkspaceFiles(currentDirectory).readJson(path, signal);
-  if (!isRecord(canvas) || canvas.toonflowCanvas !== true || !Array.isArray(canvas.nodes)) throw new Error("不是有效的画布文件");
+  if (!isRecord(canvas) || canvas.superAgentTvCanvas !== true || !Array.isArray(canvas.nodes)) throw new Error("不是有效的画布文件");
   return canvasItems(canvas, path);
 }
 

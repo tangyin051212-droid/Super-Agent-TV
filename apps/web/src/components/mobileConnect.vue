@@ -77,7 +77,7 @@
           <el-button v-if="mobileConnection.mode === 'remote'" link :disabled="submitting" @click="showCurrent">返回当前连接</el-button>
         </div>
       </section>
-      <el-alert v-if="error" :title="error" type="error" :closable="false" showIcon />
+      <el-alert v-if="error" type="error" :closable="false" showIcon><template #title><errorNotice :message="error" /></template></el-alert>
       <p v-if="restarting" class="description" role="status">正在切换连接…</p>
       </div>
     </div>
@@ -85,7 +85,8 @@
 </template>
 
 <script setup lang="ts">
-import { translate } from "@toonflow/i18n/vue";
+import errorNotice from "@super-agent-tv/node-shared/errorNotice";
+import { translate } from "@super-agent-tv/i18n/vue";
 import axios from "axios";
 import jsQR from "jsqr";
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
@@ -151,7 +152,7 @@ function recognize(qrCode: string) {
   try {
     if (qrCode.length > 4096) throw new Error("请扫描 Super-Agent-TV 的设备互联二维码");
     const value = JSON.parse(qrCode);
-    if (!value || value.type !== "toonflowMobile" || value.version !== 1 || typeof value.name !== "string" || !value.name.trim()
+    if (!value || value.type !== "superAgentTvMobile" || value.version !== 1 || typeof value.name !== "string" || !value.name.trim()
       || typeof value.url !== "string" || typeof value.code !== "string" || !/^[\w-]{32,256}$/.test(value.code)) {
       throw new Error("请扫描 Super-Agent-TV 的设备互联二维码");
     }

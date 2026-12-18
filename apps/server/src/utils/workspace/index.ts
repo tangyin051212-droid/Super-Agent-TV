@@ -1,5 +1,5 @@
 import type { Request } from "express";
-import { lstat, mkdir, realpath, stat } from "@toonflow/file";
+import { lstat, mkdir, realpath, stat } from "@super-agent-tv/file";
 import { homedir } from "node:os";
 import { dirname, isAbsolute, relative, resolve, sep } from "node:path";
 import conf from "@/utils/conf";
@@ -9,14 +9,14 @@ import { getRuntimePlatform } from "@/lib/platform";
 export function isLocalHostRequest(req: Request) {
   if (isMobileLinkRequest(req) || req.res?.locals.multiTenantWeb || req.res?.locals.multiTenantUser?.role === "user") return false;
   if (conf.get("settings", {}).multiTenantEnabled === true && req.res?.locals.multiTenantUser?.role !== "admin") return false;
-  const localAddress = ["127.0.0.1", "::1", "::ffff:127.0.0.1"].includes(req.socket.remoteAddress ?? "") && req.get("x-toonflow-local-client") !== "0";
+  const localAddress = ["127.0.0.1", "::1", "::ffff:127.0.0.1"].includes(req.socket.remoteAddress ?? "") && req.get("x-super-agent-tv-local-client") !== "0";
   const localHost = ["localhost", "127.0.0.1", "[::1]"].includes(req.hostname);
   return localAddress && localHost;
 }
 
 export async function getWorkspaceRoot(req: Request) {
   const user = req.res?.locals.multiTenantUser;
-  if (req.res?.locals.multiTenantWeb && !user) throw Object.assign(new Error("请先登录 Toonflow"), { status: 401 });
+  if (req.res?.locals.multiTenantWeb && !user) throw Object.assign(new Error("请先登录 Super-Agent-TV"), { status: 401 });
   if (user?.role === "user" && !/^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/i.test(user.id)) {
     throw Object.assign(new Error("账号工作区身份无效"), { status: 403 });
   }
@@ -42,13 +42,13 @@ export function isLocalWorkspaceRequest(req: Request) {
   const origin = req.get("origin");
   const localOrigin = `${req.protocol}://${req.get("host")}`;
   const sameOrigin = origin === undefined ? req.get("referer")?.startsWith(`${localOrigin}/`) : origin === localOrigin;
-  return isLocalHostRequest(req) && sameOrigin && req.get("x-toonflow-workspace") === "1";
+  return isLocalHostRequest(req) && sameOrigin && req.get("x-super-agent-tv-workspace") === "1";
 }
 
 export async function resolveWorkspace(req: Request, path: string) {
   if (!isAbsolute(path)) throw Object.assign(new Error("工作目录必须是绝对路径"), { status: 400 });
   const user = req.res?.locals.multiTenantUser;
-  if (req.res?.locals.multiTenantWeb && !user) throw Object.assign(new Error("请先登录 Toonflow"), { status: 401 });
+  if (req.res?.locals.multiTenantWeb && !user) throw Object.assign(new Error("请先登录 Super-Agent-TV"), { status: 401 });
   const userRoot = user?.role === "user" ? await getWorkspaceRoot(req) : null;
   if (userRoot) {
     const offset = relative(userRoot, resolve(path));

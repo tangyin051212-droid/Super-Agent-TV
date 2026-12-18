@@ -238,10 +238,11 @@ export async function inspectLoginPrompt(
           }
 
           let kind = "text";
-          if (rawType === "password") kind = "password";
-          else if (rawType === "email") kind = "email";
-          else if (rawType === "tel") kind = "tel";
-          else if (/code|otp|验证码|校验码/i.test(cleanedLabel + " " + (inp.placeholder || "") + " " + (inp.autocomplete || ""))) kind = "otp";
+          const hint = [cleanedLabel, inp.placeholder, inp.autocomplete, inp.name].join(" ");
+          if (rawType === "password" || /password|密码|密碼/i.test(hint)) kind = "password";
+          else if (/one.time.code|otp|verification.code|passcode|验证码|驗證碼|校验码|短信码|^code\b/i.test(hint)) kind = "otp";
+          else if (rawType === "email" || /e-?mail|邮箱|郵箱|邮件地址/i.test(hint)) kind = "email";
+          else if (rawType === "tel" || /phone|mobile|\btel\b|手机|手機|电话|電話/i.test(hint)) kind = "tel";
 
           inputs.push({
             id,

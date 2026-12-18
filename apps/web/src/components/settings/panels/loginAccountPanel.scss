@@ -1,0 +1,206 @@
+.accountPanel {
+  container-type: inline-size;
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  min-width: 0;
+  padding: 0 4px 8px;
+
+  .loginBanner, .bannerActions {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px;
+    min-width: 0;
+
+    .el-button { margin-left: 0; }
+  }
+  .loginBanner {
+    padding: 8px 10px;
+    background: var(--el-fill-color-light);
+    border-radius: var(--el-border-radius-base);
+    font-size: 13px;
+    color: var(--el-text-color-regular);
+
+    .bannerActions { margin-left: auto; }
+  }
+  .collapseTitle {
+    font-size: 13px;
+    font-weight: 600;
+    color: var(--el-text-color-primary);
+  }
+
+  .configForm {
+    display: flex;
+    flex-direction: column;
+    gap: 14px;
+    padding-top: 6px;
+  }
+
+  .configGrid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(150px, 100%), 1fr));
+    gap: 12px;
+  }
+
+  .configRow {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+
+    .el-input-number { max-width: 100%; }
+
+    label {
+      font-size: 12px;
+      color: var(--el-text-color-regular);
+    }
+  }
+
+  .configActions {
+    display: flex;
+    justify-content: flex-end;
+  }
+}
+
+.directLoginBody {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.directLoginLoading {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  padding: 28px 16px;
+  text-align: center;
+
+  .loadingDots {
+    width: 28px;
+    height: 28px;
+    border: 3px solid var(--el-border-color);
+    border-top-color: var(--el-color-primary);
+    border-radius: 50%;
+    @media (prefers-reduced-motion: no-preference) { animation: accountSpin 0.85s linear infinite; }
+  }
+
+  .loadingTitle {
+    margin: 4px 0 0;
+    font-size: 14px;
+    font-weight: 600;
+    color: var(--el-text-color-primary);
+  }
+}
+
+@keyframes accountSpin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+.directQrBox {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+  padding: 16px;
+  border-radius: var(--el-border-radius-base);
+  border: 1px solid var(--el-border-color-lighter);
+  background: var(--el-fill-color-lighter);
+
+  .directQrImg {
+    max-width: 100%;
+    width: 196px;
+    height: 196px;
+    padding: 8px;
+    border-radius: 8px;
+    background: #ffffff;
+    object-fit: contain;
+  }
+
+  .directQrHint {
+    font-size: 12px;
+    color: var(--el-text-color-secondary);
+  }
+}
+
+.directInputs {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.directCheckbox {
+  height: auto;
+  white-space: normal;
+  line-height: 1.5;
+}
+
+.directActions {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+
+  .el-button {
+    margin-left: 0;
+    height: auto;
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+
+  .fullWidthAction {
+    width: 100%;
+  }
+}
+
+.dialogForm {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.modeRow {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.fieldGrid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.fieldGroup {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+
+  label {
+    font-size: 12px;
+    color: var(--el-text-color-regular);
+  }
+}
+
+.proxyDialogFooter {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  width: 100%;
+
+  .proxyDialogRight {
+    margin-left: auto;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px;
+
+    .el-button {
+      margin-left: 0;
+    }
+  }
+}

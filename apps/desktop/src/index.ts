@@ -1,17 +1,17 @@
-import { setLocaleFallback, t, translateMessage } from "@toonflow/server/i18n";
-import { setRuntimeHost } from "@toonflow/server/platform";
-import { detectLocale, normalizeLocale } from "@toonflow/i18n";
+import { setLocaleFallback, t, translateMessage } from "@super-agent-tv/server/i18n";
+import { setRuntimeHost } from "@super-agent-tv/server/platform";
+import { detectLocale, normalizeLocale } from "@super-agent-tv/i18n";
 import { execFile } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { homedir } from "node:os";
 import { AsyncLocalStorage } from "node:async_hooks";
-import { existsSync, writeAtomicSync } from "@toonflow/file";
-import { file } from "@toonflow/file/bun";
+import { existsSync, writeAtomicSync } from "@super-agent-tv/file";
+import { file } from "@super-agent-tv/file/bun";
 import { resolve } from "node:path";
 import { promisify } from "node:util";
 import { dlopen, ptr } from "bun:ffi";
-import type { DesktopRuntime, PluginInstallRequest } from "@toonflow/server/desktop";
-import { showNativeSplash } from "@toonflow/startup";
+import type { DesktopRuntime, PluginInstallRequest } from "@super-agent-tv/server/desktop";
+import { showNativeSplash } from "@super-agent-tv/startup";
 import Electrobun, { ApplicationMenu, BrowserWindow, PATHS, Screen, Utils, Updater } from "electrobun/main";
 import { parseInstallUrl } from "./protocol";
 import saveFile, { selectSaveFile } from "./saveFile";
@@ -35,14 +35,14 @@ function openUrl(url: string) {
 // 冷启动的 macOS URL 可能先于窗口就绪到达，先接收再等待页面挂载。
 Electrobun.events.on("open-url", event => {
   try { openUrl(event.data.url); }
-  catch (error) {
-    void Utils.showMessageBox({ type: "error", title: t`安装链接无效`, message: translateMessage(error instanceof Error ? error.message : "无法打开安装链接") });
+  catch {
+    void Utils.showMessageBox({ type: "error", title: t`安装链接无效`, message: translateMessage("请检查安装链接后重试。") });
   }
 });
 
 // ACT: 原生运行时准备窗口收到的安装链接，在主进程接管后交回同一安装队列。
-const pendingUrlData = process.env.TOONFLOW_PENDING_URLS;
-delete process.env.TOONFLOW_PENDING_URLS;
+const pendingUrlData = process.env.SUPER_AGENT_TV_PENDING_URLS;
+delete process.env.SUPER_AGENT_TV_PENDING_URLS;
 if (process.platform === "darwin" && pendingUrlData) {
   try {
     if (pendingUrlData.length > 65536) throw new Error("待处理安装链接过长");
@@ -66,7 +66,7 @@ async function restoreInstallRegistration(installDirectory: string) {
       }
       const protocolLauncher = resolve(PATHS.RESOURCES_FOLDER, "app/protocolLauncher.exe");
       if (existsSync(protocolLauncher)) {
-        const protocolKey = "HKCU\\Software\\Classes\\toonflow";
+        const protocolKey = "HKCU\\Software\\Classes\\super-agent-tv";
         const commandKey = `${protocolKey}\\shell\\open\\command`;
         const command = `"${protocolLauncher}" "%1"`;
         let protocolExists = true;
@@ -104,13 +104,13 @@ async function start() {
   try {
     // Linux 安装目录由包管理器管理，数据使用 XDG 用户目录；Windows/macOS 保留原位置。
     const installDirectory = resolve(PATHS.RESOURCES_FOLDER, process.platform === "darwin" ? "../../.." : "../..");
-    const dataDirectory = process.env.TOONFLOW_DATA_DIR ?? (process.platform === "linux"
-      ? resolve(Utils.paths.appData, "toonflow/data") : resolve(installDirectory, "data"));
+    const dataDirectory = process.env.SUPER_AGENT_TV_DATA_DIR ?? (process.platform === "linux"
+      ? resolve(Utils.paths.appData, "super-agent-tv/data") : resolve(installDirectory, "data"));
     // ACT: 在任何服务端模块加载前锁定数据目录，防止 conf 回退到相对源码路径。
-    process.env.TOONFLOW_DATA_DIR = resolve(dataDirectory);
+    process.env.SUPER_AGENT_TV_DATA_DIR = resolve(dataDirectory);
     // ACT: 启动自愈。上次异常终止（含未捕获异常、强杀、断电或旧版本崩溃）可能留下残留浏览器进程与
     // worker_<deadPid>_* profile 目录（重装安装包无法修复）。先做确定性清理，再落盘运行标记。
-    const { installFatalGuards, markRunning, readCrashMarker, readRunningMarker, clearMarkers } = await import("@toonflow/server/crashGuard");
+    const { installFatalGuards, markRunning, readCrashMarker, readRunningMarker, clearMarkers } = await import("@super-agent-tv/server/crashGuard");
     const appVersion = (await file(resolve(PATHS.RESOURCES_FOLDER, "version.json")).json().catch(() => ({}))) as { version?: string };
     installFatalGuards(dataDirectory, appVersion.version);
     const previousCrash = readCrashMarker(dataDirectory);
@@ -120,7 +120,7 @@ async function start() {
     } else if (previousRunning && previousRunning.pid !== process.pid) {
       console.warn(`检测到上次未正常退出（PID=${previousRunning.pid}, 启动于 ${previousRunning.startedAt}），将执行残留清理`);
     }
-    const { cleanupStaleDoubaoWorkers } = await import("@toonflow/server/doubao");
+    const { cleanupStaleDoubaoWorkers } = await import("@super-agent-tv/server/doubao");
     const cleaned = await cleanupStaleDoubaoWorkers({ removeDirectories: true }).catch(error => {
       console.error("启动自愈清理残留浏览器失败：", error);
       return null;
@@ -177,8 +177,8 @@ async function start() {
       return;
     }
     setRuntimeHost("desktop");
-    const { createApp } = await import("@toonflow/server/app");
-    const { closeBrowsers } = await import("@toonflow/server/browser");
+    const { createApp } = await import("@super-agent-tv/server/app");
+    const { closeBrowsers } = await import("@super-agent-tv/server/browser");
     const { hash, version, identifier, channel } = await file(resolve(PATHS.RESOURCES_FOLDER, "version.json")).json();
     if (typeof hash !== "string" || !hash) throw new Error(t`应用构建标识缺失，无法同步内置插件`);
     const app = await createApp({
@@ -194,10 +194,10 @@ async function start() {
       // agentsRoot: resolve(PATHS.VIEWS_FOLDER, "../agents"),
       pluginRevision: hash,
     });
-    const { startMuseKeepalive, shutdownMuseRuntime } = await import("@toonflow/server/muse");
-    const { shutdownDoubaoRuntime } = await import("@toonflow/server/doubao");
+    const { shutdownMuseRuntime } = await import("@super-agent-tv/server/muse");
+    const { shutdownDoubaoRuntime } = await import("@super-agent-tv/server/doubao");
     const hostSecret = randomBytes(32).toString("hex");
-    const { registerHostClient } = await import("@toonflow/server/multiTenant");
+    const { registerHostClient } = await import("@super-agent-tv/server/multiTenant");
     registerHostClient(app, hostSecret);
     const { default: createDesktopConnection } = await import("./connection");
     const connection = desktopConnection = await createDesktopConnection(app, dataDirectory, resolve(PATHS.VIEWS_FOLDER, "../mcp/stdio.js"), (port, remote, hostMode) => {
@@ -206,12 +206,10 @@ async function start() {
       saveRuntime(port);
       mainWindow.webview.setNavigationRules(getNavigationRules(port));
       mainWindow.webview.loadURL(getMainWindowUrl(port, remote, hostMode));
-    }, error => {
-      console.error("设备连接切换失败：", error);
-      void Utils.showMessageBox({ type: "error", title: t`设备连接失败`, message: error instanceof Error ? error.message : String(error) });
+    }, () => {
+      void Utils.showMessageBox({ type: "error", title: t`设备连接失败`, message: t`请检查设备和网络连接后重试。` });
     });
     if (isClosing) { await connection.close(); return; }
-    if (!connection.remote) startMuseKeepalive();
     console.log(`桌面服务：http://127.0.0.1:${connection.port}`);
 
     const { workArea } = Screen.getPrimaryDisplay();
@@ -225,12 +223,12 @@ async function start() {
       // ACT: Windows SDK 未接管普通新窗口请求，在创建 WebView 弹窗前交给宿主。
       preload: `
         (() => {
-          window.toonflowHostReady = window !== window.top || location.protocol !== "http:" || location.hostname !== "127.0.0.1"
+          window.superAgentTvHostReady = window !== window.top || location.protocol !== "http:" || location.hostname !== "127.0.0.1"
             || new URLSearchParams(location.search).get("remote") === "1" || new URLSearchParams(location.search).get("host") !== "1"
             ? Promise.resolve()
             : fetch("/api/multiTenant/hostSession", {
               method: "POST",
-              headers: { "x-toonflow-host-token": ${JSON.stringify(hostSecret)}, "x-toonflow-workspace": "1" },
+              headers: { "x-super-agent-tv-host-token": ${JSON.stringify(hostSecret)}, "x-super-agent-tv-workspace": "1" },
             }).then(async response => {
               if (!response.ok) {
                 const body = await response.json().catch(() => ({}));
@@ -291,10 +289,10 @@ async function start() {
             mainWindow.activate();
             // ACT: 只限制页面接收请求的时间，不限制用户阅读弹窗；页面失去响应时仍可退出。
             quitAckTimer = setTimeout(() => request.resolve(undefined), 3000);
-            mainWindow.webview.executeJavascript(`window.dispatchEvent(new CustomEvent("toonflow:confirm-quit", { detail: ${JSON.stringify({ requestId: request.requestId })} }));`);
+            mainWindow.webview.executeJavascript(`window.dispatchEvent(new CustomEvent("superAgentTv:confirm-quit", { detail: ${JSON.stringify({ requestId: request.requestId })} }));`);
             const confirmed = await promise;
             if (confirmed !== undefined) return confirmed;
-            mainWindow.webview.executeJavascript(`window.dispatchEvent(new CustomEvent("toonflow:confirm-quit", { detail: ${JSON.stringify({ requestId: request.requestId, cancelled: true })} }));`);
+            mainWindow.webview.executeJavascript(`window.dispatchEvent(new CustomEvent("superAgentTv:confirm-quit", { detail: ${JSON.stringify({ requestId: request.requestId, cancelled: true })} }));`);
           } catch (error) {
             console.error("应用内退出弹窗显示失败：", error);
           } finally {
@@ -361,12 +359,12 @@ async function start() {
           preload: `
             (() => {
               if (window !== window.top || location.origin !== "http://127.0.0.1:10888") return;
-              const bootstrapKey = "toonflow.hostWebReady";
+              const bootstrapKey = "superAgentTv.hostWebReady";
               let bootstrapped = window.name === bootstrapKey;
               try { bootstrapped ||= sessionStorage.getItem(bootstrapKey) === "1"; } catch {}
-              window.toonflowHostReady = bootstrapped ? Promise.resolve() : fetch("/api/multiTenant/user/host", {
+              window.superAgentTvHostReady = bootstrapped ? Promise.resolve() : fetch("/api/multiTenant/user/host", {
                 method: "POST",
-                headers: { "x-toonflow-host-token": ${JSON.stringify(hostSecret)}, "x-toonflow-workspace": "1" },
+                headers: { "x-super-agent-tv-host-token": ${JSON.stringify(hostSecret)}, "x-super-agent-tv-workspace": "1" },
               }).then(async response => {
                 if (!response.ok) {
                   const body = await response.json().catch(() => ({}));
@@ -446,7 +444,7 @@ async function start() {
     const usesSystemInstaller = process.platform === "darwin";
     const updater = usesSystemInstaller ? createMacPkgUpdater(PATHS.RESOURCES_FOLDER)
       : process.platform === "win32" ? createWindowsUpdater(PATHS.RESOURCES_FOLDER, lifecycle)
-      : process.platform === "linux" && process.env.TOONFLOW_INSTALL_METHOD === "deb"
+      : process.platform === "linux" && process.env.SUPER_AGENT_TV_INSTALL_METHOD === "deb"
         ? createLinuxDebUpdater(PATHS.RESOURCES_FOLDER, dataDirectory, lifecycle) : Updater;
     app.locals.desktop = {
       openUrl,
@@ -512,7 +510,7 @@ async function start() {
           mainWindow.unminimize();
           mainWindow.show();
           mainWindow.activate();
-          mainWindow.webview.executeJavascript(`window.dispatchEvent(new CustomEvent("toonflow:install-plugin", { detail: ${JSON.stringify(request)} }));`);
+          mainWindow.webview.executeJavascript(`window.dispatchEvent(new CustomEvent("superAgentTv:install-plugin", { detail: ${JSON.stringify(request)} }));`);
         };
         while (pendingInstalls.length) {
           deliverInstall(pendingInstalls[0]!);

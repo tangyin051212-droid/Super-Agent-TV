@@ -1,6 +1,6 @@
 import { computed, ref, watchEffect } from "vue";
-import logoUrl from "@toonflow/assets/logo.png";
-import logoRaw from "@toonflow/assets/logo.svg?raw";
+import logoUrl from "@super-agent-tv/assets/logo.png";
+import logoRaw from "@super-agent-tv/assets/logo.svg?raw";
 import { warmThemeConfig } from "@/lib/warmTheme";
 import { uiSettings } from "@/stores/settings";
 

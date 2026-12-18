@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { aspectRatioPattern } from "@toonflow/providers";
+import { aspectRatioPattern } from "@super-agent-tv/providers";
 
 const relativePath = z.string().min(1).max(2048).refine(
   path => !/^[\\/]|[:\u0000-\u001f]/.test(path) && path.split(/[\\/]/).every(part => part && part !== "." && part !== ".."),
@@ -22,9 +22,9 @@ const referenceMode = z.templateLiteral([z.enum(["image", "video", "audio"]), "R
 
 export const imageGenerationSchema = z.strictObject({
   ...sharedFields,
-  ratio: imageRatioSchema.optional(),
+  ratio: imageRatioSchema.or(z.literal("auto")).optional(),
   size: z.string().trim().min(1).max(64).optional(),
-});
+}).refine(request => request.ratio !== "auto" || request.providerId === "doubao", { path: ["ratio"] });
 export const videoGenerationSchema = z.strictObject({
   ...sharedFields,
   ratio: z.string().optional(),

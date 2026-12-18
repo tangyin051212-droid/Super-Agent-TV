@@ -58,10 +58,10 @@ import { computed, inject, nextTick, onBeforeUnmount, ref, watch } from "vue";
 import { useNode, useVueFlow } from "@vue-flow/core";
 import { ElButton, ElMessage } from "element-plus";
 import { IconBrush, IconEraser, IconSquare, IconCircle, IconTypography, IconArrowBackUp, IconArrowForwardUp, IconTrash, IconCheck, IconX } from "@tabler/icons-vue";
-import { uploadNodeFile, useNodeFiles, useNodeToolsContext } from "@toonflow/nodes-scaffold/runtime";
-import { translate } from "@toonflow/i18n/vue";
-import { showNodeError } from "@toonflow/node-shared/showNodeError";
-import { useMediaPreview } from "@toonflow/node-shared/mediaPreview";
+import { uploadNodeFile, useNodeFiles, useNodeToolsContext } from "@super-agent-tv/nodes-scaffold/runtime";
+import { translate } from "@super-agent-tv/i18n/vue";
+import { showNodeError } from "@super-agent-tv/node-shared/showNodeError";
+import { useMediaPreview } from "@super-agent-tv/node-shared/mediaPreview";
 import { useImageVariationNode } from "../useImageVariationNode";
 import { buildInpaintPrompt, type InpaintDraftInput } from "../imageInpaint";
 

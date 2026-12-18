@@ -82,9 +82,10 @@
                 <template #title>
                   <div class="logTitle"><el-tag size="small" :type="log.state === 'error' ? 'danger' : log.state === 'success' ? 'success' : 'info'">{{ log.status || log.method }}</el-tag><span>{{ log.url }}</span><small v-if="log.duration !== undefined">{{ log.duration }} ms</small></div>
                 </template>
-                <pre>{{ log.method }} {{ log.url }}
+                <errorNotice v-if="log.state === 'error' || log.error" :message="log.error || log.response" />
+                <pre v-else>{{ log.method }} {{ log.url }}
 {{ log.request }}
-{{ log.response || log.error }}</pre>
+{{ log.response }}</pre>
               </el-collapse-item>
             </el-collapse>
           </el-tab-pane>
@@ -92,7 +93,7 @@
       </section>
     </div>
     <div v-if="errorMessage" class="testError">
-      <el-alert :title="errorMessage" type="error" :closable="false" showIcon />
+      <el-alert type="error" :closable="false" showIcon><template #title><errorNotice :message="errorMessage" /></template></el-alert>
       <el-button v-if="allowFeedback" :disabled="busy || feedbackDisabled" @click="sendFeedback">发送给 AI 修改</el-button>
     </div>
     <div class="testFooter">
@@ -107,14 +108,15 @@
 </template>
 
 <script setup lang="ts">
-import { locale, translate } from "@toonflow/i18n/vue";
+import errorNotice from "@super-agent-tv/node-shared/errorNotice";
+import { locale, translate } from "@super-agent-tv/i18n/vue";
 import { computed, nextTick, onBeforeUnmount, ref, shallowRef, watch } from "vue";
 import axios from "axios";
 import { IconPlus, IconX, IconMusic, IconPlayerPlay, IconPlayerStop } from "@tabler/icons-vue";
-import { getVideoRatios, type Provider } from "@toonflow/providers";
+import { getVideoRatios, type Provider } from "@super-agent-tv/providers";
 import videoPlayer from "@/components/videoPlayer.vue";
-import formCreate, { copyProviderRules, type Api, type Options } from "@toonflow/provider-web/formCreate";
-import type { MediaProvider, MediaProviderModel } from "@toonflow/provider-web/types";
+import formCreate, { copyProviderRules, type Api, type Options } from "@super-agent-tv/provider-web/formCreate";
+import type { MediaProvider, MediaProviderModel } from "@super-agent-tv/provider-web/types";
 
 type DebugLog = { id: number; method: string; url: string; state: string; status?: number; duration?: number; request?: string; response?: string; error?: string };
 const props = defineProps<{
@@ -317,7 +319,7 @@ async function run() {
     const request = await buildRequest(signal);
     signal.throwIfAborted();
     lastRequest = request;
-    const response = await fetch("/api/providers/debug/run", { method: "POST", headers: { "x-toonflow-workspace": "1", "Accept-Language": locale.value, "Content-Type": "application/json" }, body: JSON.stringify({ source, config, request, models }), signal });
+    const response = await fetch("/api/providers/debug/run", { method: "POST", headers: { "x-super-agent-tv-workspace": "1", "Accept-Language": locale.value, "Content-Type": "application/json" }, body: JSON.stringify({ source, config, request, models }), signal });
     if (!response.ok) throw new Error((await response.json()).message || "测试请求失败");
     if (!response.body) throw new Error("未收到运行结果");
     const reader = response.body.pipeThrough(new TextDecoderStream()).getReader();

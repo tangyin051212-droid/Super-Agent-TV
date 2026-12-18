@@ -2,14 +2,15 @@
   <div class="maskPreview">
     <el-button v-if="!map" size="small" :loading="loading" :disabled="!source" @click="predict">{{ translate("预览") }}</el-button>
     <canvas v-show="map" ref="preview" aria-label="识别效果预览" />
-    <span v-if="error" role="alert">{{ error }}</span>
+    <span v-if="error" role="alert"><errorNotice :message="error" /></span>
   </div>
 </template>
 <script setup lang="ts">
+import errorNotice from "@super-agent-tv/node-shared/errorNotice";
 import { onScopeDispose, ref, shallowRef, watch } from "vue";
 import { ElButton } from "element-plus";
-import { translate } from "@toonflow/i18n/vue";
-import { useNodeModel } from "@toonflow/nodes-scaffold/nodeModel";
+import { translate } from "@super-agent-tv/i18n/vue";
+import { useNodeModel } from "@super-agent-tv/nodes-scaffold/nodeModel";
 import { predictParts, renderParts, type PartsOptions } from "../imageParts";
 
 const props = defineProps<{ source?: HTMLImageElement; options: PartsOptions; src: string }>();

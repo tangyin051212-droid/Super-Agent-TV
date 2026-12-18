@@ -2,7 +2,7 @@
   <el-dialog v-model="visible" title="默认打开方式" width="min(660px, calc(100vw - 32px))" alignCenter appendToBody>
     <div class="extensionAssociations" v-loading="loading">
       <p>按文件类型选择默认扩展。清除后，有多个可用扩展时会再次询问打开方式。</p>
-      <el-alert v-if="error" :title="error" type="error" :closable="false" />
+      <el-alert v-if="error" type="error" :closable="false"><template #title><errorNotice :message="error" /></template></el-alert>
       <el-table :data="rows" maxHeight="420" emptyText="暂无已安装的文件扩展或默认关联">
         <el-table-column label="文件类型" width="140">
           <template #default="{ row }">{{ row.suffix === 'canvasNode' ? '画布节点' : `.${row.suffix}` }}</template>
@@ -23,6 +23,7 @@
 </template>
 
 <script setup lang="ts">
+import errorNotice from "@super-agent-tv/node-shared/errorNotice";
 import { computed, ref, shallowRef, watch } from "vue";
 import { ElAlert, ElButton, ElDialog, ElMessage, ElOption, ElSelect, ElTable, ElTableColumn } from "element-plus";
 import { extensionAssociations, listExtensions, setExtensionAssociation, type InstalledExtension } from "@/pages/workspace/panels/document/extensions";

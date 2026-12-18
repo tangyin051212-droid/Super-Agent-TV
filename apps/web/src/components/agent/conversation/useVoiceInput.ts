@@ -1,7 +1,7 @@
 import { computed, onScopeDispose, ref, watch } from "vue";
 import { ElMessage } from "element-plus";
-import { translate } from "@toonflow/i18n/vue";
-import { createBrowserAsr, isBrowserAsrSupported, type BrowserAsrState } from "@toonflow/asr";
+import { translate } from "@super-agent-tv/i18n/vue";
+import { createBrowserAsr, isBrowserAsrSupported, type BrowserAsrState } from "@super-agent-tv/asr";
 import type xSender from "x-sender";
 
 export default function useVoiceInput(options: {
@@ -106,7 +106,7 @@ export default function useVoiceInput(options: {
       voiceAsr?.stop();
     } catch (error) {
       cancelVoiceInput();
-      ElMessage.warning(error instanceof Error ? error.message : "无法结束语音识别");
+      ElMessage.error(error instanceof Error ? error.message : "无法结束语音识别");
     }
   }
 
@@ -188,7 +188,7 @@ export default function useVoiceInput(options: {
       void startVoiceMeter(asr);
     } catch (error) {
       cancelVoiceInput();
-      ElMessage.warning(error instanceof Error ? error.message : "无法启动语音识别");
+      ElMessage.error(error instanceof Error ? error.message : "无法启动语音识别");
     }
   }
 

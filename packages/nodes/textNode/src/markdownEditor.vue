@@ -17,7 +17,7 @@
         <el-button class="toolButton" :class="{ active: sourceMode }" text :title="sourceMode ? '富文本' : '原文'" :aria-label="sourceMode ? '切换到富文本' : '切换到原文'" :aria-pressed="sourceMode" @click="sourceMode = !sourceMode"><component :is="sourceMode ? IconFileText : IconFileCode" :size="17" /></el-button>
       </div>
     </div>
-    <p v-if="error" class="editorError" role="alert">{{ error }}</p>
+    <p v-if="error" class="editorError" role="alert"><errorNotice :message="error" /></p>
     <textarea v-if="sourceMode" class="sourceEditor" :value="modelValue" :readonly="readonly" :disabled="disabled" :aria-label="ariaLabel || '编辑 Markdown 原文'" spellcheck="false" @input="updateSource" />
     <editor-content v-if="editor && !sourceMode" :editor="editor" class="richHost" />
     <p class="editorHint">富文本会规范化 Markdown；保留原始 HTML 写法请使用原文。</p>
@@ -25,6 +25,7 @@
 </template>
 
 <script setup lang="ts">
+import errorNotice from "@super-agent-tv/node-shared/errorNotice";
 import { computed, onBeforeUnmount, ref, shallowRef, watch } from "vue";
 import { Editor, EditorContent } from "@tiptap/vue-3";
 import { ElButton } from "element-plus";

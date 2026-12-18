@@ -13,8 +13,8 @@
 import { onScopeDispose, ref, shallowRef } from "vue";
 import { useVueFlow } from "@vue-flow/core";
 import { ElButton, ElDialog } from "element-plus";
-import { getAssetOutputs } from "@toonflow/nodes-scaffold/connection";
-import { useNodeFiles, type WorkspaceFiles } from "@toonflow/nodes-scaffold/workspaceFiles";
+import { getAssetOutputs } from "@super-agent-tv/nodes-scaffold/connection";
+import { useNodeFiles, type WorkspaceFiles } from "@super-agent-tv/nodes-scaffold/workspaceFiles";
 import { showNodeError } from "../showNodeError";
 import type { MediaToolAttachment } from "../mediaTools";
 import mediaToolInputs from "./mediaToolInputs.vue";

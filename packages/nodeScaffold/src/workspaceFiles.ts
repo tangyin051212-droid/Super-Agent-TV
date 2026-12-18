@@ -1,10 +1,10 @@
 import { inject, ref, toValue, watch, type MaybeRefOrGetter } from "vue";
-import { ASSET_ROOT, nodeMediaDirectory, nodeTextDirectory, type MediaKind } from "@toonflow/asset-paths";
+import { ASSET_ROOT, nodeMediaDirectory, nodeTextDirectory, type MediaKind } from "@super-agent-tv/asset-paths";
 import type { NodeMediaValue } from "./values";
 import { useNodePreviewReady } from "./useNodePreviewReady";
 
 export interface WorkspaceFiles {
-  list(path?: string): Promise<{ directory: string; entries: { name: string; path: string; type: "file" | "directory" }[] }>;
+  list(path?: string, signal?: AbortSignal, options?: { missingAsEmpty?: boolean }): Promise<{ directory: string; entries: { name: string; path: string; type: "file" | "directory" }[] }>;
   read(path: string): Promise<ArrayBuffer>;
   acquireUrl?(path: string, mimeType: string): { url: Promise<string>; release(): void };
   readText(path: string, maxBytes?: number, signal?: AbortSignal): Promise<string>;
@@ -23,16 +23,16 @@ function getNodeDirectory(nodeId: string) {
   return `assets/${nodeId}`;
 }
 
-/** 按需创建多级目录，已存在时忽略 EEXIST。 */
-async function ensureDirectories(files: WorkspaceFiles, directories: string[]) {
-  for (const path of directories) {
+/** 按需逐级创建工作区目录，已存在时忽略 EEXIST。 */
+export async function ensureWorkspaceDirectory(files: WorkspaceFiles, directory: string) {
+  for (const path of ancestorDirectories(directory)) {
     await files.mkdir(path).catch((error: { response?: { data?: { data?: { code?: string } } } }) => {
       if (error.response?.data?.data?.code !== "EEXIST") throw error;
     });
   }
 }
 
-/** 逐级列出从根到目标目录的路径，供 ensureDirectories 顺序创建。 */
+/** 逐级列出从根到目标目录的路径。 */
 function ancestorDirectories(directory: string) {
   const parts = directory.split("/").filter(Boolean);
   return parts.map((_, index) => parts.slice(0, index + 1).join("/"));
@@ -45,7 +45,7 @@ export function resolveNodeDirectory(canvasId: string, nodeId: string, kind?: Me
 
 export async function uploadNodeFile(files: WorkspaceFiles, nodeId: string, file: File, options?: { canvasId?: string; kind?: MediaKind }) {
   const directory = options?.canvasId ? resolveNodeDirectory(options.canvasId, nodeId, options.kind) : getNodeDirectory(nodeId);
-  await ensureDirectories(files, ancestorDirectories(directory));
+  await ensureWorkspaceDirectory(files, directory);
   const extension = file.name.match(/\.[a-zA-Z0-9]{1,10}$/)?.[0].toLowerCase() ?? "";
   const path = `${directory}/${crypto.randomUUID()}${extension}`;
   await files.write(path, file, true);
@@ -101,9 +101,10 @@ export function useNodeFiles() {
     }
   }
 
-  function useFileUrl(file: MaybeRefOrGetter<NodeMediaValue | undefined>, onError: (error: unknown) => void) {
+  function useFileUrl(file: MaybeRefOrGetter<NodeMediaValue | undefined>, onError: (error: unknown) => void, inDialog = false) {
     const fileUrl = ref("");
-    const previewReady = useNodePreviewReady();
+    // 历史弹窗独立于节点视口，由弹窗可见性决定何时读取选中的文件。
+    const previewReady = inDialog ? ref(true) : useNodePreviewReady();
     watch([() => toValue(file), previewReady], async ([value, ready], _previous, onCleanup) => {
       let cancelled = false;
       let url = "";

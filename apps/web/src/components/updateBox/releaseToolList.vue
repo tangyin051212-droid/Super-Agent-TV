@@ -14,7 +14,7 @@
 </template>
 
 <script setup lang="ts">
-import { t, translate } from "@toonflow/i18n/vue";
+import { t, translate } from "@super-agent-tv/i18n/vue";
 import { releaseMediaCatalog } from "./releaseMediaCatalog";
 
 const categories = releaseMediaCatalog.map(category => ({

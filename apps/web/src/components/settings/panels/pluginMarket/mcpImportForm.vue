@@ -37,12 +37,13 @@
         <el-text v-if="field.multiple" class="fieldHint" size="small" type="info">每行一个路径。</el-text>
       </el-form-item>
     </template>
-    <el-alert v-if="error" class="importError" :title="error" type="error" :closable="false" showIcon />
+    <el-alert v-if="error" class="importError" type="error" :closable="false" showIcon><template #title><errorNotice :message="error" /></template></el-alert>
   </el-form>
 </template>
 
 <script setup lang="ts">
-import { translate } from "@toonflow/i18n/vue";
+import errorNotice from "@super-agent-tv/node-shared/errorNotice";
+import { translate } from "@super-agent-tv/i18n/vue";
 import axios from "axios";
 import { computed, onBeforeUnmount, ref } from "vue";
 import { IconFileCode, IconPackage, IconFolderOpen } from "@tabler/icons-vue";
@@ -63,7 +64,7 @@ type DxtInfo = { name: string; version: string; description?: string; userConfig
 type FieldDraft = DxtField & { textValue: string; numberValue: number | undefined; booleanValue: boolean };
 const { mode, localSupported } = defineProps<{ mode: "json" | "dxt"; localSupported: boolean }>();
 const emit = defineEmits<{ busy: [value: boolean]; saved: [count: number] }>();
-const requestHeaders = { "x-toonflow-workspace": "1" };
+const requestHeaders = { "x-super-agent-tv-workspace": "1" };
 const fileInput = ref<HTMLInputElement>();
 const fileName = ref("");
 const source = ref("");

@@ -1,13 +1,14 @@
 <template>
   <img v-if="preview && !error" :src="preview" :alt="alt" draggable="false" @load="loaded" @error="handleError" />
-  <span v-else-if="error" class="slideError" role="status">{{ error }}</span>
+  <span v-else-if="error" class="slideError" role="status"><errorNotice :message="error" /></span>
 </template>
 
 <script setup lang="ts">
+import errorNotice from "@super-agent-tv/node-shared/errorNotice";
 import { computed, watch } from "vue";
-import { useMediaToolAttachment } from "@toonflow/node-shared/useMediaToolAttachment";
-import { useMediaPreview } from "@toonflow/node-shared/mediaPreview";
-import type { MediaToolAttachment } from "@toonflow/node-shared/mediaTools";
+import { useMediaToolAttachment } from "@super-agent-tv/node-shared/useMediaToolAttachment";
+import { useMediaPreview } from "@super-agent-tv/node-shared/mediaPreview";
+import type { MediaToolAttachment } from "@super-agent-tv/node-shared/mediaTools";
 
 const props = defineProps<{ src?: string; attachment?: MediaToolAttachment; alt: string }>();
 const emit = defineEmits<{ ready: [value: boolean]; dimensions: [image: { width: number; height: number }] }>();

@@ -3,6 +3,7 @@
     v-bind="nodeProps"
     :titleDetail="resolution"
     :processing="running || uploading"
+    :taskActive="!!(creatingVariation || editor?.busy || lighting?.generating || multiAngle?.generating || gridSplit?.splitting || panorama?.busy || toolDialog?.busy)"
     :progress="running ? progress : null"
     v-model:bottomVisible="node.selected"
     :topVisible="node.selected"
@@ -135,38 +136,38 @@
 </template>
 
 <script setup lang="ts">
-import mediaNodePreview from "@toonflow/node-shared/mediaNodePreview";
+import mediaNodePreview from "@super-agent-tv/node-shared/mediaNodePreview";
 import { computed, nextTick, onMounted, onScopeDispose, ref, shallowRef, watch } from "vue";
 import { ElButton, ElCard, ElOption, ElOptionGroup, ElImageViewer, ElDropdown, ElDropdownItem, ElDropdownMenu, ElSwitch } from "element-plus";
 import { IconPhotoAi, IconSparkles, IconArrowUp, IconPlayerStop, IconTransfer, IconLayoutGrid, IconBrush, IconPencil, IconSun, IconCameraRotate, IconPanoramaHorizontal, IconUpload, IconFolder, IconDots } from "@tabler/icons-vue";
-import { findNodeModel, getNodeModelIdentity, getNodeModelKey, nodeSkeleton, nodeTools, useNode, useNodeModelMemory, useNodeModelSelection, useNodeToolsContext, z, type NodeMediaModel, type NodeImageRequest, type NodeHandle } from "@toonflow/nodes-scaffold/runtime";
-import { groupNodeModels } from "@toonflow/node-shared/groupNodeModels";
-import { compatibleModels, noCompatibleModelText, type ReferenceCounts } from "@toonflow/node-shared/modelCompatibility";
-import { defaultImageSize, defaultMediaRatio, pickImageSize, pickRatio, readMediaAspect } from "@toonflow/node-shared/smartMediaDefaults";
-import { getMediaMimeType } from "@toonflow/node-shared/mediaTypes";
-import mediaToolMenu from "@toonflow/node-shared/mediaToolMenu";
-import mediaToolDialog from "@toonflow/node-shared/mediaToolDialog";
-import type { MediaToolSelection } from "@toonflow/node-shared/mediaTools";
-import { imageTools, runImageTool } from "@toonflow/node-image/imageTools";
-import modelLabel from "@toonflow/node-shared/modelLabel";
-import modelSelect from "@toonflow/node-shared/modelSelect";
-import { showNodeError } from "@toonflow/node-shared/showNodeError";
-import { useNodeGeneration } from "@toonflow/node-shared/useNodeGeneration";
-import { useNodeReferences } from "@toonflow/node-shared/useNodeReferences";
-import { getModelFormValues, useImageModelForm } from "@toonflow/node-shared/useModelForm";
-import promptInput from "@toonflow/node-shared/promptInput";
-import mediaHistory from "@toonflow/node-shared/mediaHistory";
-import mediaPrice from "@toonflow/node-shared/mediaPrice";
-import { useMediaPrice } from "@toonflow/node-shared/useMediaPrice";
-import imageGridSplit from "@toonflow/node-image/imageGridSplit";
-import imageEditor from "@toonflow/node-image/imageEditor";
-import { buildInpaintRequest, useImageInpaint, type ImageInpaint } from "@toonflow/node-image/imageInpaint";
-import imageLighting from "@toonflow/node-image/imageLighting";
-import imagePanorama from "@toonflow/node-image/imagePanorama";
-import imageMultiAngle from "@toonflow/node-image/imageMultiAngle";
-import imageGenerationSettings from "@toonflow/node-shared/imageGenerationSettings";
-import imageEditComposer from "@toonflow/node-image/imageEditComposer";
-import { useImageVariationNode } from "@toonflow/node-image/useImageVariationNode";
+import { findNodeModel, getNodeModelIdentity, getNodeModelKey, nodeSkeleton, nodeTools, useNode, useNodeModelMemory, useNodeModelSelection, useNodeToolsContext, z, type NodeMediaModel, type NodeImageRequest, type NodeHandle } from "@super-agent-tv/nodes-scaffold/runtime";
+import { groupNodeModels } from "@super-agent-tv/node-shared/groupNodeModels";
+import { compatibleModels, noCompatibleModelText, type ReferenceCounts } from "@super-agent-tv/node-shared/modelCompatibility";
+import { defaultImageSize, defaultMediaRatio, pickImageSize, pickRatio, readMediaAspect } from "@super-agent-tv/node-shared/smartMediaDefaults";
+import { getMediaMimeType } from "@super-agent-tv/node-shared/mediaTypes";
+import mediaToolMenu from "@super-agent-tv/node-shared/mediaToolMenu";
+import mediaToolDialog from "@super-agent-tv/node-shared/mediaToolDialog";
+import type { MediaToolSelection } from "@super-agent-tv/node-shared/mediaTools";
+import { imageTools, runImageTool } from "@super-agent-tv/node-image/imageTools";
+import modelLabel from "@super-agent-tv/node-shared/modelLabel";
+import modelSelect from "@super-agent-tv/node-shared/modelSelect";
+import { showNodeError } from "@super-agent-tv/node-shared/showNodeError";
+import { useNodeGeneration } from "@super-agent-tv/node-shared/useNodeGeneration";
+import { useNodeReferences } from "@super-agent-tv/node-shared/useNodeReferences";
+import { getModelFormValues, useImageModelForm } from "@super-agent-tv/node-shared/useModelForm";
+import promptInput from "@super-agent-tv/node-shared/promptInput";
+import mediaHistory from "@super-agent-tv/node-shared/mediaHistory";
+import mediaPrice from "@super-agent-tv/node-shared/mediaPrice";
+import { useMediaPrice } from "@super-agent-tv/node-shared/useMediaPrice";
+import imageGridSplit from "@super-agent-tv/node-image/imageGridSplit";
+import imageEditor from "@super-agent-tv/node-image/imageEditor";
+import { buildInpaintRequest, useImageInpaint, type ImageInpaint } from "@super-agent-tv/node-image/imageInpaint";
+import imageLighting from "@super-agent-tv/node-image/imageLighting";
+import imagePanorama from "@super-agent-tv/node-image/imagePanorama";
+import imageMultiAngle from "@super-agent-tv/node-image/imageMultiAngle";
+import imageGenerationSettings from "@super-agent-tv/node-shared/imageGenerationSettings";
+import imageEditComposer from "@super-agent-tv/node-image/imageEditComposer";
+import { useImageVariationNode } from "@super-agent-tv/node-image/useImageVariationNode";
 
 defineOptions({
   inheritAttrs: false,
@@ -348,19 +349,19 @@ const previewUrl = files.useFileUrl(
 const imagePreviewUrl = computed(() => editor.value?.previewSrc || previewUrl.value);
 
 onMounted(() => {
-  window.addEventListener("toonflow:plugin-installed", refreshProviderModels);
-  window.addEventListener("toonflow:provider-config-changed", refreshProviderModels);
+  window.addEventListener("superAgentTv:plugin-installed", refreshProviderModels);
+  window.addEventListener("superAgentTv:provider-config-changed", refreshProviderModels);
   void loadModels().catch(error => { if (!disposed) showNodeError(error, "模型读取失败"); });
 });
 onScopeDispose(() => {
   disposed = true;
-  window.removeEventListener("toonflow:plugin-installed", refreshProviderModels);
-  window.removeEventListener("toonflow:provider-config-changed", refreshProviderModels);
+  window.removeEventListener("superAgentTv:plugin-installed", refreshProviderModels);
+  window.removeEventListener("superAgentTv:provider-config-changed", refreshProviderModels);
   generationController?.abort();
 });
 
 async function refreshProviderModels(event?: Event) {
-  if (event?.type === "toonflow:plugin-installed" && (event as CustomEvent<{ type?: string }>).detail?.type !== "provider") return;
+  if (event?.type === "superAgentTv:plugin-installed" && (event as CustomEvent<{ type?: string }>).detail?.type !== "provider") return;
   try {
     await generation;
     if (!disposed && !deleting.value) await loadModels();
@@ -446,7 +447,7 @@ async function confirmInpaint() {
 }
 
 async function submitGeneration() {
-  if (!outputFile.value || data.value.inpaint || creatingVariation.value) return startGeneration();
+  if (pendingRecovery.value || !outputFile.value || data.value.inpaint || creatingVariation.value) return startGeneration();
   const controller = new AbortController();
   generationController = controller;
   creatingVariation.value = true;

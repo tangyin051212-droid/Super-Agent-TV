@@ -34,7 +34,7 @@ BrandingText " "
 OutFile "${outputFile}"
 InstallDir "$LOCALAPPDATA\Super-Agent-TV"
 ; ACT: SDK 会把 InstallLocation 改成 app 子目录，NSIS 独立保存用户选择的安装根目录。
-InstallDirRegKey HKCU "${uninstallKey}" "toonflowInstallDirectory"
+InstallDirRegKey HKCU "${uninstallKey}" "superAgentTvInstallDirectory"
 
 Icon "${appIcon}"
 UninstallIcon "${appIcon}"
@@ -121,7 +121,7 @@ FunctionEnd
 Function logInstallFailure
   ; ACT: 只保留最近一次失败，静默安装也能据此排查；日志写入失败不改变安装结果。
   ClearErrors
-  FileOpen $3 "$TEMP\toonflowInstall.log" w
+  FileOpen $3 "$TEMP\superAgentTvInstall.log" w
   ${IfNot} ${Errors}
     FileWriteUTF16LE /BOM $3 "Super-Agent-TV ${appVersion} ${appArch}$\r$\n失败步骤：$installStep$\r$\n安装目录：$INSTDIR$\r$\n$installDetail$\r$\n"
     FileClose $3
@@ -168,7 +168,7 @@ Section "Install"
   IfErrors installFailed
   StrCpy $INSTDIR $0
   IfFileExists "$INSTDIR\app\*.*" 0 installApp
-  ReadINIStr $0 "$INSTDIR\toonflow.ini" "application" "identifier"
+  ReadINIStr $0 "$INSTDIR\superAgentTv.ini" "application" "identifier"
   ${If} $0 != "${appIdentifier}"
     MessageBox MB_OK|MB_ICONSTOP "所选目录中已有不属于 Super-Agent-TV 的 app 文件夹，请选择其他安装目录。" /SD IDOK
     SetErrorLevel 2
@@ -211,10 +211,10 @@ installApp:
   SetOutPath "$INSTDIR\app"
   IfErrors installFailed
   StrCpy $installStep "写入安装标识"
-  WriteINIStr "$INSTDIR\toonflow.ini" "application" "identifier" "${appIdentifier}"
+  WriteINIStr "$INSTDIR\superAgentTv.ini" "application" "identifier" "${appIdentifier}"
   IfErrors installFailed
   StrCpy $installStep "保存安装目录"
-  WriteINIStr "$INSTDIR\toonflow.ini" "application" "installDirectory" "$INSTDIR"
+  WriteINIStr "$INSTDIR\superAgentTv.ini" "application" "installDirectory" "$INSTDIR"
   IfErrors installFailed
   StrCpy $installStep "创建更新文件目录"
   SetOutPath "$INSTDIR\self-extraction"
@@ -275,16 +275,16 @@ installApp:
   WriteRegStr HKCU "${uninstallKey}" "DisplayName" "${appName}"
   WriteRegStr HKCU "${uninstallKey}" "DisplayVersion" "${appVersion}"
   WriteRegStr HKCU "${uninstallKey}" "InstallLocation" "$INSTDIR"
-  WriteRegStr HKCU "${uninstallKey}" "toonflowInstallDirectory" "$INSTDIR"
+  WriteRegStr HKCU "${uninstallKey}" "superAgentTvInstallDirectory" "$INSTDIR"
   WriteRegStr HKCU "${uninstallKey}" "DisplayIcon" "$INSTDIR\app\Resources\app.ico"
   WriteRegStr HKCU "${uninstallKey}" "UninstallString" '$\"$INSTDIR\UninstallNSIS.exe$\"'
   WriteRegStr HKCU "${uninstallKey}" "QuietUninstallString" '$\"$INSTDIR\UninstallNSIS.exe$\" /S'
   IfErrors installFailed
-  StrCpy $installStep "注册 toonflow:// 协议"
-  WriteRegStr HKCU "Software\Classes\toonflow" "" "URL:Super-Agent-TV Protocol"
-  WriteRegStr HKCU "Software\Classes\toonflow" "URL Protocol" ""
-  WriteRegStr HKCU "Software\Classes\toonflow\DefaultIcon" "" '$\"$INSTDIR\app\Resources\app.ico$\",0'
-  WriteRegStr HKCU "Software\Classes\toonflow\shell\open\command" "" '$\"$INSTDIR\app\Resources\app\protocolLauncher.exe$\" $\"%1$\"'
+  StrCpy $installStep "注册 super-agent-tv:// 协议"
+  WriteRegStr HKCU "Software\Classes\super-agent-tv" "" "URL:Super-Agent-TV Protocol"
+  WriteRegStr HKCU "Software\Classes\super-agent-tv" "URL Protocol" ""
+  WriteRegStr HKCU "Software\Classes\super-agent-tv\DefaultIcon" "" '$\"$INSTDIR\app\Resources\app.ico$\",0'
+  WriteRegStr HKCU "Software\Classes\super-agent-tv\shell\open\command" "" '$\"$INSTDIR\app\Resources\app\protocolLauncher.exe$\" $\"%1$\"'
   IfErrors installFailed
   CreateShortCut "$DESKTOP\${appName}.lnk" "$INSTDIR\app\Resources\app\startupLauncher.exe" "" "$INSTDIR\app\Resources\app.ico"
   IfErrors 0 installDone
@@ -296,7 +296,7 @@ installFailed:
   DetailPrint "安装未完成，失败步骤：$installStep"
   DetailPrint "$installDetail"
   Call logInstallFailure
-  MessageBox MB_OK|MB_ICONSTOP "安装未完成。$\r$\n失败步骤：$installStep$\r$\n安装目录：$INSTDIR$\r$\n$installDetail$\r$\n$\r$\n请确认目录可写并关闭 Super-Agent-TV 后重试。$\r$\n诊断日志：$TEMP\toonflowInstall.log" /SD IDOK
+  MessageBox MB_OK|MB_ICONSTOP "安装未完成。$\r$\n失败步骤：$installStep$\r$\n安装目录：$INSTDIR$\r$\n$installDetail$\r$\n$\r$\n请确认目录可写并关闭 Super-Agent-TV 后重试。$\r$\n诊断日志：$TEMP\superAgentTvInstall.log" /SD IDOK
   SetErrorLevel 2
   Abort
 installDone:
@@ -305,13 +305,13 @@ SectionEnd
 Section "Uninstall"
   SetShellVarContext current
   GetFullPathName $0 "$INSTDIR"
-  ReadINIStr $1 "$INSTDIR\toonflow.ini" "application" "installDirectory"
+  ReadINIStr $1 "$INSTDIR\superAgentTv.ini" "application" "installDirectory"
   ${If} $0 != $1
     MessageBox MB_OK|MB_ICONSTOP "卸载目录与 Super-Agent-TV 的安装目录不一致，已停止卸载。" /SD IDOK
     SetErrorLevel 2
     Abort
   ${EndIf}
-  ReadINIStr $0 "$INSTDIR\toonflow.ini" "application" "identifier"
+  ReadINIStr $0 "$INSTDIR\superAgentTv.ini" "application" "identifier"
   ${If} $0 != "${appIdentifier}"
     MessageBox MB_OK|MB_ICONSTOP "无法确认此目录属于 Super-Agent-TV，已停止卸载。" /SD IDOK
     SetErrorLevel 2
@@ -340,7 +340,7 @@ Section "Uninstall"
     RMDir /r "$INSTDIR\WebView2"
     IfErrors uninstallFailed
   ${EndIf}
-  ReadRegStr $0 HKCU "${uninstallKey}" "toonflowInstallDirectory"
+  ReadRegStr $0 HKCU "${uninstallKey}" "superAgentTvInstallDirectory"
   ${If} $0 == $INSTDIR
     Delete "$DESKTOP\${appName}.lnk"
     Delete "$SMPROGRAMS\${appName}.lnk"
@@ -350,17 +350,17 @@ Section "Uninstall"
   ; ACT: 清理成功后才移除卸载入口；文件被占用时保留入口供用户重试。
   Delete "$INSTDIR\UninstallNSIS.exe"
   IfErrors uninstallFailed
-  Delete "$INSTDIR\toonflow.ini"
+  Delete "$INSTDIR\superAgentTv.ini"
   IfErrors uninstallMetadataFailed
-  ReadRegStr $0 HKCU "${uninstallKey}" "toonflowInstallDirectory"
+  ReadRegStr $0 HKCU "${uninstallKey}" "superAgentTvInstallDirectory"
   ${If} $0 == $INSTDIR
     DeleteRegKey HKCU "${uninstallKey}"
     IfErrors uninstallMetadataFailed
   ${EndIf}
   ClearErrors
-  ReadRegStr $0 HKCU "Software\Classes\toonflow\shell\open\command" ""
+  ReadRegStr $0 HKCU "Software\Classes\super-agent-tv\shell\open\command" ""
   ${If} $0 == '$\"$INSTDIR\app\Resources\app\protocolLauncher.exe$\" $\"%1$\"'
-    DeleteRegKey HKCU "Software\Classes\toonflow"
+    DeleteRegKey HKCU "Software\Classes\super-agent-tv"
     IfErrors uninstallMetadataFailed
   ${EndIf}
   ClearErrors

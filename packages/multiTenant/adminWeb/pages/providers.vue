@@ -11,10 +11,10 @@
     <el-tabs v-model="activeTab" class="providerTabs">
       <el-tab-pane :label="translate('文本供应商')" name="text" />
       <el-tab-pane :label="translate('媒体供应商')" name="media" />
-      <el-tab-pane :label="translate('Toonflow 云端')" name="cloud" />
+      <el-tab-pane :label="translate('Super-Agent-TV 云端')" name="cloud" />
     </el-tabs>
     <section v-if="activeTab === 'cloud'" class="cloudSection" aria-labelledby="providerCloudTitle">
-      <header class="sectionHeading"><h2 id="providerCloudTitle">{{ translate("Toonflow 云端凭据") }}</h2><el-tag :type="cloudConfigured ? 'success' : 'info'" size="small">{{ cloudConfigured ? translate("已配置") : translate("未配置") }}</el-tag></header>
+      <header class="sectionHeading"><h2 id="providerCloudTitle">{{ translate("Super-Agent-TV 云端凭据") }}</h2><el-tag :type="cloudConfigured ? 'success' : 'info'" size="small">{{ cloudConfigured ? translate("已配置") : translate("未配置") }}</el-tag></header>
       <p>{{ translate("使用平台专用云端凭据同步上游模型，凭据不会返回创作端。") }}</p>
       <el-form class="cloudForm" labelPosition="top" :disabled="busy || !loaded" @submit.prevent="syncCloud">
         <el-form-item class="tokenField" :label="translate('云端访问令牌')" for="providerCloudToken"><el-input id="providerCloudToken" v-model="cloudToken" type="password" autocomplete="off" :maxlength="16384" /></el-form-item>
@@ -36,11 +36,11 @@
 
 <script setup lang="ts">
 import { computed, h, onBeforeUnmount, onMounted, ref, shallowRef } from "vue";
-import { translate } from "@toonflow/i18n/vue";
+import { translate } from "@super-agent-tv/i18n/vue";
 import { ElAlert, ElButton, ElForm, ElFormItem, ElInput, ElMessage, ElMessageBox, ElTabPane, ElTabs, ElTable, ElTableColumn, ElTag, vLoading } from "element-plus";
-import providerEditor from "@toonflow/provider-web/providerEditor";
-import type { ProviderConfiguration, ProviderDescription, ProviderInspection, ProviderKind, ProviderPreset } from "@toonflow/provider-web/providerTypes";
-import type { ManagedModelProvider, ProviderConfigurationSnapshot } from "@toonflow/multi-tenant-models/config";
+import providerEditor from "@super-agent-tv/provider-web/providerEditor";
+import type { ProviderConfiguration, ProviderDescription, ProviderInspection, ProviderKind, ProviderPreset } from "@super-agent-tv/provider-web/providerTypes";
+import type { ManagedModelProvider, ProviderConfigurationSnapshot } from "@super-agent-tv/multi-tenant-models/config";
 import type { AdminRequest } from "../types";
 import "element-plus/es/components/alert/style/css";
 import "element-plus/es/components/button/style/css";

@@ -1,4 +1,4 @@
-import { readdirSync, rmSync, statSync } from "@toonflow/file";
+import { readdirSync, rmSync, statSync } from "@super-agent-tv/file";
 import { join } from "node:path";
 import { getDoubaoDataDir } from "./accountStore";
 

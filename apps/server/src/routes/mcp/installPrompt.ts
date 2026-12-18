@@ -1,18 +1,23 @@
 import { Router } from "express";
+import { z } from "zod";
 import u from "@/utils";
+import { validateFields } from "@/lib/middleware";
 import { success } from "@/lib/responseFormat";
 import { buildInstallPrompt } from "@/utils/mcp/installPrompt";
 
-export default Router().get("/", (req, res) => {
+const clientSchema = z.enum(["auto", "claude", "codex"]).default("auto");
+const transportSchema = z.enum(["auto", "http", "stdio"]).default("auto");
+
+export default Router().get("/", validateFields({ client: clientSchema, transport: transportSchema }, "query"), (req, res) => {
   u.mcpControl.assertAppRequest(req);
-  const settings = u.mcpControl.getMcpSettings();
-  const runtime = u.mcpRuntime.getMcpRuntime();
-  const origin = u.mcpControl.getAppOrigin(req);
-  const endpoint = ["localhost", "127.0.0.1", "[::1]"].includes(new URL(origin).hostname) ? runtime.endpoint : `${origin}/mcp`;
-  res.set("Cache-Control", "no-store").json(success({
-    enabled: settings.enabled,
-    available: settings.enabled && settings.token.length >= 32 && !!endpoint,
-    endpoint: endpoint ?? null,
-    prompt: endpoint && settings.token ? buildInstallPrompt({ endpoint, token: settings.token }) : "",
-  }));
+  const client = clientSchema.parse(req.query.client);
+  const requested = transportSchema.parse(req.query.transport);
+  const { enabled, endpoint, stdio, httpAvailable } = u.mcpRuntime.getClientRuntime(req);
+  const transport = requested === "auto" ? (stdio ? "stdio" : "http") : requested;
+  let prompt = "";
+  if (transport === "stdio" && stdio) prompt = buildInstallPrompt({ client, stdio });
+  if (transport === "http" && httpAvailable && endpoint) {
+    prompt = buildInstallPrompt({ client, endpoint, token: u.mcpControl.getMcpSettings().token });
+  }
+  res.set("Cache-Control", "no-store").json(success({ enabled, available: !!prompt, endpoint, transport, client, prompt }));
 });

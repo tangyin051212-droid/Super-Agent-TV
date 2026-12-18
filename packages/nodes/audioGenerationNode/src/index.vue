@@ -2,6 +2,7 @@
   <nodeSkeleton
     v-bind="nodeProps"
     :processing="audioGenerating || uploading"
+    :taskActive="savingVoice"
     :progress="displayProgress"
     :topVisible="node.selected"
     :bottomVisible="node.selected"
@@ -126,26 +127,26 @@
 import { computed, nextTick, onMounted, onScopeDispose, ref, shallowRef, watch } from "vue";
 import { ElButton, ElCard, ElInput, ElMessage, ElOption, ElOptionGroup, ElSegmented, ElSelect } from "element-plus";
 import { IconArrowUp, IconGauge, IconMusicBolt, IconPlayerStop, IconScissors, IconTransfer, IconTextRecognition, IconMicrophone, IconUpload, IconWand, IconFolder } from "@tabler/icons-vue";
-import { findNodeModel, getNodeModelIdentity, getNodeModelKey, isTypeCompatible, nodeSkeleton, nodeTools, useNode, useNodeInputs, useNodeModelMemory, useNodeModelSelection, z, type NodeAudioRequest, type NodeHandle, type NodeInputValue, type NodeMediaModel } from "@toonflow/nodes-scaffold/runtime";
-import { groupNodeModels } from "@toonflow/node-shared/groupNodeModels";
-import { compatibleModels, noCompatibleModelText, type ReferenceCounts } from "@toonflow/node-shared/modelCompatibility";
-import modelLabel from "@toonflow/node-shared/modelLabel";
-import modelSelect from "@toonflow/node-shared/modelSelect";
-import { showNodeError } from "@toonflow/node-shared/showNodeError";
-import { useNodeGeneration } from "@toonflow/node-shared/useNodeGeneration";
-import { useAudioTranscription } from "@toonflow/node-shared/useAudioTranscription";
-import { useEstimatedProgress } from "@toonflow/node-shared/useToolProgress";
-import { getMediaMimeType } from "@toonflow/node-shared/mediaTypes";
-import type { PcmOptions } from "@toonflow/node-shared/pcmPreview";
-import { useNodeReferences } from "@toonflow/node-shared/useNodeReferences";
-import { getModelFormValues, useModelForm } from "@toonflow/node-shared/useModelForm";
-import audioPlayer from "@toonflow/node-audio/audioPlayer";
-import audioActions from "@toonflow/node-audio/audioActions";
-import mediaToolMenu from "@toonflow/node-shared/mediaToolMenu";
-import promptInput from "@toonflow/node-shared/promptInput";
-import referenceItem from "@toonflow/node-shared/referenceItem";
-import mediaPrice from "@toonflow/node-shared/mediaPrice";
-import { useMediaPrice } from "@toonflow/node-shared/useMediaPrice";
+import { findNodeModel, getNodeModelIdentity, getNodeModelKey, isTypeCompatible, nodeSkeleton, nodeTools, useNode, useNodeInputs, useNodeModelMemory, useNodeModelSelection, z, type NodeAudioRequest, type NodeHandle, type NodeInputValue, type NodeMediaModel } from "@super-agent-tv/nodes-scaffold/runtime";
+import { groupNodeModels } from "@super-agent-tv/node-shared/groupNodeModels";
+import { compatibleModels, noCompatibleModelText, type ReferenceCounts } from "@super-agent-tv/node-shared/modelCompatibility";
+import modelLabel from "@super-agent-tv/node-shared/modelLabel";
+import modelSelect from "@super-agent-tv/node-shared/modelSelect";
+import { showNodeError } from "@super-agent-tv/node-shared/showNodeError";
+import { useNodeGeneration } from "@super-agent-tv/node-shared/useNodeGeneration";
+import { useAudioTranscription } from "@super-agent-tv/node-shared/useAudioTranscription";
+import { useEstimatedProgress } from "@super-agent-tv/node-shared/useToolProgress";
+import { getMediaMimeType } from "@super-agent-tv/node-shared/mediaTypes";
+import type { PcmOptions } from "@super-agent-tv/node-shared/pcmPreview";
+import { useNodeReferences } from "@super-agent-tv/node-shared/useNodeReferences";
+import { getModelFormValues, useModelForm } from "@super-agent-tv/node-shared/useModelForm";
+import audioPlayer from "@super-agent-tv/node-audio/audioPlayer";
+import audioActions from "@super-agent-tv/node-audio/audioActions";
+import mediaToolMenu from "@super-agent-tv/node-shared/mediaToolMenu";
+import promptInput from "@super-agent-tv/node-shared/promptInput";
+import referenceItem from "@super-agent-tv/node-shared/referenceItem";
+import mediaPrice from "@super-agent-tv/node-shared/mediaPrice";
+import { useMediaPrice } from "@super-agent-tv/node-shared/useMediaPrice";
 import generationSettings from "./components/generationSettings.vue";
 import { formatOptions, languageOptions, sampleRateOptions } from "./audioSettings";
 
@@ -265,7 +266,7 @@ const ttsMissingFiles = ref<string[]>([]);
 /** 只查询模型是否就绪，不触发服务启动（/api/tts/status 不调用 ensureTtsServer）。 */
 async function refreshTtsStatus() {
   try {
-    const result = await fetch("/api/tts/status", { headers: { "x-toonflow-workspace": "1" } }).then(response => response.json());
+    const result = await fetch("/api/tts/status", { headers: { "x-super-agent-tv-workspace": "1" } }).then(response => response.json());
     if (disposed) return;
     if (result?.code === 200 && result.data) {
       ttsModelInstalled.value = result.data.modelInstalled !== false;
@@ -286,7 +287,7 @@ async function loadVoices() {
   if (voicesLoading.value) return;
   voicesLoading.value = true;
   try {
-    const result = await fetch("/api/tts/voices/list", { headers: { "x-toonflow-workspace": "1" } }).then(response => response.json());
+    const result = await fetch("/api/tts/voices/list", { headers: { "x-super-agent-tv-workspace": "1" } }).then(response => response.json());
     if (!disposed && result?.code === 200) {
       voices.value = Array.isArray(result.data) ? result.data : [];
       // ACT: 后端在模型未安装时返回空列表 + modelInstalled:false，这里同步状态以提示下载。
@@ -322,7 +323,7 @@ function startTtsProgressPoll() {
   stopTtsProgressPoll();
   ttsPollTimer = setInterval(async () => {
     try {
-      const result = await fetch("/api/tts/status", { headers: { "x-toonflow-workspace": "1" } }).then(r => r.json());
+      const result = await fetch("/api/tts/status", { headers: { "x-super-agent-tv-workspace": "1" } }).then(r => r.json());
       if (disposed) return;
       const runtime = result?.data?.runtime;
       if (!runtime?.progress) return;
@@ -364,7 +365,7 @@ async function installTtsModel() {
   try {
     const response = await fetch("/api/tts/install", {
       method: "POST",
-      headers: { "Content-Type": "application/json", "x-toonflow-workspace": "1" },
+      headers: { "Content-Type": "application/json", "x-super-agent-tv-workspace": "1" },
       body: JSON.stringify({}),
     });
     const result = await response.json();
@@ -435,7 +436,7 @@ async function saveVoicePreset() {
 async function postJson<T>(url: string, body: unknown, signal: AbortSignal): Promise<T> {
   const response = await fetch(url, {
     method: "POST",
-    headers: { "Content-Type": "application/json", "x-toonflow-workspace": "1" },
+    headers: { "Content-Type": "application/json", "x-super-agent-tv-workspace": "1" },
     body: JSON.stringify(body),
     signal,
   });
@@ -579,21 +580,21 @@ const inputs = useNodeInputs();
 nodeEvent.on("canConnect", (connection, context) => referencesAllowed(inputs.getConnectionValues("in", connection, context)));
 
 onMounted(() => {
-  window.addEventListener("toonflow:plugin-installed", refreshProviderModels);
-  window.addEventListener("toonflow:provider-config-changed", refreshProviderModels);
+  window.addEventListener("superAgentTv:plugin-installed", refreshProviderModels);
+  window.addEventListener("superAgentTv:provider-config-changed", refreshProviderModels);
   void refreshProviderModels();
 });
 onScopeDispose(() => {
   disposed = true;
   // ACT: 节点销毁时必须停止下载轮询，否则定时器会继续访问已销毁的响应式状态。
   stopTtsProgressPoll();
-  window.removeEventListener("toonflow:plugin-installed", refreshProviderModels);
-  window.removeEventListener("toonflow:provider-config-changed", refreshProviderModels);
+  window.removeEventListener("superAgentTv:plugin-installed", refreshProviderModels);
+  window.removeEventListener("superAgentTv:provider-config-changed", refreshProviderModels);
   generationController?.abort();
 });
 
 async function refreshProviderModels(event?: Event) {
-  if (event?.type === "toonflow:plugin-installed" && (event as CustomEvent<{ type?: string }>).detail?.type !== "provider") return;
+  if (event?.type === "superAgentTv:plugin-installed" && (event as CustomEvent<{ type?: string }>).detail?.type !== "provider") return;
   modelsRefreshPending = true;
   if (disposed || busy.value) return;
   try {

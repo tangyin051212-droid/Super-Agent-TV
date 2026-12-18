@@ -1,5 +1,5 @@
-import { readdir, stat } from "@toonflow/file";
-import { ASSET_ROOT, LEGACY_ASSET_ROOT } from "@toonflow/asset-paths";
+import { readdir, stat } from "@super-agent-tv/file";
+import { ASSET_ROOT, LEGACY_ASSET_ROOT } from "@super-agent-tv/asset-paths";
 import { join } from "node:path";
 import { Router } from "express";
 import { z } from "zod";

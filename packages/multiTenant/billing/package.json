@@ -1,5 +1,5 @@
 {
-  "name": "@toonflow/multi-tenant-billing",
+  "name": "@super-agent-tv/multi-tenant-billing",
   "version": "0.0.0",
   "private": true,
   "type": "module",
@@ -9,8 +9,8 @@
   },
   "scripts": { "typecheck": "tsc" },
   "dependencies": {
-    "@toonflow/multi-tenant-db": "workspace:*",
-    "@toonflow/multi-tenant-models": "workspace:*",
+    "@super-agent-tv/multi-tenant-db": "workspace:*",
+    "@super-agent-tv/multi-tenant-models": "workspace:*",
     "zod": "^4.6.2"
   }
 }

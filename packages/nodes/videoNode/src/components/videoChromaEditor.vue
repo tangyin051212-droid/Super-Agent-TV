@@ -22,7 +22,7 @@
         @input="emit('updateValues', { similarity: Number(($event.target as HTMLInputElement).value) })" />
       <output>{{ Math.round(Number(values.similarity) * 100) }}%</output>
     </label>
-    <span v-if="error" class="chromaError" role="alert">{{ error }}</span>
+    <span v-if="error" class="chromaError" role="alert"><errorNotice :message="error" /></span>
     <label class="tolerance">减轻边缘绿光
       <input type="range" min="0" max="1" step="0.01" :value="values.despill" @input="emit('updateValues', { despill: Number(($event.target as HTMLInputElement).value) })" />
       <output>{{ Math.round(Number(values.despill) * 100) }}%</output>
@@ -31,13 +31,14 @@
 </template>
 
 <script setup lang="ts">
+import errorNotice from "@super-agent-tv/node-shared/errorNotice";
 import { computed, ref, shallowRef, watch } from "vue";
 import { ElButton } from "element-plus";
 import { IconColorPicker } from "@tabler/icons-vue";
-import type { NodeMediaValue } from "@toonflow/nodes-scaffold/runtime";
-import type { MediaTool, MediaToolAttachment } from "@toonflow/node-shared/mediaTools";
-import { useMediaPreview } from "@toonflow/node-shared/mediaPreview";
-import { useMediaToolAttachment } from "@toonflow/node-shared/useMediaToolAttachment";
+import type { NodeMediaValue } from "@super-agent-tv/nodes-scaffold/runtime";
+import type { MediaTool, MediaToolAttachment } from "@super-agent-tv/node-shared/mediaTools";
+import { useMediaPreview } from "@super-agent-tv/node-shared/mediaPreview";
+import { useMediaToolAttachment } from "@super-agent-tv/node-shared/useMediaToolAttachment";
 import { useFramePreview } from "../useFramePreview";
 import videoPlayer from "./videoPlayer.vue";
 

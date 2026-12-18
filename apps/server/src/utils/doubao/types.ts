@@ -1,4 +1,4 @@
-import type { ProviderProgress } from "@toonflow/providers";
+import type { ProviderProgress } from "@super-agent-tv/providers";
 import type { LoginPromptSnapshot } from "@/utils/muse/loginPrompt";
 import type { MuseProxyConfig, MusePublicProxyConfig } from "@/utils/muse/types";
 
@@ -48,6 +48,11 @@ export type DoubaoTierThresholds = {
   lowBalance: number | null;
 };
 
+export type DoubaoAccountIdentity = {
+  loginAccount?: string;
+  nickname?: string;
+};
+
 export type DoubaoAccountEntitlement = {
   subscriptionTier: DoubaoSubscriptionTier;
   subscriptionSku: string;
@@ -61,6 +66,8 @@ export type DoubaoAccountEntitlement = {
 export type DoubaoAccountRecord = {
   id: string;
   label: string;
+  loginAccount?: string;
+  nickname?: string;
   platform: DoubaoPlatform;
   cookies: Record<string, string>;
   cookiesExp: Record<string, number>;
@@ -70,6 +77,7 @@ export type DoubaoAccountRecord = {
   weight: number;
   cooldownUntil: number | null;
   dailyUsed: number;
+  usageIds?: string[];
   dailyResetAt: number;
   consecutiveFailures: number;
   totalCalls: number;
@@ -83,15 +91,15 @@ export type DoubaoAccountRecord = {
   imagePool: DoubaoQuotaPoolState;
   /** 视频池独立 A/B/C 分级与当日消耗统计。 */
   videoPool: DoubaoQuotaPoolState;
-  /** 精细订阅档位：free / exp_work / std / plus / pro / dola_free。 */
+  /** 精细订阅档位：free（免费体验）/ std（标准套餐）/ plus（加强套餐）/ pro（高级套餐）/ dola_free（Dola 免费档）；保留 exp_work 兼容旧记录。 */
   subscriptionTier: DoubaoSubscriptionTier;
   /** 官方返回的原始 sku_key。 */
   subscriptionSku: string;
-  /** 展示用订阅标签（高级套餐 / 加强套餐 / 标准套餐 / 工作体验·免费创作 / 免费账号 / Dola 免费档）。 */
+  /** 展示用订阅标签（免费体验 / 标准套餐 / 加强套餐 / 高级套餐 / Dola 免费档）。 */
   subscriptionLabel: string;
-  /** 豆包付费订阅官方剩余额度点（免费/Dola 为 null）。 */
+  /** 豆包官方剩余额度点（含免费体验与付费套餐；无数据时为 null）。 */
   officialQuotaRemaining: number | null;
-  /** 豆包付费订阅官方总额度点（若接口返回）。 */
+  /** 豆包官方总额度点（若接口返回）。 */
   officialQuotaTotal: number | null;
   /** 已检测解锁的模型列表。 */
   unlockedModels: string[];
@@ -121,12 +129,12 @@ export function getSubscriptionTierLabel(tier: DoubaoSubscriptionTier): string {
       return "加强套餐";
     case "std":
       return "标准套餐";
-    case "exp_work":
-      return "工作体验·免费创作";
     case "dola_free":
       return "Dola 免费档";
+    case "exp_work":
+    case "free":
     default:
-      return "免费账号";
+      return "免费体验";
   }
 }
 
@@ -141,8 +149,56 @@ export function mapSkuToSubscriptionTier(
   if (key === "doubao_personal_pro") return { tier: "pro", label: getSubscriptionTierLabel("pro") };
   if (key === "doubao_personal_plus") return { tier: "plus", label: getSubscriptionTierLabel("plus") };
   if (key === "doubao_personal_std") return { tier: "std", label: getSubscriptionTierLabel("std") };
-  if (key === "doubao_personal_exp_work") return { tier: "exp_work", label: getSubscriptionTierLabel("exp_work") };
   return { tier: "free", label: getSubscriptionTierLabel("free") };
+}
+
+/**
+ * 综合豆包线上 `entry/config`、`quota/summary` 或页面文案解析精确订阅档位。
+ * 注意：豆包「免费体验」赠送档在接口中也会挂在 `doubao_personal_std` 下，必须优先依据
+ * `isGift` / `subsStatus` / 官方展示名判定，避免误判为付费「标准套餐」。
+ */
+export function resolveDoubaoSubscriptionTier(input: {
+  skuKey?: string | null;
+  displayName?: string | null;
+  subsStatus?: string | null;
+  isGift?: boolean | null;
+  hasActiveSubscription?: boolean | null;
+  platform?: DoubaoPlatform;
+}): { tier: DoubaoSubscriptionTier; label: string } {
+  const platform = input.platform ?? "doubao";
+  if (platform === "dola") {
+    return { tier: "dola_free", label: getSubscriptionTierLabel("dola_free") };
+  }
+
+  const displayName = (input.displayName ?? "").trim();
+  const subsStatus = (input.subsStatus ?? "").trim().toLowerCase();
+  const skuKey = (input.skuKey ?? "").trim().toLowerCase();
+
+  if (
+    input.isGift === true
+    || subsStatus === "free_vip"
+    || subsStatus === "free"
+    || subsStatus === "non_subscriber"
+    || subsStatus === "expired"
+    || /免费体验|免费版|免费账号|长期免费|工作体验/.test(displayName)
+    || skuKey === "doubao_personal_exp_work"
+  ) {
+    return { tier: "free", label: getSubscriptionTierLabel("free") };
+  }
+
+  if (/高级/.test(displayName) || skuKey === "doubao_personal_pro") {
+    return { tier: "pro", label: getSubscriptionTierLabel("pro") };
+  }
+  if (/加强/.test(displayName) || skuKey === "doubao_personal_plus") {
+    return { tier: "plus", label: getSubscriptionTierLabel("plus") };
+  }
+  if (/标准/.test(displayName) || skuKey === "doubao_personal_std") {
+    return { tier: "std", label: getSubscriptionTierLabel("std") };
+  }
+  if (input.hasActiveSubscription === false || !skuKey) {
+    return { tier: "free", label: getSubscriptionTierLabel("free") };
+  }
+  return mapSkuToSubscriptionTier(skuKey, "doubao");
 }
 
 /** 计算下一次北京时间 00:00:00 (Asia/Shanghai, UTC+8) 的毫秒时间戳，不依赖宿主机时区。 */
@@ -245,12 +301,12 @@ export function resolveModelPlatformRequirement(
     return { platform: "doubao", requireVip: true };
   }
 
-  // 仅豆包支持的免费+VIP模型，或视频时长 > 10s（Dola 最高 10s）
+  // Dola 由带后缀的模型 ID 或 Dreamina 名称显式指定，不跨平台调度同名模型。
   if (
     norm.includes("seedream-5.5")
     || norm.includes("seedream-5.0-flash")
-    || norm.includes("seedream-4.0")
-    || norm.includes("seedream-3.0")
+    || norm.includes("seedream-4.5")
+    || norm.includes("seedance-2.0-fast")
     || norm.includes("seedance-2.0-mini")
     || (typeof durationSec === "number" && Number.isFinite(durationSec) && durationSec > 10)
   ) {
@@ -272,11 +328,15 @@ export function isDoubaoVipModel(model: string | undefined, platform?: DoubaoPla
 export type DoubaoPublicAccount = {
   id: string;
   label: string;
+  loginAccount?: string;
+  nickname?: string;
   platform: DoubaoPlatform;
   enabled: boolean;
   health: DoubaoAccountHealth;
   available: boolean;
   busy: boolean;
+  activeTasks: number;
+  taskLimit: number;
   weight: number;
   cooldownRemainingMs: number;
   dailyUsed: number;
@@ -307,8 +367,8 @@ export type DoubaoPublicAccount = {
 export type DoubaoConfig = {
   chromiumPath: string;
   concurrency: number;
-  imageTimeoutSec: number;
-  videoTimeoutSec: number;
+  perAccount: number;
+  dolaConcurrency: number;
   preferPlatform: "auto" | "doubao" | "dola";
 };
 
@@ -355,15 +415,18 @@ export type DoubaoMediaInput =
   | { type: "binary"; data: Uint8Array; mimeType: string; name?: string };
 
 export type DoubaoGenerateImageParams = {
+  attemptState?: { sent: boolean };
   model: string;
   modelId?: string;
   platform?: DoubaoPlatform;
   prompt: string;
   ratio?: string;
+  size?: string;
   n?: number;
   images?: DoubaoMediaInput[];
   signal?: AbortSignal;
   onProgress?: (progress: ProviderProgress) => void;
+  saveReceipt?: (data: import("@super-agent-tv/providers").ProviderTaskData) => Promise<void>;
 };
 
 export type DoubaoGenerateVideoParams = {
@@ -378,7 +441,8 @@ export type DoubaoGenerateVideoParams = {
   extra?: string;
   signal?: AbortSignal;
   onProgress?: (progress: ProviderProgress) => void;
-  /** 引擎内部回写：主提示词是否已发送（用于日志与诊断，失败后仍允许自动换号继续任务）。 */
+  saveReceipt?: (data: import("@super-agent-tv/providers").ProviderTaskData) => Promise<void>;
+  /** 引擎内部回写：一旦开始发送就禁止自动重提。 */
   attemptState?: { sent: boolean };
 };
 

@@ -19,7 +19,7 @@
           结果
           <el-button text size="small" :icon="IconCopy" aria-label="复制工具结果" title="复制工具结果" @click="copy(resultText)" />
         </span>
-        <p v-if="tool.error && !resultText.includes(tool.error)" class="toolErrorText">{{ tool.error }}</p>
+        <p v-if="tool.error && !resultText.includes(tool.error)" class="toolErrorText"><errorNotice :message="tool.error" /></p>
         <pre class="toolData" :class="{ toolError: tool.status === 'error' }" tabindex="0" aria-label="工具结果">{{ resultText }}</pre>
       </template>
     </div>
@@ -27,6 +27,7 @@
 </template>
 
 <script setup lang="ts">
+import errorNotice from "@super-agent-tv/node-shared/errorNotice";
 import { computed } from "vue";
 import { ElButton } from "element-plus";
 import { IconChevronRight, IconCopy, IconTool } from "@tabler/icons-vue";

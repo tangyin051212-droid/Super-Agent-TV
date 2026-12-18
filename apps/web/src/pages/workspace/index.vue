@@ -56,15 +56,16 @@
               @search="canvasPanelRef?.openNodeSearch()" />
           </div>
         </el-card>
-        <el-tooltip v-if="!agentVisible" content="Super-Agent-TV Agent" :placement="activePanel === 'canvas' && canvasLayout.agent === 'topRight' ? 'bottom' : 'top'" :showArrow="false" :hideAfter="0">
+        <el-tooltip v-if="!agentVisible" content="KuKu" :placement="activePanel === 'canvas' && canvasLayout.agent === 'topRight' ? 'bottom' : 'top'" :showArrow="false" :hideAfter="0">
           <el-button
             class="agentButton"
             :class="{ standalone: activePanel !== 'canvas' }"
             :aria-expanded="agentVisible"
-            aria-label="Super-Agent-TV Agent"
+            aria-label="KuKu"
             aria-controls="agentPanel"
             @click="agentVisible = !agentVisible">
-            <img class="agentLogo" :src="brandLogoUrl" alt="" aria-hidden="true" />
+            <robotMascot v-if="activePanel === 'canvas'" class="miniLogo" scene="mini" />
+            <img v-else class="agentLogo" :src="brandLogoUrl" alt="" aria-hidden="true" />
           </el-button>
         </el-tooltip>
       </div>
@@ -76,7 +77,7 @@
 </template>
 
 <script setup lang="ts">
-import { translate } from "@toonflow/i18n/vue";
+import { translate } from "@super-agent-tv/i18n/vue";
 import { computed, defineAsyncComponent, nextTick, onMounted, onScopeDispose, provide, ref, shallowRef, watch, type ComponentPublicInstance } from "vue";
 import { onBeforeRouteLeave } from "vue-router";
 import axios from "axios";
@@ -86,6 +87,7 @@ import settings from "@/components/settings/index.vue";
 import modelInstallDialog from "@/components/settings/panels/pluginMarket/modelInstallDialog.vue";
 import { generalSettings } from "@/stores/settings";
 import { brandLogoUrl } from "@/lib/appearance";
+import robotMascot, { canvasAgentSceneKey } from "@/components/robotMascot.vue";
 import { canvasLayouts } from "@/lib/canvasLayouts";
 import { useWorkspaceStore } from "@/stores/workspace";
 import { registerWorkspaceControl, waitForControlValue } from "@/lib/mcpControl";
@@ -126,6 +128,24 @@ const workspaceDialogOpen = computed(() => settingsVisible.value || !!modelInsta
 provide("openSettingsPanel", (id: string) => settingsDialog.value?.openPanel(id));
 provide("openModelInstaller", (id: string) => modelInstaller.value?.open(id));
 const canvasPanelRef = ref<InstanceType<typeof canvasPanel>>();
+const logoMoment = ref<"wake" | "celebrate">();
+let logoTimer: number | undefined;
+function playLogoMoment(scene?: "wake" | "celebrate") {
+  window.clearTimeout(logoTimer);
+  logoMoment.value = scene;
+  if (scene) logoTimer = window.setTimeout(() => { logoMoment.value = undefined; }, scene === "wake" ? 2125 : 5000);
+}
+watch(() => activePanel.value === "canvas" && agentVisible.value && !workspaceStore.projectLoadingVisible,
+  open => playLogoMoment(open ? "wake" : undefined), { immediate: true });
+onScopeDispose(() => window.clearTimeout(logoTimer));
+provide("celebrateInAgent", () => {
+  if (activePanel.value === "canvas" && agentVisible.value) playLogoMoment("celebrate");
+});
+provide(canvasAgentSceneKey, computed(() => {
+  if (activePanel.value !== "canvas") return undefined;
+  if (canvasPanelRef.value?.hasActiveTasks) return "making";
+  return logoMoment.value ?? "mini";
+}));
 watch(() => canvasPanelRef.value?.canvasListReady, ready => {
   workspaceStore.projectLoading = !ready;
 }, { immediate: true });
@@ -469,6 +489,22 @@ function saveDocumentNode(directory: string, canvasPath: string, nodeId: string,
           left: auto;
         }
 
+        &:not(.standalone) {
+          width: 42px;
+          height: 42px;
+          border: none;
+          overflow: visible;
+          background: transparent;
+          box-shadow: none;
+
+          &::before, &::after { content: none; }
+
+          .miniLogo {
+            width: 42px;
+            filter: drop-shadow(0 2px 3px rgb(50 26 90 / 24%));
+          }
+        }
+
         &::before,
         &::after {
           content: "";
@@ -524,7 +560,7 @@ function saveDocumentNode(directory: string, canvasPath: string, nodeId: string,
           object-fit: contain;
         }
 
-        html.warm & {
+        html.warm &.standalone {
           border-color: color-mix(in srgb, #da7756 58%, #cbc2b2);
           background: linear-gradient(145deg, #fbf3ea, #f5e6d8 65%, #eed4c2);
           box-shadow: 0 4px 12px rgb(29 27 22 / 14%), inset 0 1px 0 #fffaf4;

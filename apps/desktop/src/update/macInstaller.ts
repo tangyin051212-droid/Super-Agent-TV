@@ -1,5 +1,5 @@
-import { lstat, realpath } from "@toonflow/file";
-import { t } from "@toonflow/server/i18n";
+import { lstat, realpath } from "@super-agent-tv/file";
+import { t } from "@super-agent-tv/server/i18n";
 import { execFile } from "node:child_process";
 import { basename, dirname, isAbsolute, join, resolve } from "node:path";
 import { promisify } from "node:util";
@@ -31,7 +31,7 @@ export async function verifyMacInstaller(path: string, resourcesDirectory: strin
     if (!team || !/^source=Notarized Developer ID\s*$/m.test(assessment.stderr)) {
       throw new Error("macOS Installer signature or notarization check failed");
     }
-    // 用当前安装的应用校验签发团队，第三方更新源只能选择该团队签名的 Toonflow 包。
+    // 用当前安装的应用校验签发团队，第三方更新源只能选择该团队签名的 Super-Agent-TV 包。
     const requirement = `anchor apple generic and identifier "${appIdentifier}" and certificate leaf[field.1.2.840.113635.100.6.1.13] exists and certificate leaf[subject.OU] = "${team}"`;
     await execFileAsync("/usr/bin/codesign", ["--verify", "--strict", "--test-requirement", `=${requirement}`, resolve(resourcesDirectory, "../..")], options);
   } catch (cause) {

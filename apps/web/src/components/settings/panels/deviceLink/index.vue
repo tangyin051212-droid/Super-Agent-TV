@@ -7,7 +7,7 @@
       <p class="description">当前使用这个设备的项目与配置。断开后恢复独立运行，才可以允许其他设备连接。</p>
       <el-alert v-if="mobileConnectionVersionWarning" :title="mobileConnectionVersionWarning" type="warning" :closable="false" showIcon />
       <el-button type="primary" :loading="saving" @click="disconnectRemote">断开并独立运行</el-button>
-      <el-alert v-if="error" :title="error" type="error" :closable="false" showIcon />
+      <el-alert v-if="error" type="error" :closable="false" showIcon><template #title><errorNotice :message="error" /></template></el-alert>
     </section>
     <template v-else>
     <section class="settingSection" aria-labelledby="deviceLinkTitle">
@@ -71,7 +71,7 @@
       </section>
     </template>
 
-    <el-alert v-if="error" :title="error" type="error" :closable="false" showIcon />
+    <el-alert v-if="error" type="error" :closable="false" showIcon><template #title><errorNotice :message="error" /></template></el-alert>
     <el-button v-if="!status && !loading" :icon="IconRefresh" @click="loadStatus()">重新加载</el-button>
 
     <el-collapse class="advancedSettings">
@@ -92,7 +92,7 @@
               <p class="description">无法连接时可尝试其他地址，并检查电脑防火墙是否允许 Super-Agent-TV 联网。</p>
             </el-form-item>
             <el-form-item v-if="addressMode === 'public'" label="公网 HTTPS 地址">
-              <el-input v-model="form.publicUrl" placeholder="https://toonflow.example.com" aria-label="公网 HTTPS 地址" />
+              <el-input v-model="form.publicUrl" placeholder="https://super-agent-tv.example.com" aria-label="公网 HTTPS 地址" />
               <p class="description">请将这个 HTTPS 地址转发到下方互联端口，保留请求路径。保存后生效。</p>
             </el-form-item>
             <el-form-item label="互联端口">
@@ -122,8 +122,9 @@
 </template>
 
 <script setup lang="ts">
+import errorNotice from "@super-agent-tv/node-shared/errorNotice";
 import axios from "axios";
-import { msg, translate, type MessageDescriptor } from "@toonflow/i18n/vue";
+import { msg, translate, type MessageDescriptor } from "@super-agent-tv/i18n/vue";
 import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from "vue";
 import { ElMessage, ElMessageBox } from "element-plus";
 import { QRCode } from "tdesign-vue-next";
@@ -140,7 +141,7 @@ type ApiResponse<T> = { code: number; data: T; message?: string };
 
 const props = withDefaults(defineProps<{ visible?: boolean }>(), { visible: true });
 const workspaceStore = useWorkspaceStore();
-const headers = { "x-toonflow-mobile-link": "1" };
+const headers = { "x-super-agent-tv-mobile-link": "1" };
 const status = ref<LinkStatus>();
 const form = reactive({ enabled: false, port: 43123, publicUrl: "", directories: [] as string[] });
 const directoryPicker = ref<InstanceType<typeof workspacePicker>>();

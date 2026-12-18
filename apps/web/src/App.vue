@@ -11,6 +11,7 @@
       <loadingPage v-model:visible="workspaceStore.projectLoadingVisible" v-model:drawn="workspaceStore.projectLoadingDrawn" :active="workspaceStore.projectLoading" />
       <ffmpegRequired v-if="currentUser?.role !== 'user'" />
       <desktopQuit v-if="actualPlatform.isDesktop" />
+      <desktopUpdateDialog v-if="actualPlatform.isLocalDesktop && !publicWeb && !installFailureVisible && !updateBoxVisible" />
       <updateBox
         v-if="updateBoxBuild && !installFailure"
         v-model="updateBoxVisible"
@@ -19,7 +20,7 @@
         @dismiss="rememberUpdateBox" />
       <el-dialog v-if="installFailure" v-model="installFailureVisible" title="更新未成功" width="min(520px, 92vw)" alignCenter appendToBody :closeOnClickModal="false">
         <div v-if="installFailure" class="installFailureContent">
-          <p class="failureMessage">{{ installFailure.message }}</p>
+          <p class="failureMessage"><errorNotice :message="installFailure.message" /></p>
           <dl class="failureVersions">
             <div>
               <dt>当前运行版本</dt>
@@ -44,7 +45,7 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, ref, shallowRef, watch, watchEffect } from "vue";
 import { useZIndex } from "element-plus";
-import { elementLocales } from "@toonflow/i18n/elementPlus";
+import { elementLocales } from "@super-agent-tv/i18n/elementPlus";
 import { ConfigProvider, type GlobalConfigProvider } from "tdesign-vue-next";
 import tdesignZhCn from "tdesign-vue-next/es/locale/zh_CN";
 import tdesignZhTw from "tdesign-vue-next/es/locale/zh_TW";
@@ -53,22 +54,30 @@ import tdesignJa from "tdesign-vue-next/es/locale/ja_JP";
 import tdesignRu from "tdesign-vue-next/es/locale/ru_RU";
 import tdesignKo from "tdesign-vue-next/es/locale/ko_KR";
 import tdesignAr from "tdesign-vue-next/es/locale/ar_KW";
-import { locale } from "@toonflow/i18n/vue";
-import type { updateSnapshot } from "@toonflow/server/desktop";
+import { locale } from "@super-agent-tv/i18n/vue";
+import type { updateSnapshot } from "@super-agent-tv/server/desktop";
 import { chatLocale } from "@/lib/i18n";
 import { registerAppearance } from "@/lib/appearance";
 import { actualPlatform, isMobile } from "@/lib/platform";
 import { uiSettings } from "@/stores/settings";
-import { desktopUpdateSnapshot, stopDesktopUpdateObservation } from "@/stores/desktopUpdate";
+import {
+  desktopUpdateSnapshot,
+  desktopUpdateDialogMode,
+  desktopUpdateStarting,
+  hasDesktopUpdate,
+  stopDesktopUpdateObservation,
+} from "@/stores/desktopUpdate";
 import { useWorkspaceStore } from "@/stores/workspace";
-import { currentUser } from "@/stores/multiTenant";
+import { currentUser, publicWeb } from "@/stores/multiTenant";
 import loadingPage from "@/components/loadingPage.vue";
 import generationCostDialog from "@/components/generationCostDialog.vue";
 import { useMediaCostReminder } from "@/lib/mediaCostReminder";
 import { useMcpControl } from "@/lib/mcpControl";
 import ffmpegRequired from "@/components/settings/ffmpegRequired.vue";
 import desktopQuit from "@/components/desktopQuit.vue";
+import errorNotice from "@super-agent-tv/node-shared/errorNotice";
 import updateBox from "@/components/updateBox/index.vue";
+import desktopUpdateDialog from "@/components/updateBox/desktopUpdateDialog.vue";
 import { useUpdateBox } from "@/components/updateBox/useUpdateBox";
 import "element-plus/theme-chalk/dark/css-vars.css";
 
@@ -90,7 +99,7 @@ const installFailureVisible = ref(false);
 const installFailure = shallowRef<updateSnapshot["installFailure"]>();
 const shownInstallAttempts = new Set<string>();
 
-watch(desktopUpdateSnapshot, snapshot => {
+watch([desktopUpdateSnapshot, desktopUpdateStarting], ([snapshot]) => {
   if (!actualPlatform.isDesktop || !snapshot) return;
   if (snapshot.installFailure) {
     installFailure.value = snapshot.installFailure;
@@ -104,6 +113,7 @@ watch(desktopUpdateSnapshot, snapshot => {
       if (sessionStorage.getItem(key)) return;
       sessionStorage.setItem(key, "1");
     } catch { /* 存储不可用时仍按当前页面去重。 */ }
+    desktopUpdateDialogMode.value = null;
     installFailureVisible.value = true;
     return;
   }
@@ -113,6 +123,8 @@ watch(desktopUpdateSnapshot, snapshot => {
     installFailure.value = undefined;
     installFailureVisible.value = false;
   }
+  // 启动检查只提醒可用更新，不同时弹出当前版本的更新说明。
+  if (desktopUpdateStarting.value || desktopUpdateDialogMode.value || snapshot.updating || snapshot.error || hasDesktopUpdate.value) return;
   showUpdateBox(snapshot.version, snapshot.hash);
 }, { immediate: true });
 

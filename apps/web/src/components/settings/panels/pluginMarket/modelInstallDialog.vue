@@ -2,7 +2,7 @@
   <el-dialog :modelValue="visible" title="安装模型" width="min(440px, calc(100vw - 24px))" alignCenter appendToBody
     destroyOnClose :closeOnClickModal="false" :beforeClose="() => finish(false)">
     <div class="installBody" :aria-busy="checking || busy">
-      <el-alert v-if="statusError" :title="statusError" type="error" :closable="false" showIcon />
+      <el-alert v-if="statusError" type="error" :closable="false" showIcon><template #title><errorNotice :message="statusError" /></template></el-alert>
       <template v-if="target">
         <section v-for="item in shownItems" :key="item.id" class="assetRow" :aria-label="modelTitle(item)">
           <header class="assetHeader">
@@ -24,7 +24,7 @@
             </el-select>
             <el-button size="small" :icon="IconUpload" :title="item.fileName" :disabled="busy || checking" @click="chooseFile(item)">导入文件</el-button>
           </div>
-          <el-alert v-if="installError?.id === item.id && !target.canRun" :title="installError.message" type="error" :closable="false" showIcon />
+          <el-alert v-if="installError?.id === item.id && !target.canRun" type="error" :closable="false" showIcon><template #title><errorNotice :message="installError.message" /></template></el-alert>
         </section>
         <el-alert v-if="unavailable" :title="unavailable" type="warning" :closable="false" showIcon />
       </template>
@@ -43,10 +43,11 @@
 </template>
 
 <script setup lang="ts">
+import errorNotice from "@super-agent-tv/node-shared/errorNotice";
 import { computed, onBeforeUnmount, ref, shallowRef } from "vue";
 import { IconDownload, IconRefresh, IconUpload } from "@tabler/icons-vue";
-import { translate } from "@toonflow/i18n/vue";
-import type { LocalModelItem } from "@toonflow/server/localModels";
+import { translate } from "@super-agent-tv/i18n/vue";
+import type { LocalModelItem } from "@super-agent-tv/server/localModels";
 import { formatModelSize, getModelSource, installModelAsset, installPhaseLabel, modelTitle, useModelCatalog } from "./modelInstallation";
 import modelInstallProgress from "./modelInstallProgress.vue";
 

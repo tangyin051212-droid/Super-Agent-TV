@@ -8,7 +8,7 @@
 
 <script setup lang="ts">
 import { onBeforeUnmount, onMounted, ref, watch } from "vue";
-import { ASSET_ROOT, LEGACY_ASSET_ROOT } from "@toonflow/asset-paths";
+import { ASSET_ROOT, LEGACY_ASSET_ROOT } from "@super-agent-tv/asset-paths";
 import { IconFolder, IconFolderOff } from "@tabler/icons-vue";
 import useWorkspaceFiles from "@/lib/workspaceFiles";
 

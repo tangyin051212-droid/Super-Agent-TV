@@ -1,5 +1,5 @@
 {
-  "name": "@toonflow/multi-tenant-admin-web",
+  "name": "@super-agent-tv/multi-tenant-admin-web",
   "version": "0.0.0",
   "private": true,
   "type": "module",
@@ -11,11 +11,11 @@
     "typecheck": "vue-tsc --noEmit"
   },
   "dependencies": {
-    "@toonflow/i18n": "workspace:*",
-    "@toonflow/multi-tenant-billing": "workspace:*",
-    "@toonflow/multi-tenant-models": "workspace:*",
-    "@toonflow/multi-tenant-source-mapping": "workspace:*",
-    "@toonflow/provider-web": "workspace:*"
+    "@super-agent-tv/i18n": "workspace:*",
+    "@super-agent-tv/multi-tenant-billing": "workspace:*",
+    "@super-agent-tv/multi-tenant-models": "workspace:*",
+    "@super-agent-tv/multi-tenant-source-mapping": "workspace:*",
+    "@super-agent-tv/provider-web": "workspace:*"
   },
   "peerDependencies": {
     "@tabler/icons-vue": "^3.46.0",

@@ -65,7 +65,7 @@
       支持按住左侧手柄拖拽排序，或点击右侧置顶 / 上移 / 下移按钮调整在模型下拉框中的展示顺序。
     </p>
 
-    <el-alert v-if="loadError" :title="loadError" type="error" :closable="false" showIcon class="panelAlert" />
+    <el-alert v-if="loadError" type="error" :closable="false" showIcon class="panelAlert"><template #title><errorNotice :message="loadError" /></template></el-alert>
 
     <div v-if="loading && !currentItems.length" class="emptyBox" role="status">正在加载模型列表…</div>
     <div v-else-if="!currentItems.length" class="emptyBox">
@@ -150,6 +150,7 @@
 </template>
 
 <script setup lang="ts">
+import errorNotice from "@super-agent-tv/node-shared/errorNotice";
 import { computed, onMounted, ref, watch } from "vue";
 import { ElMessage } from "element-plus";
 import {
@@ -159,7 +160,7 @@ import {
   IconGripVertical,
   IconRefresh,
 } from "@tabler/icons-vue";
-import { modelIcon } from "@toonflow/model-icons";
+import { modelIcon } from "@super-agent-tv/model-icons";
 import http from "@/lib/http";
 import {
   modelSelectionSettings,

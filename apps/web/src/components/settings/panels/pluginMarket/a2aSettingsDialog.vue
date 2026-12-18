@@ -11,7 +11,7 @@
       <el-form-item v-if="url" label="服务地址"><el-input :modelValue="url" dir="ltr" readonly /></el-form-item>
       <el-form-item v-if="token" label="访问令牌"><el-input :modelValue="token" type="password" dir="ltr" showPassword readonly autocomplete="off" /></el-form-item>
       <el-text size="small" type="info">保存开启后，本地团队卡片可复制各自的 Agent Card 地址。外部调用使用访问令牌，仅操作这里授权的工作区。</el-text>
-      <el-alert v-if="error" class="settingsError" :title="error" type="error" :closable="false" showIcon />
+      <el-alert v-if="error" class="settingsError" type="error" :closable="false" showIcon><template #title><errorNotice :message="error" /></template></el-alert>
     </el-form>
     <template #footer>
       <el-button :disabled="saving" @click="visible = false">关闭</el-button>
@@ -21,12 +21,13 @@
 </template>
 
 <script setup lang="ts">
-import { translate } from "@toonflow/i18n/vue";
+import errorNotice from "@super-agent-tv/node-shared/errorNotice";
+import { translate } from "@super-agent-tv/i18n/vue";
 import axios from "axios";
 import { computed, onBeforeUnmount, onMounted, ref } from "vue";
 import { ElMessage } from "element-plus";
-import type { ThinkingLevel } from "@toonflow/server/modelReasoning";
-import { useNodeModelSelection } from "@toonflow/nodes-scaffold/nodeAi";
+import type { ThinkingLevel } from "@super-agent-tv/server/modelReasoning";
+import { useNodeModelSelection } from "@super-agent-tv/nodes-scaffold/nodeAi";
 import modelPopover from "@/components/modelPopover.vue";
 import workspacePicker from "@/pages/home/workspacePicker.vue";
 import { modelChoices } from "@/stores/settings";
@@ -46,7 +47,7 @@ const loading = ref(true);
 const loaded = ref(false);
 const saving = ref(false);
 const error = ref("");
-const headers = { "x-toonflow-workspace": "1" };
+const headers = { "x-super-agent-tv-workspace": "1" };
 const controller = new AbortController();
 onBeforeUnmount(() => controller.abort());
 onMounted(async () => {

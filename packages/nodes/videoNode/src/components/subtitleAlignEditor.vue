@@ -22,15 +22,16 @@
         </div>
       </template>
     </div>
-    <span v-if="error" role="alert">{{ error }}</span>
+    <span v-if="error" role="alert"><errorNotice :message="error" /></span>
   </div>
 </template>
 
 <script setup lang="ts">
+import errorNotice from "@super-agent-tv/node-shared/errorNotice";
 import { computed, ref, shallowRef, watch } from "vue";
 import { ElButton } from "element-plus";
-import { useNodeFiles } from "@toonflow/nodes-scaffold/runtime";
-import type { MediaToolAttachment } from "@toonflow/node-shared/mediaTools";
+import { useNodeFiles } from "@super-agent-tv/nodes-scaffold/runtime";
+import type { MediaToolAttachment } from "@super-agent-tv/node-shared/mediaTools";
 import { readSubtitleCues, timestamp } from "../videoSubtitleTiming";
 import videoPlayer from "./videoPlayer.vue";
 import subtitleCuePicker from "./subtitleCuePicker.vue";

@@ -1,6 +1,6 @@
 import { Router } from "express";
 import { z } from "zod";
-import { modelRoutingRevisionSchema } from "@toonflow/multi-tenant-models/config";
+import { modelRoutingRevisionSchema } from "@super-agent-tv/multi-tenant-models/config";
 import u from "@/utils";
 import { validateFields } from "@/lib/middleware";
 import { success } from "@/lib/responseFormat";

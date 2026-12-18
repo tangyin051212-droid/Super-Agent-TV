@@ -5,11 +5,9 @@
         <template #content>
           <section class="welcomeMessage" aria-label="开始新对话">
             <div class="welcomeHeader">
-              <span class="welcomeIcon" aria-hidden="true">
-                <img class="welcomeLogo" :src="brandLogoUrl" alt="" />
-              </span>
+              <robotMascot v-if="!canvasAgentScene" class="welcomeRobot" scene="wake" />
               <div>
-                <p class="welcomeLabel">你好，我是 Super-Agent-TV 助手</p>
+                <p class="welcomeLabel">你好，我是 KuKu</p>
                 <h3>从一个想法开始</h3>
               </div>
             </div>
@@ -38,7 +36,10 @@
           class="messageRow"
           :style="{ transform: `translateY(${row.start}px)` }"
           :class="{ userMessage: item.role === 'user', editingMessage: editingId === item.id }">
-          <chat-item :role="item.role" :variant="item.role === 'user' ? 'base' : 'text'" :textLoading="!!item.streaming && !compacting && !item.parts?.some(part => part.type === 'tool' || part.content)" animation="moving" @vue:updated="measureMessage($event.el?.parentElement ?? null)">
+          <chat-item :role="item.role" :variant="item.role === 'user' ? 'base' : 'text'" :textLoading="waitingForReply(item)" animation="moving" @vue:updated="measureMessage($event.el?.parentElement ?? null)">
+            <template v-if="!canvasAgentScene && active && waitingForReply(item)" #avatar>
+              <robotMascot class="workingRobot" scene="working" />
+            </template>
             <template #content>
               <div class="messageContent">
                 <div v-if="item.automation" class="automationLabel"><icon-calendar-clock :size="14" aria-hidden="true" /><span>自动化任务</span><bdi :title="item.automation.name">{{ item.automation.name }}</bdi></div>
@@ -62,7 +63,7 @@
                 </template>
                 <attachmentList v-if="item.attachments?.length" :attachments="item.attachments" :directory="directory" />
                 <div v-if="item.role === 'user'" class="messageText"><mentionContent :content="item.content" :mentions="item.mentions" :directory="directory" /></div>
-                <div v-if="item.error" class="messageError" role="alert">{{ item.error }}</div>
+                <div v-if="item.error" class="messageError" role="alert"><errorNotice :message="item.error" /></div>
               </div>
             </template>
           </chat-item>
@@ -89,13 +90,14 @@
 </template>
 
 <script setup lang="ts">
-import { computed, nextTick, onUpdated, ref, watch, type ComponentPublicInstance } from "vue";
+import errorNotice from "@super-agent-tv/node-shared/errorNotice";
+import { computed, inject, nextTick, onUpdated, ref, watch, type ComponentPublicInstance } from "vue";
 import { defaultRangeExtractor, observeElementRect, useVirtualizer } from "@tanstack/vue-virtual";
 import { IconArrowDown, IconArrowFork, IconArrowUpRight, IconAtom, IconCalendarClock, IconChevronDown, IconChevronRight, IconCopy, IconCornerDownRight, IconMovie, IconPencil, IconPhoto, IconTrash, IconUsersGroup, IconVector, IconX } from "@tabler/icons-vue";
-import { brandLogoUrl } from "@/lib/appearance";
-import browserPanel from "@toonflow/tool-browser/panel";
-import { isBrowserTool } from "@toonflow/tool-browser/client";
-import type { AgentToolCall } from "@toonflow/server/agent/types";
+import robotMascot, { canvasAgentSceneKey } from "@/components/robotMascot.vue";
+import browserPanel from "@super-agent-tv/tool-browser/panel";
+import { isBrowserTool } from "@super-agent-tv/tool-browser/client";
+import type { AgentToolCall } from "@super-agent-tv/server/agent/types";
 import chatItem from "@tdesign-vue-next/chat/es/chat-item";
 import chatReasoning from "@tdesign-vue-next/chat/es/chat-reasoning";
 import messageMarkdown from "@/components/messageMarkdown.vue";
@@ -109,6 +111,11 @@ import "@tdesign-vue-next/chat/es/style/index.css";
 
 const props = defineProps<{ messages: AgentMessage[]; directory?: string; active: boolean; disabled: boolean; locked: boolean; busy: boolean; remoteRunning: boolean; compacting: boolean; editingId?: string; deletingId?: string; branchingId?: string; voiceActive: boolean }>();
 const emit = defineEmits<{ fillPrompt: [prompt: string]; copy: [content: string]; edit: [message: AgentMessage]; branch: [message: AgentMessage]; delete: [message: AgentMessage]; cancelEdit: [] }>();
+const canvasAgentScene = inject(canvasAgentSceneKey, undefined);
+function waitingForReply(item: AgentMessage) {
+  return !!item.streaming && !props.compacting && !item.parts?.some(part => part.type === "tool" || part.content);
+}
+
 const browserMessages = computed(() => {
   const groups = new Map<string, { id: string; tools: AgentToolCall[] }>();
   const taskIds = new Map<string, string>();
@@ -272,27 +279,7 @@ const welcomeSuggestions = [
         align-items: center;
         gap: 12px;
 
-        .welcomeIcon {
-          display: grid;
-          place-items: center;
-          flex-shrink: 0;
-          width: 42px;
-          height: 42px;
-          border-radius: var(--ui-radius-large);
-          background: var(--el-color-primary-light-9);
-          color: var(--el-color-primary);
-
-          .welcomeLogo {
-            width: 28px;
-            height: 28px;
-            object-fit: contain;
-          }
-
-          html.warm & {
-            background: color-mix(in srgb, var(--ui-skill-color) 14%, #f5f3ee);
-            border: 1px solid color-mix(in srgb, var(--ui-skill-color) 28%, #d9d1c2);
-          }
-        }
+        .welcomeRobot { width: 64px; }
 
         .welcomeLabel { margin: 0 0 4px; font-size: 12px; color: var(--el-text-color-secondary); }
         h3 { margin: 0; font-size: 18px; font-weight: 600; line-height: 1.4; }
@@ -391,6 +378,14 @@ const welcomeSuggestions = [
 
     .t-chat__inner {
       margin-bottom: 0;
+
+      &:has(.workingRobot) {
+        align-items: center;
+
+        .t-chat__avatar { margin: 0 10px 0 0; padding: 0; cursor: default; }
+        .t-chat__avatar__box { padding: 0; }
+        .workingRobot { width: 52px; border-radius: 10px; overflow: hidden; }
+      }
 
       .t-chat__content {
         min-width: 0;

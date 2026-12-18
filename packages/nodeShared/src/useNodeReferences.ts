@@ -1,9 +1,9 @@
-import { computed, h, inject, nextTick, onScopeDispose, ref, render } from "vue";
+import { computed, h, inject, nextTick, onScopeDispose, provide, reactive, ref, render } from "vue";
 import { useNode, useVueFlow } from "@vue-flow/core";
 import { IconMusic } from "@tabler/icons-vue";
-import { isTypeCompatible, validateConnection, type NodeData } from "@toonflow/nodes-scaffold/connection";
-import { useNodeEvent } from "@toonflow/nodes-scaffold/nodeEvent";
-import { isNodeOutput, type NodeInputValue, type NodeMediaValue } from "@toonflow/nodes-scaffold/values";
+import { isTypeCompatible, validateConnection, type NodeData } from "@super-agent-tv/nodes-scaffold/connection";
+import { useNodeEvent } from "@super-agent-tv/nodes-scaffold/nodeEvent";
+import { isNodeOutput, type NodeInputValue, type NodeMediaValue } from "@super-agent-tv/nodes-scaffold/values";
 import type { MentionItem } from "x-sender";
 
 export type ReferenceMention = MentionItem & { value: string; label?: string; dataType?: string; previewable?: boolean };
@@ -22,6 +22,8 @@ render(h(IconMusic, { color: "#409eff" }), audioIconElement);
 const audioAvatar = `data:image/svg+xml,${encodeURIComponent(audioIconElement.innerHTML)}`;
 render(null, audioIconElement);
 
+const referencePreviewsKey = Symbol("nodeReferencePreviews");
+
 export function useNodeReferences(handleId = "in") {
   const { id, node } = useNode<NodeData & { referenceOrder?: Record<string, string[]> }>();
   const flow = useVueFlow();
@@ -30,7 +32,10 @@ export function useNodeReferences(handleId = "in") {
   let disposed = false;
   onScopeDispose(() => { disposed = true; });
   const inputValues = ref<NodeInputValue[]>([]);
-  const previews = ref(new Map<string, string>());
+  // 同一节点内的子组件（如参考图列表与提示词输入）共用预览地址，选择 @ 时才能显示缩略图。
+  const inheritedPreviews = inject<Map<string, string> | undefined>(referencePreviewsKey, undefined);
+  const previews = inheritedPreviews ?? reactive(new Map<string, string>());
+  if (!inheritedPreviews) provide(referencePreviewsKey, previews);
   const refList = computed({
     get() {
       const order = new Map(node.data.referenceOrder?.[handleId]?.map((key, index) => [key, index]));
@@ -40,21 +45,22 @@ export function useNodeReferences(handleId = "in") {
       node.data.referenceOrder = { ...node.data.referenceOrder, [handleId]: values.map(referenceKey) };
     },
   });
-  const referenceMentions = computed<ReferenceMention[]>(() => refList.value.flatMap((item, index) =>
-    typeof item.dataType === "string" && ["IMAGE", "VIDEO", "AUDIO", "STRING", "FILE"].includes(item.dataType)
-      ? [{
-          id: referenceKey(item),
-          label: findNode<NodeData>(item.source)?.data.label?.trim() || item.source,
-          dataType: item.dataType,
-          name: item.dataType === "AUDIO"
-            ? `参考 ${index + 1}：${findNode<NodeData>(item.source)?.data.label?.trim() || item.value?.url.split(/[\\/]/).pop() || "音频"}`
-            : `参考 ${index + 1}`,
-          value: `{{ref ${index + 1}}}`,
-          avatar: item.dataType === "AUDIO" ? audioAvatar : previews.value.get(referenceKey(item)) || undefined,
-          previewable: item.dataType === "IMAGE" || item.dataType === "VIDEO",
-        }]
-      : []
-  ));
+  const referenceMentions = computed<ReferenceMention[]>(() => refList.value.flatMap((item, index) => {
+    if (typeof item.dataType !== "string" || !["IMAGE", "VIDEO", "AUDIO", "STRING", "FILE"].includes(item.dataType)) return [];
+    const sourceLabel = findNode<NodeData>(item.source)?.data.label?.trim() || "";
+    const name = `参考 ${index + 1}`;
+    return [{
+      id: referenceKey(item),
+      label: sourceLabel ? `${name} · ${sourceLabel}` : name,
+      dataType: item.dataType,
+      name: item.dataType === "AUDIO"
+        ? `${name}：${sourceLabel || item.value?.url.split(/[\\/]/).pop() || "音频"}`
+        : name,
+      value: `{{ref ${index + 1}}}`,
+      avatar: item.dataType === "AUDIO" ? audioAvatar : previews.get(referenceKey(item)) || undefined,
+      previewable: item.dataType === "IMAGE" || item.dataType === "VIDEO",
+    }];
+  }));
   const materialMentions = computed<MaterialMention[]>(() => {
     const connected = new Set(flow.getEdges.value.filter(edge => edge.target === id && edge.targetHandle === handleId).map(edge => edge.source));
     const targetHandle = node.data.handles?.find(handle => handle.type === "target" && handle.id === handleId);
@@ -105,13 +111,13 @@ export function useNodeReferences(handleId = "in") {
   useNodeEvent().on(`input:${handleId}`, (values) => {
     inputValues.value = values;
     const ids = new Set(values.filter(item => item.dataType === "IMAGE" || item.dataType === "VIDEO").map(referenceKey));
-    for (const key of previews.value.keys()) {
-      if (!ids.has(key)) previews.value.delete(key);
+    for (const key of previews.keys()) {
+      if (!ids.has(key)) previews.delete(key);
     }
   });
 
   function setReferencePreview(item: NodeInputValue, url: string) {
-    previews.value.set(referenceKey(item), url);
+    previews.set(referenceKey(item), url);
   }
 
   function removeReference(item: NodeInputValue) {

@@ -22,7 +22,7 @@
         <agentViews v-if="message.views?.length" :views="message.views" />
         <p v-for="warning in message.warnings ?? []" :key="warning" class="messageWarning" role="status">{{ warning }}</p>
         <span v-if="message.streaming" class="replyPending" role="status">{{ message.statusText || "正在处理…" }}</span>
-        <div v-if="message.error" class="messageError" role="alert">{{ message.error }}</div>
+        <div v-if="message.error" class="messageError" role="alert"><errorNotice :message="message.error" /></div>
       </div>
     </template>
     <div v-if="!message.streaming" class="messageActions" :class="{ userMessage: message.role === 'user' }">
@@ -44,6 +44,7 @@
 </template>
 
 <script setup lang="ts">
+import errorNotice from "@super-agent-tv/node-shared/errorNotice";
 import { computed, onBeforeUnmount, ref } from "vue";
 import { ElButton } from "element-plus";
 import { IconArrowFork, IconCheck, IconCopy, IconCornerDownRight, IconFileText, IconPencil, IconTrash, IconX } from "@tabler/icons-vue";

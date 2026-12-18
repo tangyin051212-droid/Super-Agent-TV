@@ -478,7 +478,7 @@ function startLayerDrag(event: DragEvent, item: BoardLayer) {
   if (!item.image || !event.dataTransfer || sending.value) return;
   draggingLayer.value = item.id;
   event.dataTransfer.effectAllowed = "move";
-  event.dataTransfer.setData("application/x-toonflow-free-board-layer", item.id);
+  event.dataTransfer.setData("application/x-super-agent-tv-free-board-layer", item.id);
 }
 function clearLayerDrag() {
   draggingLayer.value = undefined;

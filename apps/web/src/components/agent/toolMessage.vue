@@ -1,7 +1,7 @@
 <template>
   <!-- 工具组件未声明 copy 事件时，@copy 会落到根元素的原生复制事件上，只转发字符串。 -->
   <component v-if="renderer" :is="renderer" :tool="tool" :directory="directory" :toolSessionId="toolSessionId" @copy="typeof $event === 'string' && emit('copy', $event)" />
-  <el-text v-if="rendererError" type="danger">工具界面加载失败，请停止后重试：{{ rendererError }}</el-text>
+  <el-text v-if="rendererError" type="danger">工具界面加载失败，请停止后重试：<errorNotice :message="rendererError" /></el-text>
   <chat-reasoning v-model:collapsed="collapsed" class="messageReasoning toolCall" expandIconPlacement="left">
     <template #expandIcon><component :is="collapsed ? IconChevronRight : IconChevronDown" :size="14" aria-hidden="true" /></template>
     <template #header>
@@ -28,11 +28,12 @@
 </template>
 
 <script setup lang="ts">
+import errorNotice from "@super-agent-tv/node-shared/errorNotice";
 import { computed, onErrorCaptured, ref, shallowRef, watch, type Component } from "vue";
-import { getCachedToolComponent, loadToolComponent } from "@toonflow/tools-scaffold/client";
+import { getCachedToolComponent, loadToolComponent } from "@super-agent-tv/tools-scaffold/client";
 import { IconChevronDown, IconChevronRight, IconCopy, IconTool } from "@tabler/icons-vue";
 import chatReasoning from "@tdesign-vue-next/chat/es/chat-reasoning";
-import type { AgentToolCall } from "@toonflow/server/agent/types";
+import type { AgentToolCall } from "@super-agent-tv/server/agent/types";
 import messageMarkdown from "@/components/messageMarkdown.vue";
 import marketInstallApproval from "./marketInstallApproval.vue";
 

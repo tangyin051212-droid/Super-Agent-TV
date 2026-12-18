@@ -3,9 +3,9 @@
   "configVersion": 1,
   "workspaces": {
     "": {
-      "name": "toonflow",
+      "name": "super-agent-tv",
       "devDependencies": {
-        "@toonflow/file": "workspace:*",
+        "@super-agent-tv/file": "workspace:*",
         "@types/bun": "^1.4.5",
         "@types/postcss-pxtorem": "^6.1.0",
         "postcss": "^8.5.28",
@@ -14,12 +14,12 @@
       },
     },
     "apps/desktop": {
-      "name": "@toonflow/desktop",
+      "name": "@super-agent-tv/desktop",
       "dependencies": {
-        "@toonflow/file": "workspace:*",
-        "@toonflow/i18n": "workspace:*",
-        "@toonflow/server": "workspace:*",
-        "@toonflow/startup": "workspace:*",
+        "@super-agent-tv/file": "workspace:*",
+        "@super-agent-tv/i18n": "workspace:*",
+        "@super-agent-tv/server": "workspace:*",
+        "@super-agent-tv/startup": "workspace:*",
         "express": "^5.2.1",
       },
       "devDependencies": {
@@ -28,11 +28,11 @@
       },
     },
     "apps/mobile": {
-      "name": "@toonflow/mobile",
+      "name": "@super-agent-tv/mobile",
       "dependencies": {
-        "@toonflow/file": "workspace:*",
-        "@toonflow/server": "workspace:*",
-        "@toonflow/web": "workspace:*",
+        "@super-agent-tv/file": "workspace:*",
+        "@super-agent-tv/server": "workspace:*",
+        "@super-agent-tv/web": "workspace:*",
         "express": "^5.2.1",
       },
       "devDependencies": {
@@ -40,7 +40,7 @@
       },
     },
     "apps/server": {
-      "name": "@toonflow/server",
+      "name": "@super-agent-tv/server",
       "dependencies": {
         "@babel/parser": "^7.29.8",
         "@breezystack/lamejs": "^1.2.7",
@@ -49,28 +49,28 @@
         "@firecrawl/anydoc": "0.2.4",
         "@firecrawl/anydoc-wasm": "0.2.4",
         "@silvia-odwyer/photon-node": "0.3.4",
-        "@toonflow/asset-paths": "workspace:*",
-        "@toonflow/ffmpeg": "workspace:*",
-        "@toonflow/file": "workspace:*",
-        "@toonflow/i18n": "workspace:*",
-        "@toonflow/mcp": "workspace:*",
-        "@toonflow/multi-tenant-auth": "workspace:*",
-        "@toonflow/multi-tenant-billing": "workspace:*",
-        "@toonflow/multi-tenant-gateway": "workspace:*",
-        "@toonflow/multi-tenant-models": "workspace:*",
-        "@toonflow/multi-tenant-source-mapping": "workspace:*",
-        "@toonflow/node-audio": "workspace:*",
-        "@toonflow/node-image": "workspace:*",
-        "@toonflow/node-shared": "workspace:*",
-        "@toonflow/node-video": "workspace:*",
-        "@toonflow/plugin-server": "workspace:*",
-        "@toonflow/providers": "workspace:*",
-        "@toonflow/teams-scaffold": "workspace:*",
-        "@toonflow/tool-asset-operator": "workspace:*",
-        "@toonflow/tool-browser": "workspace:*",
-        "@toonflow/tool-canvas": "workspace:*",
-        "@toonflow/tool-sandbox": "workspace:*",
-        "@toonflow/tools-scaffold": "workspace:*",
+        "@super-agent-tv/asset-paths": "workspace:*",
+        "@super-agent-tv/ffmpeg": "workspace:*",
+        "@super-agent-tv/file": "workspace:*",
+        "@super-agent-tv/i18n": "workspace:*",
+        "@super-agent-tv/mcp": "workspace:*",
+        "@super-agent-tv/multi-tenant-auth": "workspace:*",
+        "@super-agent-tv/multi-tenant-billing": "workspace:*",
+        "@super-agent-tv/multi-tenant-gateway": "workspace:*",
+        "@super-agent-tv/multi-tenant-models": "workspace:*",
+        "@super-agent-tv/multi-tenant-source-mapping": "workspace:*",
+        "@super-agent-tv/node-audio": "workspace:*",
+        "@super-agent-tv/node-image": "workspace:*",
+        "@super-agent-tv/node-shared": "workspace:*",
+        "@super-agent-tv/node-video": "workspace:*",
+        "@super-agent-tv/plugin-server": "workspace:*",
+        "@super-agent-tv/providers": "workspace:*",
+        "@super-agent-tv/teams-scaffold": "workspace:*",
+        "@super-agent-tv/tool-asset-operator": "workspace:*",
+        "@super-agent-tv/tool-browser": "workspace:*",
+        "@super-agent-tv/tool-canvas": "workspace:*",
+        "@super-agent-tv/tool-sandbox": "workspace:*",
+        "@super-agent-tv/tools-scaffold": "workspace:*",
         "conf": "^15.1.0",
         "cors": "^2.8.6",
         "express": "^5.2.1",
@@ -88,9 +88,9 @@
       },
     },
     "apps/updateServer": {
-      "name": "@toonflow/updateServer",
+      "name": "@super-agent-tv/updateServer",
       "dependencies": {
-        "@toonflow/file": "workspace:*",
+        "@super-agent-tv/file": "workspace:*",
         "express": "^5.2.1",
       },
       "devDependencies": {
@@ -100,13 +100,35 @@
       },
     },
     "apps/web": {
-      "name": "@toonflow/web",
+      "name": "@super-agent-tv/web",
       "dependencies": {
         "@dagrejs/dagre": "^3.1.1",
         "@earendil-works/pi-agent-core": "0.85.1",
         "@earendil-works/pi-ai": "0.85.1",
         "@form-create/element-ui": "^3",
         "@markmend/ast": "1.1.0",
+        "@super-agent-tv/asr": "workspace:*",
+        "@super-agent-tv/asset-paths": "workspace:*",
+        "@super-agent-tv/assets": "workspace:*",
+        "@super-agent-tv/ext-md": "workspace:*",
+        "@super-agent-tv/ext-scaffold": "workspace:*",
+        "@super-agent-tv/i18n": "workspace:*",
+        "@super-agent-tv/model-icons": "workspace:*",
+        "@super-agent-tv/multi-tenant-admin-web": "workspace:*",
+        "@super-agent-tv/multi-tenant-user-web": "workspace:*",
+        "@super-agent-tv/node-image": "workspace:*",
+        "@super-agent-tv/node-shared": "workspace:*",
+        "@super-agent-tv/node-text": "workspace:*",
+        "@super-agent-tv/node-truman-map": "workspace:*",
+        "@super-agent-tv/node-video": "workspace:*",
+        "@super-agent-tv/nodes-scaffold": "workspace:*",
+        "@super-agent-tv/plugin-server": "workspace:*",
+        "@super-agent-tv/provider-web": "workspace:*",
+        "@super-agent-tv/providers": "workspace:*",
+        "@super-agent-tv/server": "workspace:*",
+        "@super-agent-tv/tool-browser": "workspace:*",
+        "@super-agent-tv/tool-canvas": "workspace:*",
+        "@super-agent-tv/tools-scaffold": "workspace:*",
         "@tabler/icons-vue": "^3.46.0",
         "@tanstack/vue-virtual": "3.13.39",
         "@tdesign-vue-next/chat": "^0.7.0",
@@ -123,28 +145,6 @@
         "@tiptap/pm": "3.31.3",
         "@tiptap/starter-kit": "3.31.3",
         "@tiptap/vue-3": "3.31.3",
-        "@toonflow/asr": "workspace:*",
-        "@toonflow/asset-paths": "workspace:*",
-        "@toonflow/assets": "workspace:*",
-        "@toonflow/ext-md": "workspace:*",
-        "@toonflow/ext-scaffold": "workspace:*",
-        "@toonflow/i18n": "workspace:*",
-        "@toonflow/model-icons": "workspace:*",
-        "@toonflow/multi-tenant-admin-web": "workspace:*",
-        "@toonflow/multi-tenant-user-web": "workspace:*",
-        "@toonflow/node-image": "workspace:*",
-        "@toonflow/node-shared": "workspace:*",
-        "@toonflow/node-text": "workspace:*",
-        "@toonflow/node-truman-map": "workspace:*",
-        "@toonflow/node-video": "workspace:*",
-        "@toonflow/nodes-scaffold": "workspace:*",
-        "@toonflow/plugin-server": "workspace:*",
-        "@toonflow/provider-web": "workspace:*",
-        "@toonflow/providers": "workspace:*",
-        "@toonflow/server": "workspace:*",
-        "@toonflow/tool-browser": "workspace:*",
-        "@toonflow/tool-canvas": "workspace:*",
-        "@toonflow/tools-scaffold": "workspace:*",
         "@vue-flow/background": "^1.3.2",
         "@vue-flow/core": "^1.48.2",
         "@vue-flow/minimap": "^1.5.4",
@@ -184,22 +184,22 @@
       },
     },
     "packages/asr": {
-      "name": "@toonflow/asr",
+      "name": "@super-agent-tv/asr",
       "version": "0.0.0",
     },
     "packages/assetPaths": {
-      "name": "@toonflow/asset-paths",
+      "name": "@super-agent-tv/asset-paths",
       "version": "0.0.0",
     },
     "packages/assets": {
-      "name": "@toonflow/assets",
+      "name": "@super-agent-tv/assets",
       "version": "0.0.0",
     },
     "packages/ext/canvasNode": {
-      "name": "@toonflow/ext-canvas-node",
+      "name": "@super-agent-tv/ext-canvas-node",
       "version": "1.0.0",
       "dependencies": {
-        "@toonflow/ext-scaffold": "workspace:*",
+        "@super-agent-tv/ext-scaffold": "workspace:*",
       },
       "devDependencies": {
         "typescript": "~6.0.3",
@@ -211,13 +211,13 @@
       },
     },
     "packages/ext/image": {
-      "name": "@toonflow/ext-image",
+      "name": "@super-agent-tv/ext-image",
       "version": "0.1.0",
       "dependencies": {
-        "@toonflow/ext-scaffold": "workspace:*",
+        "@super-agent-tv/ext-scaffold": "workspace:*",
       },
       "devDependencies": {
-        "@toonflow/node-shared": "workspace:*",
+        "@super-agent-tv/node-shared": "workspace:*",
         "typescript": "~6.0.3",
         "vite": "^8.2.2",
         "vue-tsc": "^3.3.11",
@@ -228,12 +228,12 @@
       },
     },
     "packages/ext/md": {
-      "name": "@toonflow/ext-md",
+      "name": "@super-agent-tv/ext-md",
       "version": "0.1.0",
       "dependencies": {
+        "@super-agent-tv/ext-scaffold": "workspace:*",
+        "@super-agent-tv/i18n": "workspace:*",
         "@tabler/icons-vue": "^3.46.0",
-        "@toonflow/ext-scaffold": "workspace:*",
-        "@toonflow/i18n": "workspace:*",
       },
       "devDependencies": {
         "sass": "^1.104.0",
@@ -262,13 +262,13 @@
       },
     },
     "packages/ext/media": {
-      "name": "@toonflow/ext-media",
+      "name": "@super-agent-tv/ext-media",
       "version": "0.1.0",
       "dependencies": {
-        "@toonflow/ext-scaffold": "workspace:*",
+        "@super-agent-tv/ext-scaffold": "workspace:*",
       },
       "devDependencies": {
-        "@toonflow/node-shared": "workspace:*",
+        "@super-agent-tv/node-shared": "workspace:*",
         "typescript": "~6.0.3",
         "vite": "^8.2.2",
         "vue-tsc": "^3.3.11",
@@ -279,10 +279,10 @@
       },
     },
     "packages/ext/txt": {
-      "name": "@toonflow/ext-txt",
+      "name": "@super-agent-tv/ext-txt",
       "version": "0.1.0",
       "dependencies": {
-        "@toonflow/ext-scaffold": "workspace:*",
+        "@super-agent-tv/ext-scaffold": "workspace:*",
       },
       "devDependencies": {
         "typescript": "~6.0.3",
@@ -295,11 +295,11 @@
       },
     },
     "packages/extScaffold": {
-      "name": "@toonflow/ext-scaffold",
+      "name": "@super-agent-tv/ext-scaffold",
       "version": "0.0.0",
       "dependencies": {
-        "@toonflow/file": "workspace:*",
-        "@toonflow/plugin-server": "workspace:*",
+        "@super-agent-tv/file": "workspace:*",
+        "@super-agent-tv/plugin-server": "workspace:*",
         "@vitejs/plugin-vue": "^6.0.8",
         "vite": "^8.2.2",
         "zod": "^4.6.2",
@@ -314,17 +314,17 @@
       },
     },
     "packages/ffmpeg": {
-      "name": "@toonflow/ffmpeg",
+      "name": "@super-agent-tv/ffmpeg",
       "version": "0.0.0",
       "dependencies": {
         "@renmu/fluent-ffmpeg": "2.3.3",
-        "@toonflow/file": "workspace:*",
-        "@toonflow/i18n": "workspace:*",
+        "@super-agent-tv/file": "workspace:*",
+        "@super-agent-tv/i18n": "workspace:*",
         "eventsource-parser": "3.1.1",
       },
     },
     "packages/file": {
-      "name": "@toonflow/file",
+      "name": "@super-agent-tv/file",
       "version": "0.0.0",
       "dependencies": {
         "async-mutex": "0.5.0",
@@ -332,7 +332,7 @@
       },
     },
     "packages/i18n": {
-      "name": "@toonflow/i18n",
+      "name": "@super-agent-tv/i18n",
       "version": "0.0.0",
       "dependencies": {
         "intl-messageformat": "^10.7.16",
@@ -340,7 +340,7 @@
       "devDependencies": {
         "@babel/parser": "^7.29.8",
         "@babel/types": "^7.29.8",
-        "@toonflow/file": "workspace:*",
+        "@super-agent-tv/file": "workspace:*",
         "@vue/compiler-dom": "^3.5.42",
         "@vue/compiler-sfc": "^3.5.42",
         "magic-string": "^0.30.21",
@@ -352,18 +352,18 @@
       },
     },
     "packages/mcp": {
-      "name": "@toonflow/mcp",
+      "name": "@super-agent-tv/mcp",
       "version": "0.0.0",
       "bin": {
-        "toonflow-mcp": "./src/stdio.ts",
+        "super-agent-tv-mcp": "./src/stdio.ts",
       },
       "dependencies": {
         "@modelcontextprotocol/client": "^2.0.0",
         "@modelcontextprotocol/core": "^2.0.0",
         "@modelcontextprotocol/node": "^2.0.0",
         "@modelcontextprotocol/server": "^2.0.0",
-        "@toonflow/file": "workspace:*",
-        "@toonflow/i18n": "workspace:*",
+        "@super-agent-tv/file": "workspace:*",
+        "@super-agent-tv/i18n": "workspace:*",
         "zod": "^4.6.2",
       },
       "devDependencies": {
@@ -374,7 +374,7 @@
       },
     },
     "packages/modelIcons": {
-      "name": "@toonflow/model-icons",
+      "name": "@super-agent-tv/model-icons",
       "version": "0.0.0",
       "dependencies": {
         "@lobehub/icons-static-svg": "^1.106.0",
@@ -384,14 +384,14 @@
       },
     },
     "packages/multiTenant/adminWeb": {
-      "name": "@toonflow/multi-tenant-admin-web",
+      "name": "@super-agent-tv/multi-tenant-admin-web",
       "version": "0.0.0",
       "dependencies": {
-        "@toonflow/i18n": "workspace:*",
-        "@toonflow/multi-tenant-billing": "workspace:*",
-        "@toonflow/multi-tenant-models": "workspace:*",
-        "@toonflow/multi-tenant-source-mapping": "workspace:*",
-        "@toonflow/provider-web": "workspace:*",
+        "@super-agent-tv/i18n": "workspace:*",
+        "@super-agent-tv/multi-tenant-billing": "workspace:*",
+        "@super-agent-tv/multi-tenant-models": "workspace:*",
+        "@super-agent-tv/multi-tenant-source-mapping": "workspace:*",
+        "@super-agent-tv/provider-web": "workspace:*",
       },
       "devDependencies": {
         "typescript": "~6.0.3",
@@ -405,64 +405,64 @@
       },
     },
     "packages/multiTenant/auth": {
-      "name": "@toonflow/multi-tenant-auth",
+      "name": "@super-agent-tv/multi-tenant-auth",
       "version": "0.0.0",
       "dependencies": {
-        "@toonflow/multi-tenant-db": "workspace:*",
+        "@super-agent-tv/multi-tenant-db": "workspace:*",
         "zod": "^4.6.2",
       },
     },
     "packages/multiTenant/billing": {
-      "name": "@toonflow/multi-tenant-billing",
+      "name": "@super-agent-tv/multi-tenant-billing",
       "version": "0.0.0",
       "dependencies": {
-        "@toonflow/multi-tenant-db": "workspace:*",
-        "@toonflow/multi-tenant-models": "workspace:*",
+        "@super-agent-tv/multi-tenant-db": "workspace:*",
+        "@super-agent-tv/multi-tenant-models": "workspace:*",
         "zod": "^4.6.2",
       },
     },
     "packages/multiTenant/db": {
-      "name": "@toonflow/multi-tenant-db",
+      "name": "@super-agent-tv/multi-tenant-db",
       "version": "0.0.0",
       "dependencies": {
-        "@toonflow/file": "workspace:*",
+        "@super-agent-tv/file": "workspace:*",
         "drizzle-orm": "^0.45.4",
         "mysql2": "^3.24.6",
         "zod": "^4.6.2",
       },
     },
     "packages/multiTenant/gateway": {
-      "name": "@toonflow/multi-tenant-gateway",
+      "name": "@super-agent-tv/multi-tenant-gateway",
       "version": "0.0.0",
       "dependencies": {
-        "@toonflow/multi-tenant-billing": "workspace:*",
-        "@toonflow/multi-tenant-models": "workspace:*",
+        "@super-agent-tv/multi-tenant-billing": "workspace:*",
+        "@super-agent-tv/multi-tenant-models": "workspace:*",
         "zod": "^4.6.2",
       },
     },
     "packages/multiTenant/models": {
-      "name": "@toonflow/multi-tenant-models",
+      "name": "@super-agent-tv/multi-tenant-models",
       "version": "0.0.0",
       "dependencies": {
-        "@toonflow/file": "workspace:*",
-        "@toonflow/multi-tenant-db": "workspace:*",
+        "@super-agent-tv/file": "workspace:*",
+        "@super-agent-tv/multi-tenant-db": "workspace:*",
         "zod": "^4.6.2",
       },
     },
     "packages/multiTenant/sourceMapping": {
-      "name": "@toonflow/multi-tenant-source-mapping",
+      "name": "@super-agent-tv/multi-tenant-source-mapping",
       "version": "0.0.0",
       "dependencies": {
-        "@toonflow/multi-tenant-db": "workspace:*",
+        "@super-agent-tv/multi-tenant-db": "workspace:*",
         "zod": "^4.6.2",
       },
     },
     "packages/multiTenant/userWeb": {
-      "name": "@toonflow/multi-tenant-user-web",
+      "name": "@super-agent-tv/multi-tenant-user-web",
       "version": "0.0.0",
       "dependencies": {
-        "@toonflow/i18n": "workspace:*",
-        "@toonflow/multi-tenant-billing": "workspace:*",
+        "@super-agent-tv/i18n": "workspace:*",
+        "@super-agent-tv/multi-tenant-billing": "workspace:*",
       },
       "devDependencies": {
         "typescript": "~6.0.3",
@@ -474,18 +474,18 @@
       },
     },
     "packages/nodeScaffold": {
-      "name": "@toonflow/nodes-scaffold",
+      "name": "@super-agent-tv/nodes-scaffold",
       "version": "0.0.0",
       "dependencies": {
         "@earendil-works/pi-agent-core": "0.85.1",
         "@earendil-works/pi-ai": "0.85.1",
+        "@super-agent-tv/asr": "workspace:*",
+        "@super-agent-tv/asset-paths": "workspace:*",
+        "@super-agent-tv/ffmpeg": "workspace:*",
+        "@super-agent-tv/file": "workspace:*",
+        "@super-agent-tv/i18n": "workspace:*",
+        "@super-agent-tv/plugin-server": "workspace:*",
         "@tabler/icons-vue": "^3.46.0",
-        "@toonflow/asr": "workspace:*",
-        "@toonflow/asset-paths": "workspace:*",
-        "@toonflow/ffmpeg": "workspace:*",
-        "@toonflow/file": "workspace:*",
-        "@toonflow/i18n": "workspace:*",
-        "@toonflow/plugin-server": "workspace:*",
         "@vitejs/plugin-vue": "^6.0.8",
         "eventsource-parser": "3.1.1",
         "vite": "^8.2.2",
@@ -493,7 +493,7 @@
       },
       "devDependencies": {
         "@form-create/element-ui": "^3",
-        "@toonflow/tools-scaffold": "workspace:*",
+        "@super-agent-tv/tools-scaffold": "workspace:*",
         "typescript": "~6.0.3",
         "vue-tsc": "^3.3.11",
       },
@@ -504,20 +504,20 @@
       },
     },
     "packages/nodeShared": {
-      "name": "@toonflow/node-shared",
+      "name": "@super-agent-tv/node-shared",
       "version": "0.0.0",
       "dependencies": {
         "@form-create/element-ui": "^3",
+        "@super-agent-tv/i18n": "workspace:*",
+        "@super-agent-tv/model-icons": "workspace:*",
+        "@super-agent-tv/providers": "workspace:*",
         "@tabler/icons-vue": "^3.46.0",
-        "@toonflow/i18n": "workspace:*",
-        "@toonflow/model-icons": "workspace:*",
-        "@toonflow/providers": "workspace:*",
         "eventsource-parser": "3.1.1",
         "vue-draggable-plus": "^0.6.1",
         "x-sender": "1.4.6",
       },
       "devDependencies": {
-        "@toonflow/nodes-scaffold": "workspace:*",
+        "@super-agent-tv/nodes-scaffold": "workspace:*",
         "typescript": "~6.0.3",
         "vite": "^8.2.2",
         "vue-tsc": "^3.3.11",
@@ -529,15 +529,15 @@
       },
     },
     "packages/nodes/audioGenerationNode": {
-      "name": "@toonflow/node-audio-generation",
+      "name": "@super-agent-tv/node-audio-generation",
       "version": "2.0.0",
       "dependencies": {
         "@tabler/icons-vue": "^3.46.0",
       },
       "devDependencies": {
-        "@toonflow/node-audio": "workspace:*",
-        "@toonflow/node-shared": "workspace:*",
-        "@toonflow/nodes-scaffold": "workspace:*",
+        "@super-agent-tv/node-audio": "workspace:*",
+        "@super-agent-tv/node-shared": "workspace:*",
+        "@super-agent-tv/nodes-scaffold": "workspace:*",
         "typescript": "~6.0.3",
         "vite": "^8.2.2",
         "vue-tsc": "^3.3.11",
@@ -549,19 +549,19 @@
       },
     },
     "packages/nodes/audioNode": {
-      "name": "@toonflow/node-audio",
+      "name": "@super-agent-tv/node-audio",
       "version": "2.0.0",
       "dependencies": {
+        "@super-agent-tv/node-shared": "workspace:*",
+        "@super-agent-tv/plugin-server": "workspace:*",
         "@tabler/icons-vue": "^3.46.0",
-        "@toonflow/node-shared": "workspace:*",
-        "@toonflow/plugin-server": "workspace:*",
         "demucs-web": "1.0.2",
       },
       "devDependencies": {
-        "@toonflow/ffmpeg": "workspace:*",
-        "@toonflow/i18n": "workspace:*",
-        "@toonflow/node-video": "workspace:*",
-        "@toonflow/nodes-scaffold": "workspace:*",
+        "@super-agent-tv/ffmpeg": "workspace:*",
+        "@super-agent-tv/i18n": "workspace:*",
+        "@super-agent-tv/node-video": "workspace:*",
+        "@super-agent-tv/nodes-scaffold": "workspace:*",
         "typescript": "~6.0.3",
         "vite": "^8.2.2",
         "vue-tsc": "^3.3.11",
@@ -573,15 +573,15 @@
       },
     },
     "packages/nodes/frameAnalysisNode": {
-      "name": "@toonflow/node-frame-analysis",
+      "name": "@super-agent-tv/node-frame-analysis",
       "version": "1.3.0",
       "dependencies": {
         "@tabler/icons-vue": "^3.46.0",
       },
       "devDependencies": {
-        "@toonflow/node-shared": "workspace:*",
-        "@toonflow/node-video": "workspace:*",
-        "@toonflow/nodes-scaffold": "workspace:*",
+        "@super-agent-tv/node-shared": "workspace:*",
+        "@super-agent-tv/node-video": "workspace:*",
+        "@super-agent-tv/nodes-scaffold": "workspace:*",
         "sass": "1.104.0",
         "typescript": "~6.0.3",
         "vite": "^8.2.2",
@@ -594,14 +594,14 @@
       },
     },
     "packages/nodes/freeCanvasNode": {
-      "name": "@toonflow/node-freeCanvas",
+      "name": "@super-agent-tv/node-freeCanvas",
       "version": "2.0.0",
       "dependencies": {
         "@tabler/icons-vue": "^3.46.0",
       },
       "devDependencies": {
-        "@toonflow/node-shared": "workspace:*",
-        "@toonflow/nodes-scaffold": "workspace:*",
+        "@super-agent-tv/node-shared": "workspace:*",
+        "@super-agent-tv/nodes-scaffold": "workspace:*",
         "typescript": "~6.0.3",
         "vite": "^8.2.2",
         "vue-tsc": "^3.3.11",
@@ -613,15 +613,15 @@
       },
     },
     "packages/nodes/imageGenerationNode": {
-      "name": "@toonflow/node-image-generation",
+      "name": "@super-agent-tv/node-image-generation",
       "version": "2.0.0",
       "dependencies": {
         "@tabler/icons-vue": "^3.46.0",
       },
       "devDependencies": {
-        "@toonflow/node-image": "workspace:*",
-        "@toonflow/node-shared": "workspace:*",
-        "@toonflow/nodes-scaffold": "workspace:*",
+        "@super-agent-tv/node-image": "workspace:*",
+        "@super-agent-tv/node-shared": "workspace:*",
+        "@super-agent-tv/nodes-scaffold": "workspace:*",
         "typescript": "~6.0.3",
         "vite": "^8.2.2",
         "vue-tsc": "^3.3.11",
@@ -633,17 +633,17 @@
       },
     },
     "packages/nodes/imageNode": {
-      "name": "@toonflow/node-image",
+      "name": "@super-agent-tv/node-image",
       "version": "2.0.0",
       "dependencies": {
+        "@super-agent-tv/plugin-server": "workspace:*",
         "@tabler/icons-vue": "^3.46.0",
-        "@toonflow/plugin-server": "workspace:*",
         "three": "0.184.0",
       },
       "devDependencies": {
-        "@toonflow/i18n": "workspace:*",
-        "@toonflow/node-shared": "workspace:*",
-        "@toonflow/nodes-scaffold": "workspace:*",
+        "@super-agent-tv/i18n": "workspace:*",
+        "@super-agent-tv/node-shared": "workspace:*",
+        "@super-agent-tv/nodes-scaffold": "workspace:*",
         "@types/three": "0.184.0",
         "typescript": "~6.0.3",
         "vite": "^8.2.2",
@@ -656,15 +656,15 @@
       },
     },
     "packages/nodes/oldPhotoRestoreNode": {
-      "name": "@toonflow/node-old-photo-restore",
+      "name": "@super-agent-tv/node-old-photo-restore",
       "version": "2.0.0",
       "dependencies": {
         "@tabler/icons-vue": "^3.46.0",
       },
       "devDependencies": {
-        "@toonflow/node-shared": "workspace:*",
-        "@toonflow/nodes-scaffold": "workspace:*",
-        "@toonflow/providers": "workspace:*",
+        "@super-agent-tv/node-shared": "workspace:*",
+        "@super-agent-tv/nodes-scaffold": "workspace:*",
+        "@super-agent-tv/providers": "workspace:*",
         "typescript": "~6.0.3",
         "vite": "^8.2.2",
         "vue-tsc": "^3.3.11",
@@ -676,14 +676,14 @@
       },
     },
     "packages/nodes/seedvr2ImageUpscaleNode": {
-      "name": "@toonflow/node-seedvr2-image-upscale",
+      "name": "@super-agent-tv/node-seedvr2-image-upscale",
       "version": "1.0.0",
       "dependencies": {
         "@tabler/icons-vue": "^3.46.0",
       },
       "devDependencies": {
-        "@toonflow/node-shared": "workspace:*",
-        "@toonflow/nodes-scaffold": "workspace:*",
+        "@super-agent-tv/node-shared": "workspace:*",
+        "@super-agent-tv/nodes-scaffold": "workspace:*",
         "typescript": "~6.0.3",
         "vite": "^8.2.2",
         "vue-tsc": "^3.3.11",
@@ -695,16 +695,16 @@
       },
     },
     "packages/nodes/seedvr2VideoUpscaleNode": {
-      "name": "@toonflow/node-seedvr2-video-upscale",
+      "name": "@super-agent-tv/node-seedvr2-video-upscale",
       "version": "2.0.0",
       "dependencies": {
         "@tabler/icons-vue": "^3.46.0",
       },
       "devDependencies": {
-        "@toonflow/node-shared": "workspace:*",
-        "@toonflow/node-video": "workspace:*",
-        "@toonflow/nodes-scaffold": "workspace:*",
-        "@toonflow/providers": "workspace:*",
+        "@super-agent-tv/node-shared": "workspace:*",
+        "@super-agent-tv/node-video": "workspace:*",
+        "@super-agent-tv/nodes-scaffold": "workspace:*",
+        "@super-agent-tv/providers": "workspace:*",
         "typescript": "~6.0.3",
         "vite": "^8.2.2",
         "vue-tsc": "^3.3.11",
@@ -716,15 +716,15 @@
       },
     },
     "packages/nodes/textNode": {
-      "name": "@toonflow/node-text",
+      "name": "@super-agent-tv/node-text",
       "version": "2.0.0",
       "dependencies": {
+        "@super-agent-tv/asset-paths": "workspace:*",
         "@tabler/icons-vue": "^3.46.0",
-        "@toonflow/asset-paths": "workspace:*",
       },
       "devDependencies": {
-        "@toonflow/node-shared": "workspace:*",
-        "@toonflow/nodes-scaffold": "workspace:*",
+        "@super-agent-tv/node-shared": "workspace:*",
+        "@super-agent-tv/nodes-scaffold": "workspace:*",
         "typescript": "~6.0.3",
         "vite": "^8.2.2",
         "vue-tsc": "^3.3.11",
@@ -751,7 +751,7 @@
       },
     },
     "packages/nodes/trumanMap": {
-      "name": "@toonflow/node-truman-map",
+      "name": "@super-agent-tv/node-truman-map",
       "version": "0.16.47",
       "dependencies": {
         "@tabler/icons-vue": "3.46.0",
@@ -764,10 +764,10 @@
         "@gltf-transform/core": "4.5.1",
         "@gltf-transform/extensions": "4.5.1",
         "@gltf-transform/functions": "4.5.1",
-        "@toonflow/file": "workspace:*",
-        "@toonflow/i18n": "workspace:*",
-        "@toonflow/node-shared": "workspace:*",
-        "@toonflow/nodes-scaffold": "workspace:*",
+        "@super-agent-tv/file": "workspace:*",
+        "@super-agent-tv/i18n": "workspace:*",
+        "@super-agent-tv/node-shared": "workspace:*",
+        "@super-agent-tv/nodes-scaffold": "workspace:*",
         "@types/three": "0.184.0",
         "@types/yuka": "0.7.4",
         "@vue-flow/core": "1.48.2",
@@ -791,16 +791,16 @@
       },
     },
     "packages/nodes/videoGenerationNode": {
-      "name": "@toonflow/node-video-generation",
+      "name": "@super-agent-tv/node-video-generation",
       "version": "2.0.0",
       "dependencies": {
         "@tabler/icons-vue": "^3.46.0",
       },
       "devDependencies": {
-        "@toonflow/node-shared": "workspace:*",
-        "@toonflow/node-video": "workspace:*",
-        "@toonflow/nodes-scaffold": "workspace:*",
-        "@toonflow/providers": "workspace:*",
+        "@super-agent-tv/node-shared": "workspace:*",
+        "@super-agent-tv/node-video": "workspace:*",
+        "@super-agent-tv/nodes-scaffold": "workspace:*",
+        "@super-agent-tv/providers": "workspace:*",
         "typescript": "~6.0.3",
         "vite": "^8.2.2",
         "vue-tsc": "^3.3.11",
@@ -812,18 +812,18 @@
       },
     },
     "packages/nodes/videoNode": {
-      "name": "@toonflow/node-video",
+      "name": "@super-agent-tv/node-video",
       "version": "2.0.0",
       "dependencies": {
+        "@super-agent-tv/node-image": "workspace:*",
+        "@super-agent-tv/plugin-server": "workspace:*",
         "@tabler/icons-vue": "^3.46.0",
-        "@toonflow/node-image": "workspace:*",
-        "@toonflow/plugin-server": "workspace:*",
       },
       "devDependencies": {
-        "@toonflow/ffmpeg": "workspace:*",
-        "@toonflow/i18n": "workspace:*",
-        "@toonflow/node-shared": "workspace:*",
-        "@toonflow/nodes-scaffold": "workspace:*",
+        "@super-agent-tv/ffmpeg": "workspace:*",
+        "@super-agent-tv/i18n": "workspace:*",
+        "@super-agent-tv/node-shared": "workspace:*",
+        "@super-agent-tv/nodes-scaffold": "workspace:*",
         "typescript": "~6.0.3",
         "vite": "^8.2.2",
         "vue-tsc": "^3.3.11",
@@ -835,15 +835,15 @@
       },
     },
     "packages/nodes/voiceGenerationNode": {
-      "name": "@toonflow/node-voiceGeneration",
+      "name": "@super-agent-tv/node-voiceGeneration",
       "version": "2.0.0",
       "dependencies": {
         "@tabler/icons-vue": "^3.46.0",
       },
       "devDependencies": {
-        "@toonflow/node-audio": "workspace:*",
-        "@toonflow/node-shared": "workspace:*",
-        "@toonflow/nodes-scaffold": "workspace:*",
+        "@super-agent-tv/node-audio": "workspace:*",
+        "@super-agent-tv/node-shared": "workspace:*",
+        "@super-agent-tv/nodes-scaffold": "workspace:*",
         "typescript": "~6.0.3",
         "vite": "^8.2.2",
         "vue-tsc": "^3.3.11",
@@ -855,7 +855,7 @@
       },
     },
     "packages/pluginServer": {
-      "name": "@toonflow/plugin-server",
+      "name": "@super-agent-tv/plugin-server",
       "version": "0.0.0",
       "dependencies": {
         "zod": "^4.6.2",
@@ -865,10 +865,10 @@
       },
     },
     "packages/providerWeb": {
-      "name": "@toonflow/provider-web",
+      "name": "@super-agent-tv/provider-web",
       "version": "0.0.0",
       "dependencies": {
-        "@toonflow/i18n": "workspace:*",
+        "@super-agent-tv/i18n": "workspace:*",
       },
       "devDependencies": {
         "typescript": "~6.0.3",
@@ -882,25 +882,25 @@
       },
     },
     "packages/providers": {
-      "name": "@toonflow/providers",
+      "name": "@super-agent-tv/providers",
       "version": "2.0.0",
       "dependencies": {
-        "@toonflow/ffmpeg": "workspace:*",
+        "@super-agent-tv/ffmpeg": "workspace:*",
       },
     },
     "packages/startup": {
-      "name": "@toonflow/startup",
+      "name": "@super-agent-tv/startup",
       "version": "0.0.0",
       "dependencies": {
-        "@toonflow/file": "workspace:*",
+        "@super-agent-tv/file": "workspace:*",
       },
     },
     "packages/teamScaffold": {
-      "name": "@toonflow/teams-scaffold",
+      "name": "@super-agent-tv/teams-scaffold",
       "version": "0.0.0",
       "dependencies": {
         "@a2a-js/sdk": "1.2.0",
-        "@toonflow/file": "workspace:*",
+        "@super-agent-tv/file": "workspace:*",
         "fflate": "^0.8.3",
         "zod": "^4.6.2",
       },
@@ -912,21 +912,21 @@
       },
     },
     "packages/teams/storyboardTeam": {
-      "name": "@toonflow/team-storyboard",
+      "name": "@super-agent-tv/team-storyboard",
       "version": "2.0.0",
       "devDependencies": {
-        "@toonflow/teams-scaffold": "workspace:*",
+        "@super-agent-tv/teams-scaffold": "workspace:*",
       },
     },
     "packages/toolScaffold": {
-      "name": "@toonflow/tools-scaffold",
+      "name": "@super-agent-tv/tools-scaffold",
       "version": "0.0.0",
       "dependencies": {
-        "@toonflow/asr": "workspace:*",
-        "@toonflow/ffmpeg": "workspace:*",
-        "@toonflow/file": "workspace:*",
-        "@toonflow/i18n": "workspace:*",
-        "@toonflow/plugin-server": "workspace:*",
+        "@super-agent-tv/asr": "workspace:*",
+        "@super-agent-tv/ffmpeg": "workspace:*",
+        "@super-agent-tv/file": "workspace:*",
+        "@super-agent-tv/i18n": "workspace:*",
+        "@super-agent-tv/plugin-server": "workspace:*",
         "@vitejs/plugin-vue": "^6.0.8",
         "vite": "^8.2.2",
         "zod": "^4.6.2",
@@ -942,14 +942,14 @@
       },
     },
     "packages/tools/askUser": {
-      "name": "@toonflow/tool-ask-user",
+      "name": "@super-agent-tv/tool-ask-user",
       "version": "2.0.0",
       "dependencies": {
         "@tabler/icons-vue": "^3.46.0",
         "zod": "^4.6.2",
       },
       "devDependencies": {
-        "@toonflow/tools-scaffold": "workspace:*",
+        "@super-agent-tv/tools-scaffold": "workspace:*",
         "typescript": "~6.0.3",
         "vue-tsc": "^3.3.11",
       },
@@ -961,26 +961,26 @@
       },
     },
     "packages/tools/assetOperator": {
-      "name": "@toonflow/tool-asset-operator",
+      "name": "@super-agent-tv/tool-asset-operator",
       "version": "1.0.0",
       "dependencies": {
         "zod": "^4.6.2",
       },
       "devDependencies": {
-        "@toonflow/tools-scaffold": "workspace:*",
+        "@super-agent-tv/tools-scaffold": "workspace:*",
       },
     },
     "packages/tools/browser": {
-      "name": "@toonflow/tool-browser",
+      "name": "@super-agent-tv/tool-browser",
       "version": "1.0.0",
       "dependencies": {
+        "@super-agent-tv/file": "workspace:*",
         "@tabler/icons-vue": "^3.46.0",
-        "@toonflow/file": "workspace:*",
         "puppeteer-core": "25.12.0",
         "zod": "^4.6.2",
       },
       "devDependencies": {
-        "@toonflow/tools-scaffold": "workspace:*",
+        "@super-agent-tv/tools-scaffold": "workspace:*",
         "typescript": "~6.0.3",
         "vue-tsc": "^3.3.11",
       },
@@ -990,14 +990,14 @@
       },
     },
     "packages/tools/canvas": {
-      "name": "@toonflow/tool-canvas",
+      "name": "@super-agent-tv/tool-canvas",
       "version": "3.0.1",
       "dependencies": {
         "@tabler/icons-vue": "^3.46.0",
         "zod": "^4.6.2",
       },
       "devDependencies": {
-        "@toonflow/tools-scaffold": "workspace:*",
+        "@super-agent-tv/tools-scaffold": "workspace:*",
         "typescript": "~6.0.3",
         "vue-tsc": "^3.3.11",
       },
@@ -1007,28 +1007,28 @@
       },
     },
     "packages/tools/ffmpeg": {
-      "name": "@toonflow/tool-ffmpeg",
+      "name": "@super-agent-tv/tool-ffmpeg",
       "version": "2.0.0",
       "dependencies": {
-        "@toonflow/ffmpeg": "workspace:*",
+        "@super-agent-tv/ffmpeg": "workspace:*",
         "zod": "^4.6.2",
       },
       "devDependencies": {
-        "@toonflow/tools-scaffold": "workspace:*",
+        "@super-agent-tv/tools-scaffold": "workspace:*",
       },
     },
     "packages/tools/pluginDeveloper": {
-      "name": "@toonflow/tool-plugin-developer",
+      "name": "@super-agent-tv/tool-plugin-developer",
       "version": "1.3.0",
       "dependencies": {
-        "@toonflow/file": "workspace:*",
+        "@super-agent-tv/file": "workspace:*",
         "fflate": "0.8.3",
         "zod": "4.6.2",
       },
       "devDependencies": {
-        "@toonflow/node-shared": "workspace:*",
-        "@toonflow/nodes-scaffold": "workspace:*",
-        "@toonflow/tools-scaffold": "workspace:*",
+        "@super-agent-tv/node-shared": "workspace:*",
+        "@super-agent-tv/nodes-scaffold": "workspace:*",
+        "@super-agent-tv/tools-scaffold": "workspace:*",
         "@types/bun": "1.4.5",
         "@types/postcss-pxtorem": "6.1.0",
         "postcss-pxtorem": "6.1.0",
@@ -1039,52 +1039,52 @@
       },
     },
     "packages/tools/sandbox": {
-      "name": "@toonflow/tool-sandbox",
+      "name": "@super-agent-tv/tool-sandbox",
       "version": "2.0.0",
       "dependencies": {
         "just-bash": "3.6.0",
         "zod": "^4.6.2",
       },
       "devDependencies": {
-        "@toonflow/tools-scaffold": "workspace:*",
+        "@super-agent-tv/tools-scaffold": "workspace:*",
       },
     },
     "packages/tools/skillOperator": {
-      "name": "@toonflow/tool-skill-operator",
+      "name": "@super-agent-tv/tool-skill-operator",
       "version": "2.0.0",
       "dependencies": {
         "zod": "^4.6.2",
       },
       "devDependencies": {
-        "@toonflow/tools-scaffold": "workspace:*",
+        "@super-agent-tv/tools-scaffold": "workspace:*",
       },
     },
     "packages/tools/trumanMap": {
-      "name": "@toonflow/tool-truman-map",
+      "name": "@super-agent-tv/tool-truman-map",
       "version": "0.4.1",
       "dependencies": {
-        "@toonflow/file": "workspace:*",
+        "@super-agent-tv/file": "workspace:*",
         "acorn": "8.15.0",
         "zod": "4.6.2",
       },
       "devDependencies": {
-        "@toonflow/tools-scaffold": "workspace:*",
+        "@super-agent-tv/tools-scaffold": "workspace:*",
         "@types/bun": "1.4.5",
         "typescript": "6.0.3",
       },
     },
     "packages/tools/webFetch": {
-      "name": "@toonflow/tool-web-fetch",
+      "name": "@super-agent-tv/tool-web-fetch",
       "version": "2.0.0",
       "dependencies": {
         "zod": "^4.6.2",
       },
       "devDependencies": {
-        "@toonflow/tools-scaffold": "workspace:*",
+        "@super-agent-tv/tools-scaffold": "workspace:*",
       },
     },
     "packages/tools/webSearch": {
-      "name": "@toonflow/tool-web-search",
+      "name": "@super-agent-tv/tool-web-search",
       "version": "2.0.0",
       "dependencies": {
         "@deepseek-ai/dsh-web-search-deepseek": "0.1.5-rc.2",
@@ -1092,18 +1092,18 @@
         "zod": "^4.6.2",
       },
       "devDependencies": {
-        "@toonflow/tools-scaffold": "workspace:*",
+        "@super-agent-tv/tools-scaffold": "workspace:*",
       },
     },
     "packages/tools/workspace": {
-      "name": "@toonflow/tool-workspace",
+      "name": "@super-agent-tv/tool-workspace",
       "version": "2.0.0",
       "dependencies": {
         "re2js": "2.8.6",
         "zod": "^4.6.2",
       },
       "devDependencies": {
-        "@toonflow/tools-scaffold": "workspace:*",
+        "@super-agent-tv/tools-scaffold": "workspace:*",
       },
     },
   },
@@ -1662,6 +1662,130 @@
 
     "@stream-markdown/mermaid": ["@stream-markdown/mermaid@1.1.0", "https://registry.npmmirror.com/@stream-markdown/mermaid/-/mermaid-1.1.0.tgz", { "dependencies": { "@antfu/utils": "^9.3.0", "@stream-markdown/core": "1.1.0", "beautiful-mermaid": "^1.1.3", "mermaid": "^11.13.0" } }, "sha512-os1K8I4DxD/arfbTJ73eb0hazJblZPxdQoNyrRS0FF9+g++YVo4lYCtLsRnc2Yhfo7n8ZVKLf3QOmO7uwvyySQ=="],
 
+    "@super-agent-tv/asr": ["@super-agent-tv/asr@workspace:packages/asr"],
+
+    "@super-agent-tv/asset-paths": ["@super-agent-tv/asset-paths@workspace:packages/assetPaths"],
+
+    "@super-agent-tv/assets": ["@super-agent-tv/assets@workspace:packages/assets"],
+
+    "@super-agent-tv/desktop": ["@super-agent-tv/desktop@workspace:apps/desktop"],
+
+    "@super-agent-tv/ext-canvas-node": ["@super-agent-tv/ext-canvas-node@workspace:packages/ext/canvasNode"],
+
+    "@super-agent-tv/ext-image": ["@super-agent-tv/ext-image@workspace:packages/ext/image"],
+
+    "@super-agent-tv/ext-md": ["@super-agent-tv/ext-md@workspace:packages/ext/md"],
+
+    "@super-agent-tv/ext-media": ["@super-agent-tv/ext-media@workspace:packages/ext/media"],
+
+    "@super-agent-tv/ext-scaffold": ["@super-agent-tv/ext-scaffold@workspace:packages/extScaffold"],
+
+    "@super-agent-tv/ext-txt": ["@super-agent-tv/ext-txt@workspace:packages/ext/txt"],
+
+    "@super-agent-tv/ffmpeg": ["@super-agent-tv/ffmpeg@workspace:packages/ffmpeg"],
+
+    "@super-agent-tv/file": ["@super-agent-tv/file@workspace:packages/file"],
+
+    "@super-agent-tv/i18n": ["@super-agent-tv/i18n@workspace:packages/i18n"],
+
+    "@super-agent-tv/mcp": ["@super-agent-tv/mcp@workspace:packages/mcp"],
+
+    "@super-agent-tv/mobile": ["@super-agent-tv/mobile@workspace:apps/mobile"],
+
+    "@super-agent-tv/model-icons": ["@super-agent-tv/model-icons@workspace:packages/modelIcons"],
+
+    "@super-agent-tv/multi-tenant-admin-web": ["@super-agent-tv/multi-tenant-admin-web@workspace:packages/multiTenant/adminWeb"],
+
+    "@super-agent-tv/multi-tenant-auth": ["@super-agent-tv/multi-tenant-auth@workspace:packages/multiTenant/auth"],
+
+    "@super-agent-tv/multi-tenant-billing": ["@super-agent-tv/multi-tenant-billing@workspace:packages/multiTenant/billing"],
+
+    "@super-agent-tv/multi-tenant-db": ["@super-agent-tv/multi-tenant-db@workspace:packages/multiTenant/db"],
+
+    "@super-agent-tv/multi-tenant-gateway": ["@super-agent-tv/multi-tenant-gateway@workspace:packages/multiTenant/gateway"],
+
+    "@super-agent-tv/multi-tenant-models": ["@super-agent-tv/multi-tenant-models@workspace:packages/multiTenant/models"],
+
+    "@super-agent-tv/multi-tenant-source-mapping": ["@super-agent-tv/multi-tenant-source-mapping@workspace:packages/multiTenant/sourceMapping"],
+
+    "@super-agent-tv/multi-tenant-user-web": ["@super-agent-tv/multi-tenant-user-web@workspace:packages/multiTenant/userWeb"],
+
+    "@super-agent-tv/node-audio": ["@super-agent-tv/node-audio@workspace:packages/nodes/audioNode"],
+
+    "@super-agent-tv/node-audio-generation": ["@super-agent-tv/node-audio-generation@workspace:packages/nodes/audioGenerationNode"],
+
+    "@super-agent-tv/node-frame-analysis": ["@super-agent-tv/node-frame-analysis@workspace:packages/nodes/frameAnalysisNode"],
+
+    "@super-agent-tv/node-freeCanvas": ["@super-agent-tv/node-freeCanvas@workspace:packages/nodes/freeCanvasNode"],
+
+    "@super-agent-tv/node-image": ["@super-agent-tv/node-image@workspace:packages/nodes/imageNode"],
+
+    "@super-agent-tv/node-image-generation": ["@super-agent-tv/node-image-generation@workspace:packages/nodes/imageGenerationNode"],
+
+    "@super-agent-tv/node-old-photo-restore": ["@super-agent-tv/node-old-photo-restore@workspace:packages/nodes/oldPhotoRestoreNode"],
+
+    "@super-agent-tv/node-seedvr2-image-upscale": ["@super-agent-tv/node-seedvr2-image-upscale@workspace:packages/nodes/seedvr2ImageUpscaleNode"],
+
+    "@super-agent-tv/node-seedvr2-video-upscale": ["@super-agent-tv/node-seedvr2-video-upscale@workspace:packages/nodes/seedvr2VideoUpscaleNode"],
+
+    "@super-agent-tv/node-shared": ["@super-agent-tv/node-shared@workspace:packages/nodeShared"],
+
+    "@super-agent-tv/node-text": ["@super-agent-tv/node-text@workspace:packages/nodes/textNode"],
+
+    "@super-agent-tv/node-truman-map": ["@super-agent-tv/node-truman-map@workspace:packages/nodes/trumanMap"],
+
+    "@super-agent-tv/node-video": ["@super-agent-tv/node-video@workspace:packages/nodes/videoNode"],
+
+    "@super-agent-tv/node-video-generation": ["@super-agent-tv/node-video-generation@workspace:packages/nodes/videoGenerationNode"],
+
+    "@super-agent-tv/node-voiceGeneration": ["@super-agent-tv/node-voiceGeneration@workspace:packages/nodes/voiceGenerationNode"],
+
+    "@super-agent-tv/nodes-scaffold": ["@super-agent-tv/nodes-scaffold@workspace:packages/nodeScaffold"],
+
+    "@super-agent-tv/plugin-server": ["@super-agent-tv/plugin-server@workspace:packages/pluginServer"],
+
+    "@super-agent-tv/provider-web": ["@super-agent-tv/provider-web@workspace:packages/providerWeb"],
+
+    "@super-agent-tv/providers": ["@super-agent-tv/providers@workspace:packages/providers"],
+
+    "@super-agent-tv/server": ["@super-agent-tv/server@workspace:apps/server"],
+
+    "@super-agent-tv/startup": ["@super-agent-tv/startup@workspace:packages/startup"],
+
+    "@super-agent-tv/team-storyboard": ["@super-agent-tv/team-storyboard@workspace:packages/teams/storyboardTeam"],
+
+    "@super-agent-tv/teams-scaffold": ["@super-agent-tv/teams-scaffold@workspace:packages/teamScaffold"],
+
+    "@super-agent-tv/tool-ask-user": ["@super-agent-tv/tool-ask-user@workspace:packages/tools/askUser"],
+
+    "@super-agent-tv/tool-asset-operator": ["@super-agent-tv/tool-asset-operator@workspace:packages/tools/assetOperator"],
+
+    "@super-agent-tv/tool-browser": ["@super-agent-tv/tool-browser@workspace:packages/tools/browser"],
+
+    "@super-agent-tv/tool-canvas": ["@super-agent-tv/tool-canvas@workspace:packages/tools/canvas"],
+
+    "@super-agent-tv/tool-ffmpeg": ["@super-agent-tv/tool-ffmpeg@workspace:packages/tools/ffmpeg"],
+
+    "@super-agent-tv/tool-plugin-developer": ["@super-agent-tv/tool-plugin-developer@workspace:packages/tools/pluginDeveloper"],
+
+    "@super-agent-tv/tool-sandbox": ["@super-agent-tv/tool-sandbox@workspace:packages/tools/sandbox"],
+
+    "@super-agent-tv/tool-skill-operator": ["@super-agent-tv/tool-skill-operator@workspace:packages/tools/skillOperator"],
+
+    "@super-agent-tv/tool-truman-map": ["@super-agent-tv/tool-truman-map@workspace:packages/tools/trumanMap"],
+
+    "@super-agent-tv/tool-web-fetch": ["@super-agent-tv/tool-web-fetch@workspace:packages/tools/webFetch"],
+
+    "@super-agent-tv/tool-web-search": ["@super-agent-tv/tool-web-search@workspace:packages/tools/webSearch"],
+
+    "@super-agent-tv/tool-workspace": ["@super-agent-tv/tool-workspace@workspace:packages/tools/workspace"],
+
+    "@super-agent-tv/tools-scaffold": ["@super-agent-tv/tools-scaffold@workspace:packages/toolScaffold"],
+
+    "@super-agent-tv/updateServer": ["@super-agent-tv/updateServer@workspace:apps/updateServer"],
+
+    "@super-agent-tv/web": ["@super-agent-tv/web@workspace:apps/web"],
+
     "@tabler/icons": ["@tabler/icons@3.46.0", "https://registry.npmmirror.com/@tabler/icons/-/icons-3.46.0.tgz", {}, "sha512-f2RYFl3fzPwj5WO82x6en0dmkjefxEfOm16D1ByM6cj/McNiwOkL4VaPUoP9VVIrXAD9WnTSVFr70px703b//A=="],
 
     "@tabler/icons-vue": ["@tabler/icons-vue@3.46.0", "https://registry.npmmirror.com/@tabler/icons-vue/-/icons-vue-3.46.0.tgz", { "dependencies": { "@tabler/icons": "3.46.0" }, "peerDependencies": { "vue": ">=3.0.1" } }, "sha512-RkYlrGx8NY5ePXk0fTJJaDYQpjbi0ys33Cvswnvn83X04IVOCEaEqS2S3GANcp1dgEu9Fs7c6kd2sdJbwOZQtw=="],
@@ -1753,130 +1877,6 @@
     "@tokenizer/inflate": ["@tokenizer/inflate@0.4.1", "https://registry.npmmirror.com/@tokenizer/inflate/-/inflate-0.4.1.tgz", { "dependencies": { "debug": "^4.4.3", "token-types": "^6.1.1" } }, "sha512-2mAv+8pkG6GIZiF1kNg1jAjh27IDxEPKwdGul3snfztFerfPGI1LjDezZp3i7BElXompqEtPmoPx6c2wgtWsOA=="],
 
     "@tokenizer/token": ["@tokenizer/token@0.3.0", "https://registry.npmmirror.com/@tokenizer/token/-/token-0.3.0.tgz", {}, "sha512-OvjF+z51L3ov0OyAU0duzsYuvO01PH7x4t6DJx+guahgTnBHkhJdG7soQeTSFLWN3efnHyibZ4Z8l2EuWwJN3A=="],
-
-    "@toonflow/asr": ["@toonflow/asr@workspace:packages/asr"],
-
-    "@toonflow/asset-paths": ["@toonflow/asset-paths@workspace:packages/assetPaths"],
-
-    "@toonflow/assets": ["@toonflow/assets@workspace:packages/assets"],
-
-    "@toonflow/desktop": ["@toonflow/desktop@workspace:apps/desktop"],
-
-    "@toonflow/ext-canvas-node": ["@toonflow/ext-canvas-node@workspace:packages/ext/canvasNode"],
-
-    "@toonflow/ext-image": ["@toonflow/ext-image@workspace:packages/ext/image"],
-
-    "@toonflow/ext-md": ["@toonflow/ext-md@workspace:packages/ext/md"],
-
-    "@toonflow/ext-media": ["@toonflow/ext-media@workspace:packages/ext/media"],
-
-    "@toonflow/ext-scaffold": ["@toonflow/ext-scaffold@workspace:packages/extScaffold"],
-
-    "@toonflow/ext-txt": ["@toonflow/ext-txt@workspace:packages/ext/txt"],
-
-    "@toonflow/ffmpeg": ["@toonflow/ffmpeg@workspace:packages/ffmpeg"],
-
-    "@toonflow/file": ["@toonflow/file@workspace:packages/file"],
-
-    "@toonflow/i18n": ["@toonflow/i18n@workspace:packages/i18n"],
-
-    "@toonflow/mcp": ["@toonflow/mcp@workspace:packages/mcp"],
-
-    "@toonflow/mobile": ["@toonflow/mobile@workspace:apps/mobile"],
-
-    "@toonflow/model-icons": ["@toonflow/model-icons@workspace:packages/modelIcons"],
-
-    "@toonflow/multi-tenant-admin-web": ["@toonflow/multi-tenant-admin-web@workspace:packages/multiTenant/adminWeb"],
-
-    "@toonflow/multi-tenant-auth": ["@toonflow/multi-tenant-auth@workspace:packages/multiTenant/auth"],
-
-    "@toonflow/multi-tenant-billing": ["@toonflow/multi-tenant-billing@workspace:packages/multiTenant/billing"],
-
-    "@toonflow/multi-tenant-db": ["@toonflow/multi-tenant-db@workspace:packages/multiTenant/db"],
-
-    "@toonflow/multi-tenant-gateway": ["@toonflow/multi-tenant-gateway@workspace:packages/multiTenant/gateway"],
-
-    "@toonflow/multi-tenant-models": ["@toonflow/multi-tenant-models@workspace:packages/multiTenant/models"],
-
-    "@toonflow/multi-tenant-source-mapping": ["@toonflow/multi-tenant-source-mapping@workspace:packages/multiTenant/sourceMapping"],
-
-    "@toonflow/multi-tenant-user-web": ["@toonflow/multi-tenant-user-web@workspace:packages/multiTenant/userWeb"],
-
-    "@toonflow/node-audio": ["@toonflow/node-audio@workspace:packages/nodes/audioNode"],
-
-    "@toonflow/node-audio-generation": ["@toonflow/node-audio-generation@workspace:packages/nodes/audioGenerationNode"],
-
-    "@toonflow/node-frame-analysis": ["@toonflow/node-frame-analysis@workspace:packages/nodes/frameAnalysisNode"],
-
-    "@toonflow/node-freeCanvas": ["@toonflow/node-freeCanvas@workspace:packages/nodes/freeCanvasNode"],
-
-    "@toonflow/node-image": ["@toonflow/node-image@workspace:packages/nodes/imageNode"],
-
-    "@toonflow/node-image-generation": ["@toonflow/node-image-generation@workspace:packages/nodes/imageGenerationNode"],
-
-    "@toonflow/node-old-photo-restore": ["@toonflow/node-old-photo-restore@workspace:packages/nodes/oldPhotoRestoreNode"],
-
-    "@toonflow/node-seedvr2-image-upscale": ["@toonflow/node-seedvr2-image-upscale@workspace:packages/nodes/seedvr2ImageUpscaleNode"],
-
-    "@toonflow/node-seedvr2-video-upscale": ["@toonflow/node-seedvr2-video-upscale@workspace:packages/nodes/seedvr2VideoUpscaleNode"],
-
-    "@toonflow/node-shared": ["@toonflow/node-shared@workspace:packages/nodeShared"],
-
-    "@toonflow/node-text": ["@toonflow/node-text@workspace:packages/nodes/textNode"],
-
-    "@toonflow/node-truman-map": ["@toonflow/node-truman-map@workspace:packages/nodes/trumanMap"],
-
-    "@toonflow/node-video": ["@toonflow/node-video@workspace:packages/nodes/videoNode"],
-
-    "@toonflow/node-video-generation": ["@toonflow/node-video-generation@workspace:packages/nodes/videoGenerationNode"],
-
-    "@toonflow/node-voiceGeneration": ["@toonflow/node-voiceGeneration@workspace:packages/nodes/voiceGenerationNode"],
-
-    "@toonflow/nodes-scaffold": ["@toonflow/nodes-scaffold@workspace:packages/nodeScaffold"],
-
-    "@toonflow/plugin-server": ["@toonflow/plugin-server@workspace:packages/pluginServer"],
-
-    "@toonflow/provider-web": ["@toonflow/provider-web@workspace:packages/providerWeb"],
-
-    "@toonflow/providers": ["@toonflow/providers@workspace:packages/providers"],
-
-    "@toonflow/server": ["@toonflow/server@workspace:apps/server"],
-
-    "@toonflow/startup": ["@toonflow/startup@workspace:packages/startup"],
-
-    "@toonflow/team-storyboard": ["@toonflow/team-storyboard@workspace:packages/teams/storyboardTeam"],
-
-    "@toonflow/teams-scaffold": ["@toonflow/teams-scaffold@workspace:packages/teamScaffold"],
-
-    "@toonflow/tool-ask-user": ["@toonflow/tool-ask-user@workspace:packages/tools/askUser"],
-
-    "@toonflow/tool-asset-operator": ["@toonflow/tool-asset-operator@workspace:packages/tools/assetOperator"],
-
-    "@toonflow/tool-browser": ["@toonflow/tool-browser@workspace:packages/tools/browser"],
-
-    "@toonflow/tool-canvas": ["@toonflow/tool-canvas@workspace:packages/tools/canvas"],
-
-    "@toonflow/tool-ffmpeg": ["@toonflow/tool-ffmpeg@workspace:packages/tools/ffmpeg"],
-
-    "@toonflow/tool-plugin-developer": ["@toonflow/tool-plugin-developer@workspace:packages/tools/pluginDeveloper"],
-
-    "@toonflow/tool-sandbox": ["@toonflow/tool-sandbox@workspace:packages/tools/sandbox"],
-
-    "@toonflow/tool-skill-operator": ["@toonflow/tool-skill-operator@workspace:packages/tools/skillOperator"],
-
-    "@toonflow/tool-truman-map": ["@toonflow/tool-truman-map@workspace:packages/tools/trumanMap"],
-
-    "@toonflow/tool-web-fetch": ["@toonflow/tool-web-fetch@workspace:packages/tools/webFetch"],
-
-    "@toonflow/tool-web-search": ["@toonflow/tool-web-search@workspace:packages/tools/webSearch"],
-
-    "@toonflow/tool-workspace": ["@toonflow/tool-workspace@workspace:packages/tools/workspace"],
-
-    "@toonflow/tools-scaffold": ["@toonflow/tools-scaffold@workspace:packages/toolScaffold"],
-
-    "@toonflow/updateServer": ["@toonflow/updateServer@workspace:apps/updateServer"],
-
-    "@toonflow/web": ["@toonflow/web@workspace:apps/web"],
 
     "@tootallnate/once": ["@tootallnate/once@2.0.1", "https://registry.npmmirror.com/@tootallnate/once/-/once-2.0.1.tgz", {}, "sha512-HqmEUIGRJ5fSXchkVgR5F7qn48bDBzv0kWj/Kfu5e6uci4UlEeng4331LnBkWffb++Ei3FOVLxo8JJWMFBDMeQ=="],
 
@@ -3340,6 +3340,70 @@
 
     "@puppeteer/browsers/modern-tar": ["modern-tar@0.8.5", "https://registry.npmmirror.com/modern-tar/-/modern-tar-0.8.5.tgz", {}, "sha512-snEhs+6G5Tjd4I7tLCDOaoln2RgE0bD19RzEKgvgK2hZ5VKy3MpLhLTZ2fWpXSTg4K2cyPwp+VHATFJhxfnOeA=="],
 
+    "@super-agent-tv/ext-canvas-node/typescript": ["typescript@6.0.3", "https://registry.npmmirror.com/typescript/-/typescript-6.0.3.tgz", { "bin": { "tsc": "bin/tsc", "tsserver": "bin/tsserver" } }, "sha512-y2TvuxSZPDyQakkFRPZHKFm+KKVqIisdg9/CZwm9ftvKXLP8NRWj38/ODjNbr43SsoXqNuAisEf1GdCxqWcdBw=="],
+
+    "@super-agent-tv/ext-image/typescript": ["typescript@6.0.3", "https://registry.npmmirror.com/typescript/-/typescript-6.0.3.tgz", { "bin": { "tsc": "bin/tsc", "tsserver": "bin/tsserver" } }, "sha512-y2TvuxSZPDyQakkFRPZHKFm+KKVqIisdg9/CZwm9ftvKXLP8NRWj38/ODjNbr43SsoXqNuAisEf1GdCxqWcdBw=="],
+
+    "@super-agent-tv/ext-md/typescript": ["typescript@6.0.3", "https://registry.npmmirror.com/typescript/-/typescript-6.0.3.tgz", { "bin": { "tsc": "bin/tsc", "tsserver": "bin/tsserver" } }, "sha512-y2TvuxSZPDyQakkFRPZHKFm+KKVqIisdg9/CZwm9ftvKXLP8NRWj38/ODjNbr43SsoXqNuAisEf1GdCxqWcdBw=="],
+
+    "@super-agent-tv/ext-media/typescript": ["typescript@6.0.3", "https://registry.npmmirror.com/typescript/-/typescript-6.0.3.tgz", { "bin": { "tsc": "bin/tsc", "tsserver": "bin/tsserver" } }, "sha512-y2TvuxSZPDyQakkFRPZHKFm+KKVqIisdg9/CZwm9ftvKXLP8NRWj38/ODjNbr43SsoXqNuAisEf1GdCxqWcdBw=="],
+
+    "@super-agent-tv/ext-scaffold/typescript": ["typescript@6.0.3", "https://registry.npmmirror.com/typescript/-/typescript-6.0.3.tgz", { "bin": { "tsc": "bin/tsc", "tsserver": "bin/tsserver" } }, "sha512-y2TvuxSZPDyQakkFRPZHKFm+KKVqIisdg9/CZwm9ftvKXLP8NRWj38/ODjNbr43SsoXqNuAisEf1GdCxqWcdBw=="],
+
+    "@super-agent-tv/ext-txt/typescript": ["typescript@6.0.3", "https://registry.npmmirror.com/typescript/-/typescript-6.0.3.tgz", { "bin": { "tsc": "bin/tsc", "tsserver": "bin/tsserver" } }, "sha512-y2TvuxSZPDyQakkFRPZHKFm+KKVqIisdg9/CZwm9ftvKXLP8NRWj38/ODjNbr43SsoXqNuAisEf1GdCxqWcdBw=="],
+
+    "@super-agent-tv/i18n/typescript": ["typescript@6.0.3", "https://registry.npmmirror.com/typescript/-/typescript-6.0.3.tgz", { "bin": { "tsc": "bin/tsc", "tsserver": "bin/tsserver" } }, "sha512-y2TvuxSZPDyQakkFRPZHKFm+KKVqIisdg9/CZwm9ftvKXLP8NRWj38/ODjNbr43SsoXqNuAisEf1GdCxqWcdBw=="],
+
+    "@super-agent-tv/multi-tenant-admin-web/typescript": ["typescript@6.0.3", "https://registry.npmmirror.com/typescript/-/typescript-6.0.3.tgz", { "bin": { "tsc": "bin/tsc", "tsserver": "bin/tsserver" } }, "sha512-y2TvuxSZPDyQakkFRPZHKFm+KKVqIisdg9/CZwm9ftvKXLP8NRWj38/ODjNbr43SsoXqNuAisEf1GdCxqWcdBw=="],
+
+    "@super-agent-tv/multi-tenant-user-web/typescript": ["typescript@6.0.3", "https://registry.npmmirror.com/typescript/-/typescript-6.0.3.tgz", { "bin": { "tsc": "bin/tsc", "tsserver": "bin/tsserver" } }, "sha512-y2TvuxSZPDyQakkFRPZHKFm+KKVqIisdg9/CZwm9ftvKXLP8NRWj38/ODjNbr43SsoXqNuAisEf1GdCxqWcdBw=="],
+
+    "@super-agent-tv/node-audio/typescript": ["typescript@6.0.3", "https://registry.npmmirror.com/typescript/-/typescript-6.0.3.tgz", { "bin": { "tsc": "bin/tsc", "tsserver": "bin/tsserver" } }, "sha512-y2TvuxSZPDyQakkFRPZHKFm+KKVqIisdg9/CZwm9ftvKXLP8NRWj38/ODjNbr43SsoXqNuAisEf1GdCxqWcdBw=="],
+
+    "@super-agent-tv/node-audio-generation/typescript": ["typescript@6.0.3", "https://registry.npmmirror.com/typescript/-/typescript-6.0.3.tgz", { "bin": { "tsc": "bin/tsc", "tsserver": "bin/tsserver" } }, "sha512-y2TvuxSZPDyQakkFRPZHKFm+KKVqIisdg9/CZwm9ftvKXLP8NRWj38/ODjNbr43SsoXqNuAisEf1GdCxqWcdBw=="],
+
+    "@super-agent-tv/node-frame-analysis/typescript": ["typescript@6.0.3", "https://registry.npmmirror.com/typescript/-/typescript-6.0.3.tgz", { "bin": { "tsc": "bin/tsc", "tsserver": "bin/tsserver" } }, "sha512-y2TvuxSZPDyQakkFRPZHKFm+KKVqIisdg9/CZwm9ftvKXLP8NRWj38/ODjNbr43SsoXqNuAisEf1GdCxqWcdBw=="],
+
+    "@super-agent-tv/node-freeCanvas/typescript": ["typescript@6.0.3", "https://registry.npmmirror.com/typescript/-/typescript-6.0.3.tgz", { "bin": { "tsc": "bin/tsc", "tsserver": "bin/tsserver" } }, "sha512-y2TvuxSZPDyQakkFRPZHKFm+KKVqIisdg9/CZwm9ftvKXLP8NRWj38/ODjNbr43SsoXqNuAisEf1GdCxqWcdBw=="],
+
+    "@super-agent-tv/node-image/typescript": ["typescript@6.0.3", "https://registry.npmmirror.com/typescript/-/typescript-6.0.3.tgz", { "bin": { "tsc": "bin/tsc", "tsserver": "bin/tsserver" } }, "sha512-y2TvuxSZPDyQakkFRPZHKFm+KKVqIisdg9/CZwm9ftvKXLP8NRWj38/ODjNbr43SsoXqNuAisEf1GdCxqWcdBw=="],
+
+    "@super-agent-tv/node-image-generation/typescript": ["typescript@6.0.3", "https://registry.npmmirror.com/typescript/-/typescript-6.0.3.tgz", { "bin": { "tsc": "bin/tsc", "tsserver": "bin/tsserver" } }, "sha512-y2TvuxSZPDyQakkFRPZHKFm+KKVqIisdg9/CZwm9ftvKXLP8NRWj38/ODjNbr43SsoXqNuAisEf1GdCxqWcdBw=="],
+
+    "@super-agent-tv/node-old-photo-restore/typescript": ["typescript@6.0.3", "https://registry.npmmirror.com/typescript/-/typescript-6.0.3.tgz", { "bin": { "tsc": "bin/tsc", "tsserver": "bin/tsserver" } }, "sha512-y2TvuxSZPDyQakkFRPZHKFm+KKVqIisdg9/CZwm9ftvKXLP8NRWj38/ODjNbr43SsoXqNuAisEf1GdCxqWcdBw=="],
+
+    "@super-agent-tv/node-seedvr2-image-upscale/typescript": ["typescript@6.0.3", "https://registry.npmmirror.com/typescript/-/typescript-6.0.3.tgz", { "bin": { "tsc": "bin/tsc", "tsserver": "bin/tsserver" } }, "sha512-y2TvuxSZPDyQakkFRPZHKFm+KKVqIisdg9/CZwm9ftvKXLP8NRWj38/ODjNbr43SsoXqNuAisEf1GdCxqWcdBw=="],
+
+    "@super-agent-tv/node-seedvr2-video-upscale/typescript": ["typescript@6.0.3", "https://registry.npmmirror.com/typescript/-/typescript-6.0.3.tgz", { "bin": { "tsc": "bin/tsc", "tsserver": "bin/tsserver" } }, "sha512-y2TvuxSZPDyQakkFRPZHKFm+KKVqIisdg9/CZwm9ftvKXLP8NRWj38/ODjNbr43SsoXqNuAisEf1GdCxqWcdBw=="],
+
+    "@super-agent-tv/node-shared/typescript": ["typescript@6.0.3", "https://registry.npmmirror.com/typescript/-/typescript-6.0.3.tgz", { "bin": { "tsc": "bin/tsc", "tsserver": "bin/tsserver" } }, "sha512-y2TvuxSZPDyQakkFRPZHKFm+KKVqIisdg9/CZwm9ftvKXLP8NRWj38/ODjNbr43SsoXqNuAisEf1GdCxqWcdBw=="],
+
+    "@super-agent-tv/node-text/typescript": ["typescript@6.0.3", "https://registry.npmmirror.com/typescript/-/typescript-6.0.3.tgz", { "bin": { "tsc": "bin/tsc", "tsserver": "bin/tsserver" } }, "sha512-y2TvuxSZPDyQakkFRPZHKFm+KKVqIisdg9/CZwm9ftvKXLP8NRWj38/ODjNbr43SsoXqNuAisEf1GdCxqWcdBw=="],
+
+    "@super-agent-tv/node-truman-map/typescript": ["typescript@6.0.3", "https://registry.npmmirror.com/typescript/-/typescript-6.0.3.tgz", { "bin": { "tsc": "bin/tsc", "tsserver": "bin/tsserver" } }, "sha512-y2TvuxSZPDyQakkFRPZHKFm+KKVqIisdg9/CZwm9ftvKXLP8NRWj38/ODjNbr43SsoXqNuAisEf1GdCxqWcdBw=="],
+
+    "@super-agent-tv/node-video/typescript": ["typescript@6.0.3", "https://registry.npmmirror.com/typescript/-/typescript-6.0.3.tgz", { "bin": { "tsc": "bin/tsc", "tsserver": "bin/tsserver" } }, "sha512-y2TvuxSZPDyQakkFRPZHKFm+KKVqIisdg9/CZwm9ftvKXLP8NRWj38/ODjNbr43SsoXqNuAisEf1GdCxqWcdBw=="],
+
+    "@super-agent-tv/node-video-generation/typescript": ["typescript@6.0.3", "https://registry.npmmirror.com/typescript/-/typescript-6.0.3.tgz", { "bin": { "tsc": "bin/tsc", "tsserver": "bin/tsserver" } }, "sha512-y2TvuxSZPDyQakkFRPZHKFm+KKVqIisdg9/CZwm9ftvKXLP8NRWj38/ODjNbr43SsoXqNuAisEf1GdCxqWcdBw=="],
+
+    "@super-agent-tv/node-voiceGeneration/typescript": ["typescript@6.0.3", "https://registry.npmmirror.com/typescript/-/typescript-6.0.3.tgz", { "bin": { "tsc": "bin/tsc", "tsserver": "bin/tsserver" } }, "sha512-y2TvuxSZPDyQakkFRPZHKFm+KKVqIisdg9/CZwm9ftvKXLP8NRWj38/ODjNbr43SsoXqNuAisEf1GdCxqWcdBw=="],
+
+    "@super-agent-tv/nodes-scaffold/typescript": ["typescript@6.0.3", "https://registry.npmmirror.com/typescript/-/typescript-6.0.3.tgz", { "bin": { "tsc": "bin/tsc", "tsserver": "bin/tsserver" } }, "sha512-y2TvuxSZPDyQakkFRPZHKFm+KKVqIisdg9/CZwm9ftvKXLP8NRWj38/ODjNbr43SsoXqNuAisEf1GdCxqWcdBw=="],
+
+    "@super-agent-tv/provider-web/typescript": ["typescript@6.0.3", "https://registry.npmmirror.com/typescript/-/typescript-6.0.3.tgz", { "bin": { "tsc": "bin/tsc", "tsserver": "bin/tsserver" } }, "sha512-y2TvuxSZPDyQakkFRPZHKFm+KKVqIisdg9/CZwm9ftvKXLP8NRWj38/ODjNbr43SsoXqNuAisEf1GdCxqWcdBw=="],
+
+    "@super-agent-tv/tool-ask-user/typescript": ["typescript@6.0.3", "https://registry.npmmirror.com/typescript/-/typescript-6.0.3.tgz", { "bin": { "tsc": "bin/tsc", "tsserver": "bin/tsserver" } }, "sha512-y2TvuxSZPDyQakkFRPZHKFm+KKVqIisdg9/CZwm9ftvKXLP8NRWj38/ODjNbr43SsoXqNuAisEf1GdCxqWcdBw=="],
+
+    "@super-agent-tv/tool-browser/typescript": ["typescript@6.0.3", "https://registry.npmmirror.com/typescript/-/typescript-6.0.3.tgz", { "bin": { "tsc": "bin/tsc", "tsserver": "bin/tsserver" } }, "sha512-y2TvuxSZPDyQakkFRPZHKFm+KKVqIisdg9/CZwm9ftvKXLP8NRWj38/ODjNbr43SsoXqNuAisEf1GdCxqWcdBw=="],
+
+    "@super-agent-tv/tool-canvas/typescript": ["typescript@6.0.3", "https://registry.npmmirror.com/typescript/-/typescript-6.0.3.tgz", { "bin": { "tsc": "bin/tsc", "tsserver": "bin/tsserver" } }, "sha512-y2TvuxSZPDyQakkFRPZHKFm+KKVqIisdg9/CZwm9ftvKXLP8NRWj38/ODjNbr43SsoXqNuAisEf1GdCxqWcdBw=="],
+
+    "@super-agent-tv/tool-plugin-developer/typescript": ["typescript@6.0.3", "https://registry.npmmirror.com/typescript/-/typescript-6.0.3.tgz", { "bin": { "tsc": "bin/tsc", "tsserver": "bin/tsserver" } }, "sha512-y2TvuxSZPDyQakkFRPZHKFm+KKVqIisdg9/CZwm9ftvKXLP8NRWj38/ODjNbr43SsoXqNuAisEf1GdCxqWcdBw=="],
+
+    "@super-agent-tv/tool-truman-map/typescript": ["typescript@6.0.3", "https://registry.npmmirror.com/typescript/-/typescript-6.0.3.tgz", { "bin": { "tsc": "bin/tsc", "tsserver": "bin/tsserver" } }, "sha512-y2TvuxSZPDyQakkFRPZHKFm+KKVqIisdg9/CZwm9ftvKXLP8NRWj38/ODjNbr43SsoXqNuAisEf1GdCxqWcdBw=="],
+
+    "@super-agent-tv/web/typescript": ["typescript@6.0.3", "https://registry.npmmirror.com/typescript/-/typescript-6.0.3.tgz", { "bin": { "tsc": "bin/tsc", "tsserver": "bin/tsserver" } }, "sha512-y2TvuxSZPDyQakkFRPZHKFm+KKVqIisdg9/CZwm9ftvKXLP8NRWj38/ODjNbr43SsoXqNuAisEf1GdCxqWcdBw=="],
+
     "@tdesign-vue-next/chat/highlight.js": ["highlight.js@11.12.0", "https://registry.npmmirror.com/highlight.js/-/highlight.js-11.12.0.tgz", {}, "sha512-nbfWpyRMcMrPMmDwJB+dhX/eiaPKtc2RB+0QZskqJ3WjRA/FDS0e9hZrx8EC/lbEv8gXy98FcDbNa/dspAaJMg=="],
 
     "@tdesign-vue-next/chat/marked": ["marked@12.0.2", "https://registry.npmmirror.com/marked/-/marked-12.0.2.tgz", { "bin": { "marked": "bin/marked.js" } }, "sha512-qXUm7e/YKFoqFPYPa3Ukg9xlI5cyAtGmyEIzMfW//m6kXwCy2Ps9DYf5ioijFKQ8qyuscrHoY04iJGctu2Kg0Q=="],
@@ -3347,70 +3411,6 @@
     "@tdesign/web-components/@popperjs/core": ["@popperjs/core@2.11.8", "https://registry.npmmirror.com/@popperjs/core/-/core-2.11.8.tgz", {}, "sha512-P1st0aksCrn9sGZhp8GMYwBnQsbvAWsZAX44oXNNvLHGqAOcoVxmjZiohstwQ7SqKnbR47akdNi+uleWD8+g6A=="],
 
     "@tiptap/markdown/marked": ["marked@17.0.6", "https://registry.npmmirror.com/marked/-/marked-17.0.6.tgz", { "bin": { "marked": "bin/marked.js" } }, "sha512-gB0gkNafnonOw0obSTEGZTT86IuhILt2Wfx0mWH/1Au83kybTayroZ/V6nS25mN7u8ASy+5fMhgB3XPNrOZdmA=="],
-
-    "@toonflow/ext-canvas-node/typescript": ["typescript@6.0.3", "https://registry.npmmirror.com/typescript/-/typescript-6.0.3.tgz", { "bin": { "tsc": "bin/tsc", "tsserver": "bin/tsserver" } }, "sha512-y2TvuxSZPDyQakkFRPZHKFm+KKVqIisdg9/CZwm9ftvKXLP8NRWj38/ODjNbr43SsoXqNuAisEf1GdCxqWcdBw=="],
-
-    "@toonflow/ext-image/typescript": ["typescript@6.0.3", "https://registry.npmmirror.com/typescript/-/typescript-6.0.3.tgz", { "bin": { "tsc": "bin/tsc", "tsserver": "bin/tsserver" } }, "sha512-y2TvuxSZPDyQakkFRPZHKFm+KKVqIisdg9/CZwm9ftvKXLP8NRWj38/ODjNbr43SsoXqNuAisEf1GdCxqWcdBw=="],
-
-    "@toonflow/ext-md/typescript": ["typescript@6.0.3", "https://registry.npmmirror.com/typescript/-/typescript-6.0.3.tgz", { "bin": { "tsc": "bin/tsc", "tsserver": "bin/tsserver" } }, "sha512-y2TvuxSZPDyQakkFRPZHKFm+KKVqIisdg9/CZwm9ftvKXLP8NRWj38/ODjNbr43SsoXqNuAisEf1GdCxqWcdBw=="],
-
-    "@toonflow/ext-media/typescript": ["typescript@6.0.3", "https://registry.npmmirror.com/typescript/-/typescript-6.0.3.tgz", { "bin": { "tsc": "bin/tsc", "tsserver": "bin/tsserver" } }, "sha512-y2TvuxSZPDyQakkFRPZHKFm+KKVqIisdg9/CZwm9ftvKXLP8NRWj38/ODjNbr43SsoXqNuAisEf1GdCxqWcdBw=="],
-
-    "@toonflow/ext-scaffold/typescript": ["typescript@6.0.3", "https://registry.npmmirror.com/typescript/-/typescript-6.0.3.tgz", { "bin": { "tsc": "bin/tsc", "tsserver": "bin/tsserver" } }, "sha512-y2TvuxSZPDyQakkFRPZHKFm+KKVqIisdg9/CZwm9ftvKXLP8NRWj38/ODjNbr43SsoXqNuAisEf1GdCxqWcdBw=="],
-
-    "@toonflow/ext-txt/typescript": ["typescript@6.0.3", "https://registry.npmmirror.com/typescript/-/typescript-6.0.3.tgz", { "bin": { "tsc": "bin/tsc", "tsserver": "bin/tsserver" } }, "sha512-y2TvuxSZPDyQakkFRPZHKFm+KKVqIisdg9/CZwm9ftvKXLP8NRWj38/ODjNbr43SsoXqNuAisEf1GdCxqWcdBw=="],
-
-    "@toonflow/i18n/typescript": ["typescript@6.0.3", "https://registry.npmmirror.com/typescript/-/typescript-6.0.3.tgz", { "bin": { "tsc": "bin/tsc", "tsserver": "bin/tsserver" } }, "sha512-y2TvuxSZPDyQakkFRPZHKFm+KKVqIisdg9/CZwm9ftvKXLP8NRWj38/ODjNbr43SsoXqNuAisEf1GdCxqWcdBw=="],
-
-    "@toonflow/multi-tenant-admin-web/typescript": ["typescript@6.0.3", "https://registry.npmmirror.com/typescript/-/typescript-6.0.3.tgz", { "bin": { "tsc": "bin/tsc", "tsserver": "bin/tsserver" } }, "sha512-y2TvuxSZPDyQakkFRPZHKFm+KKVqIisdg9/CZwm9ftvKXLP8NRWj38/ODjNbr43SsoXqNuAisEf1GdCxqWcdBw=="],
-
-    "@toonflow/multi-tenant-user-web/typescript": ["typescript@6.0.3", "https://registry.npmmirror.com/typescript/-/typescript-6.0.3.tgz", { "bin": { "tsc": "bin/tsc", "tsserver": "bin/tsserver" } }, "sha512-y2TvuxSZPDyQakkFRPZHKFm+KKVqIisdg9/CZwm9ftvKXLP8NRWj38/ODjNbr43SsoXqNuAisEf1GdCxqWcdBw=="],
-
-    "@toonflow/node-audio/typescript": ["typescript@6.0.3", "https://registry.npmmirror.com/typescript/-/typescript-6.0.3.tgz", { "bin": { "tsc": "bin/tsc", "tsserver": "bin/tsserver" } }, "sha512-y2TvuxSZPDyQakkFRPZHKFm+KKVqIisdg9/CZwm9ftvKXLP8NRWj38/ODjNbr43SsoXqNuAisEf1GdCxqWcdBw=="],
-
-    "@toonflow/node-audio-generation/typescript": ["typescript@6.0.3", "https://registry.npmmirror.com/typescript/-/typescript-6.0.3.tgz", { "bin": { "tsc": "bin/tsc", "tsserver": "bin/tsserver" } }, "sha512-y2TvuxSZPDyQakkFRPZHKFm+KKVqIisdg9/CZwm9ftvKXLP8NRWj38/ODjNbr43SsoXqNuAisEf1GdCxqWcdBw=="],
-
-    "@toonflow/node-frame-analysis/typescript": ["typescript@6.0.3", "https://registry.npmmirror.com/typescript/-/typescript-6.0.3.tgz", { "bin": { "tsc": "bin/tsc", "tsserver": "bin/tsserver" } }, "sha512-y2TvuxSZPDyQakkFRPZHKFm+KKVqIisdg9/CZwm9ftvKXLP8NRWj38/ODjNbr43SsoXqNuAisEf1GdCxqWcdBw=="],
-
-    "@toonflow/node-freeCanvas/typescript": ["typescript@6.0.3", "https://registry.npmmirror.com/typescript/-/typescript-6.0.3.tgz", { "bin": { "tsc": "bin/tsc", "tsserver": "bin/tsserver" } }, "sha512-y2TvuxSZPDyQakkFRPZHKFm+KKVqIisdg9/CZwm9ftvKXLP8NRWj38/ODjNbr43SsoXqNuAisEf1GdCxqWcdBw=="],
-
-    "@toonflow/node-image/typescript": ["typescript@6.0.3", "https://registry.npmmirror.com/typescript/-/typescript-6.0.3.tgz", { "bin": { "tsc": "bin/tsc", "tsserver": "bin/tsserver" } }, "sha512-y2TvuxSZPDyQakkFRPZHKFm+KKVqIisdg9/CZwm9ftvKXLP8NRWj38/ODjNbr43SsoXqNuAisEf1GdCxqWcdBw=="],
-
-    "@toonflow/node-image-generation/typescript": ["typescript@6.0.3", "https://registry.npmmirror.com/typescript/-/typescript-6.0.3.tgz", { "bin": { "tsc": "bin/tsc", "tsserver": "bin/tsserver" } }, "sha512-y2TvuxSZPDyQakkFRPZHKFm+KKVqIisdg9/CZwm9ftvKXLP8NRWj38/ODjNbr43SsoXqNuAisEf1GdCxqWcdBw=="],
-
-    "@toonflow/node-old-photo-restore/typescript": ["typescript@6.0.3", "https://registry.npmmirror.com/typescript/-/typescript-6.0.3.tgz", { "bin": { "tsc": "bin/tsc", "tsserver": "bin/tsserver" } }, "sha512-y2TvuxSZPDyQakkFRPZHKFm+KKVqIisdg9/CZwm9ftvKXLP8NRWj38/ODjNbr43SsoXqNuAisEf1GdCxqWcdBw=="],
-
-    "@toonflow/node-seedvr2-image-upscale/typescript": ["typescript@6.0.3", "https://registry.npmmirror.com/typescript/-/typescript-6.0.3.tgz", { "bin": { "tsc": "bin/tsc", "tsserver": "bin/tsserver" } }, "sha512-y2TvuxSZPDyQakkFRPZHKFm+KKVqIisdg9/CZwm9ftvKXLP8NRWj38/ODjNbr43SsoXqNuAisEf1GdCxqWcdBw=="],
-
-    "@toonflow/node-seedvr2-video-upscale/typescript": ["typescript@6.0.3", "https://registry.npmmirror.com/typescript/-/typescript-6.0.3.tgz", { "bin": { "tsc": "bin/tsc", "tsserver": "bin/tsserver" } }, "sha512-y2TvuxSZPDyQakkFRPZHKFm+KKVqIisdg9/CZwm9ftvKXLP8NRWj38/ODjNbr43SsoXqNuAisEf1GdCxqWcdBw=="],
-
-    "@toonflow/node-shared/typescript": ["typescript@6.0.3", "https://registry.npmmirror.com/typescript/-/typescript-6.0.3.tgz", { "bin": { "tsc": "bin/tsc", "tsserver": "bin/tsserver" } }, "sha512-y2TvuxSZPDyQakkFRPZHKFm+KKVqIisdg9/CZwm9ftvKXLP8NRWj38/ODjNbr43SsoXqNuAisEf1GdCxqWcdBw=="],
-
-    "@toonflow/node-text/typescript": ["typescript@6.0.3", "https://registry.npmmirror.com/typescript/-/typescript-6.0.3.tgz", { "bin": { "tsc": "bin/tsc", "tsserver": "bin/tsserver" } }, "sha512-y2TvuxSZPDyQakkFRPZHKFm+KKVqIisdg9/CZwm9ftvKXLP8NRWj38/ODjNbr43SsoXqNuAisEf1GdCxqWcdBw=="],
-
-    "@toonflow/node-truman-map/typescript": ["typescript@6.0.3", "https://registry.npmmirror.com/typescript/-/typescript-6.0.3.tgz", { "bin": { "tsc": "bin/tsc", "tsserver": "bin/tsserver" } }, "sha512-y2TvuxSZPDyQakkFRPZHKFm+KKVqIisdg9/CZwm9ftvKXLP8NRWj38/ODjNbr43SsoXqNuAisEf1GdCxqWcdBw=="],
-
-    "@toonflow/node-video/typescript": ["typescript@6.0.3", "https://registry.npmmirror.com/typescript/-/typescript-6.0.3.tgz", { "bin": { "tsc": "bin/tsc", "tsserver": "bin/tsserver" } }, "sha512-y2TvuxSZPDyQakkFRPZHKFm+KKVqIisdg9/CZwm9ftvKXLP8NRWj38/ODjNbr43SsoXqNuAisEf1GdCxqWcdBw=="],
-
-    "@toonflow/node-video-generation/typescript": ["typescript@6.0.3", "https://registry.npmmirror.com/typescript/-/typescript-6.0.3.tgz", { "bin": { "tsc": "bin/tsc", "tsserver": "bin/tsserver" } }, "sha512-y2TvuxSZPDyQakkFRPZHKFm+KKVqIisdg9/CZwm9ftvKXLP8NRWj38/ODjNbr43SsoXqNuAisEf1GdCxqWcdBw=="],
-
-    "@toonflow/node-voiceGeneration/typescript": ["typescript@6.0.3", "https://registry.npmmirror.com/typescript/-/typescript-6.0.3.tgz", { "bin": { "tsc": "bin/tsc", "tsserver": "bin/tsserver" } }, "sha512-y2TvuxSZPDyQakkFRPZHKFm+KKVqIisdg9/CZwm9ftvKXLP8NRWj38/ODjNbr43SsoXqNuAisEf1GdCxqWcdBw=="],
-
-    "@toonflow/nodes-scaffold/typescript": ["typescript@6.0.3", "https://registry.npmmirror.com/typescript/-/typescript-6.0.3.tgz", { "bin": { "tsc": "bin/tsc", "tsserver": "bin/tsserver" } }, "sha512-y2TvuxSZPDyQakkFRPZHKFm+KKVqIisdg9/CZwm9ftvKXLP8NRWj38/ODjNbr43SsoXqNuAisEf1GdCxqWcdBw=="],
-
-    "@toonflow/provider-web/typescript": ["typescript@6.0.3", "https://registry.npmmirror.com/typescript/-/typescript-6.0.3.tgz", { "bin": { "tsc": "bin/tsc", "tsserver": "bin/tsserver" } }, "sha512-y2TvuxSZPDyQakkFRPZHKFm+KKVqIisdg9/CZwm9ftvKXLP8NRWj38/ODjNbr43SsoXqNuAisEf1GdCxqWcdBw=="],
-
-    "@toonflow/tool-ask-user/typescript": ["typescript@6.0.3", "https://registry.npmmirror.com/typescript/-/typescript-6.0.3.tgz", { "bin": { "tsc": "bin/tsc", "tsserver": "bin/tsserver" } }, "sha512-y2TvuxSZPDyQakkFRPZHKFm+KKVqIisdg9/CZwm9ftvKXLP8NRWj38/ODjNbr43SsoXqNuAisEf1GdCxqWcdBw=="],
-
-    "@toonflow/tool-browser/typescript": ["typescript@6.0.3", "https://registry.npmmirror.com/typescript/-/typescript-6.0.3.tgz", { "bin": { "tsc": "bin/tsc", "tsserver": "bin/tsserver" } }, "sha512-y2TvuxSZPDyQakkFRPZHKFm+KKVqIisdg9/CZwm9ftvKXLP8NRWj38/ODjNbr43SsoXqNuAisEf1GdCxqWcdBw=="],
-
-    "@toonflow/tool-canvas/typescript": ["typescript@6.0.3", "https://registry.npmmirror.com/typescript/-/typescript-6.0.3.tgz", { "bin": { "tsc": "bin/tsc", "tsserver": "bin/tsserver" } }, "sha512-y2TvuxSZPDyQakkFRPZHKFm+KKVqIisdg9/CZwm9ftvKXLP8NRWj38/ODjNbr43SsoXqNuAisEf1GdCxqWcdBw=="],
-
-    "@toonflow/tool-plugin-developer/typescript": ["typescript@6.0.3", "https://registry.npmmirror.com/typescript/-/typescript-6.0.3.tgz", { "bin": { "tsc": "bin/tsc", "tsserver": "bin/tsserver" } }, "sha512-y2TvuxSZPDyQakkFRPZHKFm+KKVqIisdg9/CZwm9ftvKXLP8NRWj38/ODjNbr43SsoXqNuAisEf1GdCxqWcdBw=="],
-
-    "@toonflow/tool-truman-map/typescript": ["typescript@6.0.3", "https://registry.npmmirror.com/typescript/-/typescript-6.0.3.tgz", { "bin": { "tsc": "bin/tsc", "tsserver": "bin/tsserver" } }, "sha512-y2TvuxSZPDyQakkFRPZHKFm+KKVqIisdg9/CZwm9ftvKXLP8NRWj38/ODjNbr43SsoXqNuAisEf1GdCxqWcdBw=="],
-
-    "@toonflow/web/typescript": ["typescript@6.0.3", "https://registry.npmmirror.com/typescript/-/typescript-6.0.3.tgz", { "bin": { "tsc": "bin/tsc", "tsserver": "bin/tsserver" } }, "sha512-y2TvuxSZPDyQakkFRPZHKFm+KKVqIisdg9/CZwm9ftvKXLP8NRWj38/ODjNbr43SsoXqNuAisEf1GdCxqWcdBw=="],
 
     "@vue-flow/core/@vueuse/core": ["@vueuse/core@10.11.1", "https://registry.npmmirror.com/@vueuse/core/-/core-10.11.1.tgz", { "dependencies": { "@types/web-bluetooth": "^0.0.20", "@vueuse/metadata": "10.11.1", "@vueuse/shared": "10.11.1", "vue-demi": ">=0.14.8" } }, "sha512-guoy26JQktXPcz+0n3GukWIy/JDNKti9v6VEMu6kV2sYBsWuGiTU8OWdg+ADfUbHg3/3DlqySDe7JmdHrktiww=="],
 

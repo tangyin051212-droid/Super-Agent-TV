@@ -17,14 +17,14 @@
 
 <script setup lang="ts">
 import { defineAsyncComponent } from "vue";
-import { markMessages, translate } from "@toonflow/i18n/vue";
+import { markMessages, translate } from "@super-agent-tv/i18n/vue";
 
 defineProps<{ kind: "sceneComposer" | "viewfinder" | "assetSearch" }>();
 const labels = markMessages({ sceneComposer: "预演描述", viewfinder: "取景窗", assetSearch: "搜索主素材" });
 const sceneComposer = defineAsyncComponent(() => import("@/pages/home/pages/trumanMap/sceneComposer.vue"));
-const assetSearchControls = defineAsyncComponent(() => import("@toonflow/node-truman-map/assetSearchControls"));
-const cameraViewfinder = defineAsyncComponent(() => import("@toonflow/node-truman-map/cameraViewfinder"));
-const timelineTransport = defineAsyncComponent(() => import("@toonflow/node-truman-map/timelineTransport"));
+const assetSearchControls = defineAsyncComponent(() => import("@super-agent-tv/node-truman-map/assetSearchControls"));
+const cameraViewfinder = defineAsyncComponent(() => import("@super-agent-tv/node-truman-map/cameraViewfinder"));
+const timelineTransport = defineAsyncComponent(() => import("@super-agent-tv/node-truman-map/timelineTransport"));
 </script>
 
 <style scoped lang="scss">

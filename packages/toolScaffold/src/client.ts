@@ -2,19 +2,19 @@ import * as vueRuntime from "vue";
 import * as elementPlusRuntime from "element-plus";
 import axios from "axios";
 import formCreate from "@form-create/element-ui";
-import { createTranslator } from "@toonflow/i18n/vue";
+import { createTranslator } from "@super-agent-tv/i18n/vue";
 import type { Component } from "vue";
 
-export { createBrowserAsr, isBrowserAsrSupported, isBrowserAudioAsrSupported, transcribeBrowserAudio } from "@toonflow/asr";
-export * from "@toonflow/plugin-server/localModelClient";
-export type { BrowserAsrState, BrowserAsrResult, BrowserAsrError, BrowserAsrOptions, BrowserAudioAsrOptions } from "@toonflow/asr";
+export { createBrowserAsr, isBrowserAsrSupported, isBrowserAudioAsrSupported, transcribeBrowserAudio } from "@super-agent-tv/asr";
+export * from "@super-agent-tv/plugin-server/localModelClient";
+export type { BrowserAsrState, BrowserAsrResult, BrowserAsrError, BrowserAsrOptions, BrowserAudioAsrOptions } from "@super-agent-tv/asr";
 
 type ToolRenderer = { name: string; tools: string[]; url: string };
 const toolWindow = window as typeof window & {
-  toonflowToolHost?: { vue: typeof vueRuntime; elementPlus: typeof elementPlusRuntime; axios: typeof axios; formCreate: typeof formCreate; i18n: { createTranslator: typeof createTranslator } };
-  toonflowToolViews?: Record<string, Record<string, Component>>;
+  superAgentTvToolHost?: { vue: typeof vueRuntime; elementPlus: typeof elementPlusRuntime; axios: typeof axios; formCreate: typeof formCreate; i18n: { createTranslator: typeof createTranslator } };
+  superAgentTvToolViews?: Record<string, Record<string, Component>>;
 };
-toolWindow.toonflowToolHost = { vue: vueRuntime, elementPlus: elementPlusRuntime, axios, formCreate, i18n: { createTranslator } };
+toolWindow.superAgentTvToolHost = { vue: vueRuntime, elementPlus: elementPlusRuntime, axios, formCreate, i18n: { createTranslator } };
 const componentLoads = new Map<string, { pending: Promise<Record<string, Component>>; components: Map<string, Component> }>();
 let rendererRequest: Promise<ToolRenderer[]> | undefined;
 
@@ -55,7 +55,7 @@ export async function loadToolComponent(toolName: string): Promise<Component | u
       script.src = renderer.url;
       script.onload = () => {
         script.remove();
-        const components = toolWindow.toonflowToolViews?.[renderer.name];
+        const components = toolWindow.superAgentTvToolViews?.[renderer.name];
         if (!components || typeof components !== "object") reject(new Error(`工具包未导出界面：${renderer.name}`));
         else resolve(components);
       };

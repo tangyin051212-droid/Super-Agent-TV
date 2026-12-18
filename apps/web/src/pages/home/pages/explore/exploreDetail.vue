@@ -8,7 +8,7 @@
         </div>
         <div v-if="loading" class="detailLoading" role="status" aria-live="polite">正在加载作品…</div>
         <div v-else-if="loadError" class="detailLoading" role="alert">
-          <span>{{ loadError }}</span>
+          <span><errorNotice :message="loadError" /></span>
           <el-button @click="loadDetail">重试</el-button>
         </div>
         <div v-else-if="videoFailed" class="detailLoading" role="alert">
@@ -33,7 +33,7 @@
             <el-button class="processButton" type="primary" :icon="IconTopologyStar3" :loading="processLoading" @click="showProcess">查看制作过程</el-button>
           </div>
         </div>
-        <p v-if="actionError" class="actionError" role="alert">{{ actionError }}</p>
+        <p v-if="actionError" class="actionError" role="alert"><errorNotice :message="actionError" /></p>
       </div>
     </div>
   </el-dialog>
@@ -43,19 +43,20 @@
         <span v-if="cloneStatus" role="status" aria-live="polite">{{ cloneStatus }}</span>
         <el-button type="primary" :icon="IconCopy" :loading="cloning" @click="cloneProject">克隆项目</el-button>
       </div>
-      <p v-if="cloneError" class="cloneError" role="alert">{{ cloneError }}</p>
+      <p v-if="cloneError" class="cloneError" role="alert"><errorNotice :message="cloneError" /></p>
     </template>
   </exploreProcess>
   <workspacePicker ref="directoryPicker" hideTrigger />
 </template>
 
 <script setup lang="ts">
+import errorNotice from "@super-agent-tv/node-shared/errorNotice";
 import axios from "axios";
-import { t, translate } from "@toonflow/i18n/vue";
+import { t, translate } from "@super-agent-tv/i18n/vue";
 import { onBeforeUnmount, ref, shallowRef, watch } from "vue";
 import { ElMessage } from "element-plus";
 import { IconArrowLeft, IconShare, IconTopologyStar3, IconCopy, IconX } from "@tabler/icons-vue";
-import type { ExploreDetail, ExploreProcess } from "@toonflow/server/channel";
+import type { ExploreDetail, ExploreProcess } from "@super-agent-tv/server/channel";
 import http from "@/lib/http";
 import { writeClipboardText } from "@/lib/clipboard";
 import useWorkspaceFiles from "@/lib/workspaceFiles";

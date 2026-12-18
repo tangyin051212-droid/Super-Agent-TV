@@ -3,7 +3,7 @@
     <template #reference>
       <el-button class="settingsButton" text size="small" :disabled="disabled" :aria-expanded="settingsVisible" aria-label="图片生成设置">
         <span class="ratioShape" :style="ratioStyle(ratio)" aria-hidden="true" />
-        <span>{{ [ratio, size, "1张"].filter(Boolean).join(" · ") }}</span>
+        <span>{{ [ratio === "auto" ? "自动比例" : ratio, size === "auto" ? "自动尺寸" : size, "1张"].filter(Boolean).join(" · ") }}</span>
         <component :is="settingsVisible ? IconChevronDown : IconChevronUp" :size="14" aria-hidden="true" />
       </el-button>
     </template>
@@ -16,7 +16,7 @@
       </template>
       <div v-else-if="sizes.length === 1" class="singleRatio singleSize">
         <span class="sectionLabel">分辨率</span>
-        <span class="fixedValue">{{ sizes[0] }}</span>
+        <span class="fixedValue">{{ sizes[0] === "auto" ? "平台自动" : sizes[0] }}</span>
       </div>
       <div v-if="ratios.length > 1" class="sectionLabel">比例</div>
       <div v-if="ratios.length > 1" class="ratioOptions" role="group" aria-label="图片比例">
@@ -30,7 +30,7 @@
           @click="ratio = item">
           <span class="ratioContent">
             <span class="ratioShape" :style="ratioStyle(item)" aria-hidden="true" />
-            <span>{{ item }}</span>
+            <span>{{ item === "auto" ? "自动" : item }}</span>
           </span>
         </el-button>
       </div>
@@ -47,7 +47,7 @@
 import { ref } from "vue";
 import { ElButton, ElPopover, ElRadioGroup, ElRadioButton } from "element-plus";
 import { IconChevronDown, IconChevronUp } from "@tabler/icons-vue";
-import type { NodeMediaModel } from "@toonflow/nodes-scaffold/runtime";
+import type { NodeMediaModel } from "@super-agent-tv/nodes-scaffold/runtime";
 import modelForm from "./modelForm.vue";
 
 defineProps<{ sizes: string[]; ratios: string[]; model?: NodeMediaModel; disabled?: boolean }>();
@@ -57,6 +57,7 @@ const ratio = defineModel<string>("ratio", { required: true });
 const other = defineModel<Record<string, unknown>>("other", { required: true });
 
 function ratioStyle(value: string) {
+  if (value === "auto") return { display: "none" };
   const [width = 1, height = 1] = value.split(":").map(Number);
   return { width: `${16 * Math.min(width / height, 1)}px`, height: `${16 * Math.min(height / width, 1)}px` };
 }

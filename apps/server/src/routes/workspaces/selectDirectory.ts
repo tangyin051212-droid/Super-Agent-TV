@@ -1,7 +1,7 @@
 import { Router } from "express";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
-import { realpath, stat } from "@toonflow/file";
+import { realpath, stat } from "@super-agent-tv/file";
 import { z } from "zod";
 import u from "@/utils";
 import { validateFields } from "@/lib/middleware";
@@ -10,15 +10,15 @@ import { getRuntimePlatform } from "@/lib/platform";
 
 const router = Router();
 const runFile = promisify(execFile);
-const resultMarker = "toonflowFolder:";
-const nonInteractiveMarker = "toonflowNonInteractive";
+const resultMarker = "superAgentTvFolder:";
+const nonInteractiveMarker = "superAgentTvNonInteractive";
 
 // ACT: 同一后端进程的 Windows WindowStation/Desktop 在生命周期内不变；首次检测到处于非交互/隔离桌面后缓存，后续 0ms 降级，避免挂起转圈。
 let cachedWindowsInteractive: boolean | null = null;
 
 const windowsScript = `
 $ErrorActionPreference = "Stop"
-$InitialDir = $env:TOONFLOW_PICKER_INITIAL_DIR
+$InitialDir = $env:SUPER_AGENT_TV_PICKER_INITIAL_DIR
 [Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false)
 Add-Type -AssemblyName System.Windows.Forms
 [System.Windows.Forms.Application]::EnableVisualStyles()
@@ -28,7 +28,7 @@ using System;
 using System.Text;
 using System.Runtime.InteropServices;
 
-public static class ToonflowFolderPicker {
+public static class SuperAgentTvFolderPicker {
   [DllImport("user32.dll")]
   private static extern IntPtr GetProcessWindowStation();
 
@@ -129,7 +129,7 @@ public static class ToonflowFolderPicker {
 "@
 
 Add-Type -TypeDefinition $csharp -Language CSharp
-if (-not [ToonflowFolderPicker]::IsInteractiveDefaultDesktop()) {
+if (-not [SuperAgentTvFolderPicker]::IsInteractiveDefaultDesktop()) {
   [Console]::Write("\`n${nonInteractiveMarker}\`n")
   exit 0
 }
@@ -146,7 +146,7 @@ try {
   $owner.TopMost = $true
   $owner.Activate()
   try {
-    $selected = [ToonflowFolderPicker]::Pick($owner.Handle, $InitialDir, "选择文件夹")
+    $selected = [SuperAgentTvFolderPicker]::Pick($owner.Handle, $InitialDir, "选择文件夹")
   } catch {
     $fallback = [System.Windows.Forms.FolderBrowserDialog]::new()
     $fallback.Description = "选择文件夹"
@@ -218,7 +218,7 @@ export default router.post("/", validateFields({
       const { stdout } = await runFile(
         "powershell.exe",
         ["-NoProfile", "-NonInteractive", "-STA", "-EncodedCommand", encodedScript],
-        { windowsHide: true, signal: controller.signal, env: { ...process.env, TOONFLOW_PICKER_INITIAL_DIR: initialDirectory } },
+        { windowsHide: true, signal: controller.signal, env: { ...process.env, SUPER_AGENT_TV_PICKER_INITIAL_DIR: initialDirectory } },
       );
       const parsed = parseWindowsSelection(stdout);
       cachedWindowsInteractive = parsed.interactive;

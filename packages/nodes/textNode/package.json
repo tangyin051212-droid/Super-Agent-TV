@@ -1,5 +1,5 @@
 {
-  "name": "@toonflow/node-text",
+  "name": "@super-agent-tv/node-text",
   "version": "2.0.0",
   "private": true,
   "type": "module",
@@ -33,11 +33,11 @@
   },
   "dependencies": {
     "@tabler/icons-vue": "^3.46.0",
-    "@toonflow/asset-paths": "workspace:*"
+    "@super-agent-tv/asset-paths": "workspace:*"
   },
   "devDependencies": {
-    "@toonflow/node-shared": "workspace:*",
-    "@toonflow/nodes-scaffold": "workspace:*",
+    "@super-agent-tv/node-shared": "workspace:*",
+    "@super-agent-tv/nodes-scaffold": "workspace:*",
     "typescript": "~6.0.3",
     "vite": "^8.2.2",
     "vue-tsc": "^3.3.11"

@@ -21,6 +21,7 @@ export default Router().put(
   validateFields({
     id: z.string().min(1).max(120),
     label: z.string().min(1).max(120).optional(),
+    loginAccount: z.string().max(254).optional(),
     enabled: z.boolean().optional(),
     notes: z.string().max(500).optional(),
     weight: z.number().int().min(1).max(20).optional(),

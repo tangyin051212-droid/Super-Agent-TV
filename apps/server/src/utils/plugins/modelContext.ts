@@ -1,5 +1,5 @@
-import type { ToolContext } from "@toonflow/tools-scaffold/runtime";
-import type { LocalModelDefinition } from "@toonflow/plugin-server/localModels";
+import type { ToolContext } from "@super-agent-tv/tools-scaffold/runtime";
+import type { LocalModelDefinition } from "@super-agent-tv/plugin-server/localModels";
 import { getStatus } from "@/utils/localModel";
 import { runLocalModel } from "@/utils/localModel/inference";
 import { mutatePluginModel } from "@/utils/localModel/pluginChanges";

@@ -1,8 +1,8 @@
 import { randomBytes } from "node:crypto";
 import { dirname, join } from "node:path";
-import { existsSync, mkdir, readFile, rm, writeAtomic } from "@toonflow/file";
+import { existsSync, mkdir, readFile, rm, writeAtomic } from "@super-agent-tv/file";
 import conf from "@/utils/conf";
-import { parseBatchCookieLines, parseCookieInput } from "@/utils/muse/accountStore";
+import { parseBatchCookieLines, parseCookieInput, publicLoginAccount } from "@/utils/muse/accountStore";
 import { normalizeProxy, publicProxy } from "@/utils/muse/proxyRelay";
 import type { MuseProxyConfig } from "@/utils/muse/types";
 import type {
@@ -30,14 +30,33 @@ import {
 } from "./types";
 
 const baseCooldownMs = 30_000;
-const captchaRearmMs = 5 * 60 * 1000;
 const maxCooldownMs = 10 * 60 * 1000;
+
+const failureMessages = {
+  rate_limit: "平台限流，账号正在冷却，请稍后重试。",
+  transient: "生成任务暂时无法完成，请稍后重试。",
+  quota: "今日额度已耗尽，请明天再试。",
+  captcha: "安全验证失败，请在平台完成人机验证后重试。",
+  logged_out: "登录失效，请在设置中重新登录。",
+  subscription_required: "当前账号没有该模型的使用权限，请检查订阅或选择其他模型。",
+  cooling: "服务暂时不可用，账号正在临时冷却，请稍后重试。",
+  noAccount: "没有可用于目标平台的账号，请在设置中添加账号。",
+  disabled: "目标平台的账号均已停用，请在设置中启用账号。",
+} satisfies Record<DoubaoFailureKind | "cooling" | "noAccount" | "disabled", string>;
+
+export class DoubaoAccountError extends Error {
+  readonly code = "MEDIA_TASK_FAILED";
+
+  constructor(readonly step: keyof typeof failureMessages, pool: DoubaoPoolKind) {
+    super(step === "quota" ? `今日${pool === "image" ? "图片" : "视频"}额度已耗尽，请明天再试。` : failureMessages[step]);
+  }
+}
 
 const defaultConfig: DoubaoConfig = {
   chromiumPath: "",
-  concurrency: 2,
-  imageTimeoutSec: 240,
-  videoTimeoutSec: 600,
+  concurrency: 6,
+  perAccount: 3,
+  dolaConcurrency: 2,
   preferPlatform: "auto",
 };
 
@@ -102,13 +121,19 @@ function hydrateQuotaPool(raw: unknown): DoubaoQuotaPoolState {
     usedPoints,
     usedCount,
     exhaustedAt: Number(obj.exhaustedAt) > 0 ? Number(obj.exhaustedAt) : 0,
-    exhaustedReason: typeof obj.exhaustedReason === "string" ? obj.exhaustedReason : "",
+    exhaustedReason: tier === "C" ? failureMessages.quota : "",
     exhaustedModel: typeof obj.exhaustedModel === "string" ? obj.exhaustedModel : "",
   };
 }
 
 function createAccountId(platform: DoubaoPlatform): string {
   return `${platform}_${randomBytes(5).toString("hex")}`;
+}
+
+function sanitizeNickname(value: unknown): string | undefined {
+  if (typeof value !== "string") return undefined;
+  const cleaned = value.replace(/\s+/g, " ").trim().slice(0, 64);
+  return cleaned || undefined;
 }
 
 function buildCookiePreview(platform: DoubaoPlatform, cookies: Record<string, string>): string {
@@ -121,19 +146,21 @@ function buildCookiePreview(platform: DoubaoPlatform, cookies: Record<string, st
 }
 
 export function classifyDoubaoFailure(message: string): DoubaoFailureKind {
-  if (/710022002|710022004|人机验证|安全验证|滑块|captcha|security verification/i.test(message)) return "captcha";
+  // 本地浏览器和参考图下载的 HTTP 状态不能证明平台账号已失效。
+  if (/^(?:CDP HTTP|下载参考图失败 \(HTTP) \d{3}\)?$/i.test(message)) return "transient";
+  if (/710022002|710022004|人机验证|安全验证|请完成验证|滑块|captcha|security verification/i.test(message)) return "captcha";
   if (
-    /6110601(?:1[6-9]|2\d|3[0-3])|免费次数已?用完|今日.{0,12}次数已?用完|额度不足|额度用完|额度已用完?|创作额度|每日上限|配额已?用完|免费体验套餐不可用于创作|out of credits|usage limit|daily limit/i.test(
+    /6110601(?:1[6-9]|2\d|3[0-3])|免费(?:次数|数量|额度|体验).{0,8}(?:已)?(?:用完|耗尽|用尽)|今日.{0,12}(?:免费|视频).{0,12}(?:数量|次数|额度).{0,6}(?:用完|耗尽|用尽)|额度不足|额度用完|额度已用完|(?:达到|超过|已达)每日上限|配额已?用完|免费体验套餐不可用于创作|out of credits|(?:usage|daily) limit (?:reached|exceeded)|(?:reached|exceeded) (?:your )?(?:usage|daily) limit/i.test(
       message,
     )
   ) {
     return "quota";
   }
-  if (/开通订阅|订阅畅享|升级套餐|仅限订阅|需要已开通订阅|会员专属|需要开通.{0,8}会员|need_upgrade/i.test(message)) {
+  if (/当前权益不可使用|权益不可使用|开通订阅|订阅畅享|升级套餐|仅限订阅|需要已开通订阅|会员专属|需要开通.{0,8}会员|need_upgrade/i.test(message)) {
     return "subscription_required";
   }
-  if (/未登录|登录已过期|会话失效|登录态已失效|登录态失效|请先登录|请重新登录|跳转到登录页|\bHTTP 40[13]\b/i.test(message)) return "logged_out";
-  if (/访问频繁|请求过于频繁|稍后重试|rate\s*limit|too many requests/i.test(message)) return "rate_limit";
+  if (/未登录|(?:登录态?|会话)已?(?:过期|失效)|请先登录|请重新登录|跳转到登录页|\bHTTP 40[13]\b/i.test(message)) return "logged_out";
+  if (/访问频繁|请求过于频繁|限流|\bHTTP 429\b|rate\s*limit|too many requests/i.test(message)) return "rate_limit";
   return "transient";
 }
 
@@ -141,7 +168,16 @@ class DoubaoAccountStore {
   private loaded = false;
   private accounts: DoubaoAccountRecord[] = [];
   private config: DoubaoConfig = { ...defaultConfig };
-  private busyIds = new Set<string>();
+  private busyIds = new Map<string, number>();
+
+  private limit(account: DoubaoAccountRecord) {
+    return Math.min(this.config.concurrency, account.platform === "dola" ? this.config.dolaConcurrency : this.config.perAccount);
+  }
+
+  private hasRoom(account: DoubaoAccountRecord) {
+    return (this.busyIds.get(account.id) ?? 0) < this.limit(account);
+  }
+
   private activeSlots = 0;
   private waiters: Array<() => void> = [];
   private ioQueue: Promise<unknown> = Promise.resolve();
@@ -167,9 +203,8 @@ class DoubaoAccountStore {
           this.accounts = list
             .filter((item): item is Record<string, unknown> => Boolean(item && typeof item === "object"))
             .map(item => this.hydrateAccount(item));
-        } catch (error) {
-          console.warn("[Doubao] 读取 accounts.json 失败，使用空列表：", error);
-          this.accounts = [];
+        } catch {
+          throw new Error("豆包 / Dola 账号配置读取失败，请检查配置文件。");
         }
       }
 
@@ -178,8 +213,8 @@ class DoubaoAccountStore {
         try {
           const text = await readFile(configPath, "utf8");
           this.config = this.sanitizeConfig(JSON.parse(text) as Partial<DoubaoConfig>);
-        } catch (error) {
-          console.warn("[Doubao] 读取 config.json 失败，使用默认配置：", error);
+        } catch {
+          console.warn("[Doubao] 运行配置读取失败，使用默认配置");
           this.config = { ...defaultConfig };
         }
       }
@@ -233,7 +268,13 @@ class DoubaoAccountStore {
       subscriptionTier = raw.subscription === "vip" ? "std" : "free";
     }
 
-    const lastError = typeof raw.lastError === "string" ? raw.lastError : "";
+    // 旧记录可能保存过平台原文，恢复时只保留固定分类。
+    let lastError = "";
+    if (rawHealth === "logged_out" || rawHealth === "captcha") lastError = failureMessages[rawHealth];
+    else if (rawHealth === "quota_exhausted") lastError = failureMessages.quota;
+    else if (typeof raw.lastError === "string" && raw.lastError) {
+      lastError = Object.values(failureMessages).find(text => text === raw.lastError) ?? failureMessages[classifyDoubaoFailure(raw.lastError)];
+    }
     const hasPersistedPools = Boolean(raw.imagePool || raw.videoPool);
     const imagePool = hydrateQuotaPool(raw.imagePool);
     const videoPool = hydrateQuotaPool(raw.videoPool);
@@ -244,10 +285,10 @@ class DoubaoAccountStore {
       if (!hasPersistedPools) {
         imagePool.tier = "C";
         imagePool.exhaustedAt = nowMs;
-        imagePool.exhaustedReason = lastError || "历史额度耗尽状态迁移";
+        imagePool.exhaustedReason = failureMessages.quota;
         videoPool.tier = "C";
         videoPool.exhaustedAt = nowMs;
-        videoPool.exhaustedReason = lastError || "历史额度耗尽状态迁移";
+        videoPool.exhaustedReason = failureMessages.quota;
       }
     }
 
@@ -270,6 +311,8 @@ class DoubaoAccountStore {
     const record: DoubaoAccountRecord = {
       id: typeof raw.id === "string" && raw.id.trim() ? raw.id.trim() : createAccountId(platform),
       label: typeof raw.label === "string" && raw.label.trim() ? raw.label.trim() : `${platformMeta(platform).label}账号`,
+      loginAccount: typeof raw.loginAccount === "string" ? raw.loginAccount.trim() || undefined : undefined,
+      nickname: sanitizeNickname(raw.nickname),
       platform,
       cookies,
       cookiesExp,
@@ -279,6 +322,7 @@ class DoubaoAccountStore {
       weight: Number.isFinite(Number(raw.weight)) && Number(raw.weight) > 0 ? Math.min(20, Math.floor(Number(raw.weight))) : 1,
       cooldownUntil: Number.isFinite(Number(raw.cooldownUntil)) && Number(raw.cooldownUntil) > 0 ? Number(raw.cooldownUntil) : null,
       dailyUsed: Math.max(0, Number(raw.dailyUsed) || 0),
+      usageIds: Array.isArray(raw.usageIds) ? raw.usageIds.filter(id => typeof id === "string" && /^[a-f0-9-]{36}$/.test(id)) : [],
       dailyResetAt: Number(raw.dailyResetAt) > 0 ? Number(raw.dailyResetAt) : nextBeijingMidnight(nowMs),
       consecutiveFailures: Math.max(0, Number(raw.consecutiveFailures) || 0),
       totalCalls: Math.max(0, Number(raw.totalCalls) || 0),
@@ -292,10 +336,7 @@ class DoubaoAccountStore {
       videoPool,
       subscriptionTier,
       subscriptionSku: typeof raw.subscriptionSku === "string" ? raw.subscriptionSku : "",
-      subscriptionLabel:
-        typeof raw.subscriptionLabel === "string" && raw.subscriptionLabel.trim()
-          ? raw.subscriptionLabel.trim()
-          : getSubscriptionTierLabel(subscriptionTier),
+      subscriptionLabel: getSubscriptionTierLabel(subscriptionTier),
       officialQuotaRemaining,
       officialQuotaTotal,
       unlockedModels,
@@ -317,9 +358,9 @@ class DoubaoAccountStore {
     const preferPlatform = raw.preferPlatform === "doubao" || raw.preferPlatform === "dola" ? raw.preferPlatform : "auto";
     return {
       chromiumPath: typeof raw.chromiumPath === "string" ? raw.chromiumPath.trim() : defaultConfig.chromiumPath,
+      perAccount: clamp(raw.perAccount, 1, 4, defaultConfig.perAccount),
+      dolaConcurrency: clamp(raw.dolaConcurrency, 1, 4, defaultConfig.dolaConcurrency),
       concurrency: clamp(raw.concurrency, 1, 16, defaultConfig.concurrency),
-      imageTimeoutSec: clamp(raw.imageTimeoutSec, 60, 1200, defaultConfig.imageTimeoutSec),
-      videoTimeoutSec: clamp(raw.videoTimeoutSec, 120, 1800, defaultConfig.videoTimeoutSec),
       preferPlatform,
     };
   }
@@ -363,10 +404,14 @@ class DoubaoAccountStore {
     let changed = false;
     if (nowMs >= account.dailyResetAt) {
       account.dailyUsed = 0;
+      account.usageIds = [];
       account.dailyResetAt = nextBeijingMidnight(nowMs);
       account.imagePool = createEmptyQuotaPool();
       account.videoPool = createEmptyQuotaPool();
       account.lockedModels = [];
+      if (account.lastError === failureMessages.quota || account.lastError === failureMessages.subscription_required) {
+        account.lastError = "";
+      }
       if (account.health === "quota_exhausted") {
         account.health = "healthy";
         account.consecutiveFailures = 0;
@@ -383,18 +428,7 @@ class DoubaoAccountStore {
       account.lastError = "";
       changed = true;
     }
-    if (account.health === "captcha") {
-      if (account.cooldownUntil === null) {
-        account.cooldownUntil = nowMs + captchaRearmMs;
-        changed = true;
-      } else if (nowMs >= account.cooldownUntil) {
-        account.health = "healthy";
-        account.consecutiveFailures = 0;
-        account.lastError = "";
-        account.cooldownUntil = null;
-        changed = true;
-      }
-    }
+    // 需要平台验证的账号只在实际验证成功后恢复。
     return changed;
   }
 
@@ -402,7 +436,7 @@ class DoubaoAccountStore {
     this.refreshAccountState(account);
     if (!account.enabled) return false;
     if (!hasEssentialDoubaoCookie(account.platform, account.cookies)) return false;
-    if (this.busyIds.has(account.id)) return false;
+    if (!this.hasRoom(account)) return false;
     return account.health === "healthy" || account.health === "unknown";
   }
 
@@ -421,11 +455,15 @@ class DoubaoAccountStore {
     return {
       id: account.id,
       label: account.label,
+      loginAccount: publicLoginAccount(account),
+      nickname: account.nickname,
       platform: account.platform,
       enabled: account.enabled,
       health: account.health,
       available: this.isAvailableInternal(account) && anyPoolUsable,
       busy: this.busyIds.has(account.id),
+      activeTasks: this.busyIds.get(account.id) ?? 0,
+      taskLimit: this.limit(account),
       weight: account.weight,
       cooldownRemainingMs,
       dailyUsed: account.dailyUsed,
@@ -453,7 +491,7 @@ class DoubaoAccountStore {
       },
       subscriptionTier: account.subscriptionTier,
       subscriptionSku: account.subscriptionSku,
-      subscriptionLabel: account.subscriptionLabel || getSubscriptionTierLabel(account.subscriptionTier),
+      subscriptionLabel: getSubscriptionTierLabel(account.subscriptionTier),
       officialQuotaRemaining: account.officialQuotaRemaining,
       officialQuotaTotal: account.officialQuotaTotal,
       unlockedModels: [...account.unlockedModels],
@@ -500,10 +538,14 @@ class DoubaoAccountStore {
           && hasEssentialDoubaoCookie(item.platform, item.cookies)
           && (
             item.subscriptionDetectedAt === 0
-            || !item.subscriptionSku
-            || nowSec - item.subscriptionDetectedAt > 1800
-            || (item.subscriptionTier !== "free" && item.subscriptionTier !== "dola_free" && item.officialQuotaRemaining === null)
-            || (item.subscriptionTier === "free" && item.officialQuotaRemaining === 0)
+            || !publicLoginAccount(item)
+            || !item.nickname
+            || (item.platform === "doubao" && (
+              !item.subscriptionSku
+              || item.subscriptionTier === "exp_work"
+              || nowSec - item.subscriptionDetectedAt > 1800
+              || item.officialQuotaRemaining === null
+            ))
           ),
       )
       .map(item => item.id);
@@ -579,6 +621,8 @@ class DoubaoAccountStore {
 
   async addAccount(params: {
     label?: string;
+    loginAccount?: string;
+    nickname?: string;
     platform: DoubaoPlatform;
     cookies: Record<string, string>;
     cookiesExp?: Record<string, number>;
@@ -614,6 +658,8 @@ class DoubaoAccountStore {
       const record: DoubaoAccountRecord = {
         id: createAccountId(params.platform),
         label: params.label?.trim() || defaultLabel,
+        loginAccount: params.loginAccount?.trim() || undefined,
+        nickname: sanitizeNickname(params.nickname),
         platform: params.platform,
         cookies: { ...params.cookies },
         cookiesExp: { ...(params.cookiesExp ?? {}) },
@@ -655,6 +701,7 @@ class DoubaoAccountStore {
     platform: DoubaoPlatform;
     rawCookies: string;
     label?: string;
+    loginAccount?: string;
     notes?: string;
     proxy?: unknown;
     batch?: boolean;
@@ -700,6 +747,7 @@ class DoubaoAccountStore {
     const created = await this.addAccount({
       platform: params.platform,
       label: params.label,
+      loginAccount: params.loginAccount,
       cookies: parsed.cookies,
       cookiesExp: parsed.cookiesExp,
       localStorage: sanitizedStorage,
@@ -714,6 +762,8 @@ class DoubaoAccountStore {
     id: string,
     patch: {
       label?: string;
+      loginAccount?: string;
+      nickname?: string;
       enabled?: boolean;
       notes?: string;
       weight?: number;
@@ -780,6 +830,12 @@ class DoubaoAccountStore {
         account.lastError = "";
       }
 
+      if (typeof patch.loginAccount === "string" && patch.loginAccount.trim() !== publicLoginAccount(account)) {
+        account.loginAccount = patch.loginAccount.trim() || undefined;
+      }
+      if (typeof patch.nickname === "string") {
+        account.nickname = sanitizeNickname(patch.nickname);
+      }
       await this.saveAccountsLocked();
       this.notifyWaiters();
       return this.toPublic(account);
@@ -847,6 +903,20 @@ class DoubaoAccountStore {
     });
   }
 
+  private recordSuccess(account: DoubaoAccountRecord): void {
+    this.refreshAccountState(account);
+    const nowSec = Date.now() / 1000;
+    account.lastCheckedAt = nowSec;
+    account.lastOkAt = nowSec;
+    // 较早提交的任务完成时，只计用量，不覆盖并发任务刚写入的限制。
+    if (account.health !== "unknown" && account.health !== "healthy") return;
+    account.health = "healthy";
+    account.consecutiveFailures = 0;
+    if (account.imagePool.tier !== "C" && account.videoPool.tier !== "C" && !account.lockedModels.length) {
+      account.lastError = "";
+    }
+  }
+
   async markOk(id: string, options: { incrementCalls?: boolean; poolKind?: DoubaoPoolKind; points?: number } = {}): Promise<void> {
     if (options.poolKind) {
       await this.recordPoolUsage(id, options.poolKind, options.points ?? 1);
@@ -856,14 +926,7 @@ class DoubaoAccountStore {
     await this.serialize(async () => {
       const account = this.accounts.find(item => item.id === id);
       if (!account) return;
-      this.refreshAccountState(account);
-      const nowSec = Date.now() / 1000;
-      account.health = "healthy";
-      account.cooldownUntil = null;
-      account.consecutiveFailures = 0;
-      account.lastError = "";
-      account.lastCheckedAt = nowSec;
-      account.lastOkAt = nowSec;
+      this.recordSuccess(account);
       if (options.incrementCalls) {
         account.dailyUsed += 1;
         account.totalCalls += 1;
@@ -874,19 +937,17 @@ class DoubaoAccountStore {
   }
 
   /** 记录一次成功生图/生视频消耗点数，并按对应池子阈值动态计算 A → B。 */
-  async recordPoolUsage(id: string, kind: DoubaoPoolKind, points: number): Promise<void> {
+  async recordPoolUsage(id: string, kind: DoubaoPoolKind, points: number, usage?: { id: string; createdAt: number }): Promise<void> {
     await this.ensureLoaded();
     await this.serialize(async () => {
       const account = this.accounts.find(item => item.id === id);
       if (!account) return;
+      // 回执复查只补记本日有唯一编号的消耗，旧任务不能挤占今天的额度。
       this.refreshAccountState(account);
-      const nowSec = Date.now() / 1000;
-      account.health = "healthy";
-      account.cooldownUntil = null;
-      account.consecutiveFailures = 0;
-      account.lastError = "";
-      account.lastCheckedAt = nowSec;
-      account.lastOkAt = nowSec;
+      if (usage && (nextBeijingMidnight(usage.createdAt) !== account.dailyResetAt || account.usageIds?.includes(usage.id))) return;
+      const previous = structuredClone(account);
+      if (usage) (account.usageIds ??= []).push(usage.id);
+      this.recordSuccess(account);
 
       const pool = kind === "image" ? account.imagePool : account.videoPool;
       pool.usedCount += 1;
@@ -894,14 +955,14 @@ class DoubaoAccountStore {
       account.dailyUsed += 1;
       account.totalCalls += 1;
       this.recomputePoolTier(account, kind);
-
-      await this.saveAccountsLocked();
+      try { await this.saveAccountsLocked(); }
+      catch (error) { Object.assign(account, previous); throw error; }
       this.notifyWaiters();
     });
   }
 
   /** 强制将指定池子（imagePool 或 videoPool）降为 C 级，不影响另一池子，不计入连续故障，不触发全局失效。 */
-  async markPoolExhausted(id: string, kind: DoubaoPoolKind, reason: string, model?: string): Promise<void> {
+  async markPoolExhausted(id: string, kind: DoubaoPoolKind, _reason: string, model?: string): Promise<void> {
     await this.ensureLoaded();
     await this.serialize(async () => {
       const account = this.accounts.find(item => item.id === id);
@@ -911,13 +972,10 @@ class DoubaoAccountStore {
       const pool = kind === "image" ? account.imagePool : account.videoPool;
       pool.tier = "C";
       pool.exhaustedAt = nowMs;
-      pool.exhaustedReason = reason.slice(0, 300);
+      pool.exhaustedReason = failureMessages.quota;
       pool.exhaustedModel = model ?? "";
       account.lastCheckedAt = nowMs / 1000;
-      account.lastError = reason.slice(0, 500);
-      if (account.health === "quota_exhausted") {
-        account.health = "healthy";
-      }
+      if (account.health === "unknown" || account.health === "healthy") account.lastError = failureMessages.quota;
       await this.saveAccountsLocked();
       this.notifyWaiters();
     });
@@ -931,47 +989,44 @@ class DoubaoAccountStore {
     await this.serialize(async () => {
       const account = this.accounts.find(item => item.id === id);
       if (!account) return;
-      if (!account.lockedModels.includes(key)) {
-        account.lockedModels.push(key);
-        await this.saveAccountsLocked();
-        this.notifyWaiters();
-      }
+      this.refreshAccountState(account);
+      if (account.lockedModels.includes(key)) return;
+      account.lockedModels.push(key);
+      account.lastCheckedAt = Date.now() / 1000;
+      if (account.health === "unknown" || account.health === "healthy") account.lastError = failureMessages.subscription_required;
+      await this.saveAccountsLocked();
+      this.notifyWaiters();
     });
   }
 
   async markFailure(
     id: string,
     kind: DoubaoFailureKind,
-    message: string,
+    _message: string,
     options: { pool?: DoubaoPoolKind; model?: string } = {},
   ): Promise<void> {
     if (kind === "quota") {
-      await this.markPoolExhausted(id, options.pool ?? "video", message, options.model);
+      if (options.pool) await this.markPoolExhausted(id, options.pool, failureMessages.quota, options.model);
       return;
     }
+    if (kind === "subscription_required") return this.markModelLocked(id, options.model ?? "");
     await this.ensureLoaded();
     await this.serialize(async () => {
       const account = this.accounts.find(item => item.id === id);
       if (!account) return;
       const nowMs = Date.now();
-      account.lastError = message.slice(0, 500);
+      this.refreshAccountState(account, nowMs);
+      // 并发回报按限制强度合并，不能把失效或验证降为一次临时冷却。
+      if (account.health === "logged_out") return;
+      if (account.health === "captcha" && kind !== "logged_out" && kind !== "captcha") return;
+      if (account.health === "cooling" && kind === "transient") return;
+      account.lastError = failureMessages[kind];
       account.lastCheckedAt = nowMs / 1000;
-
-      if (kind === "subscription_required") {
-        const key = normalizeDoubaoModelKey(options.model);
-        if (key && !account.lockedModels.includes(key)) {
-          account.lockedModels.push(key);
-        }
-        await this.saveAccountsLocked();
-        this.notifyWaiters();
-        return;
-      }
-
       account.consecutiveFailures += 1;
       switch (kind) {
         case "captcha":
           account.health = "captcha";
-          account.cooldownUntil = nowMs + captchaRearmMs;
+          account.cooldownUntil = null;
           break;
         case "logged_out":
           account.health = "logged_out";
@@ -980,7 +1035,7 @@ class DoubaoAccountStore {
         default: {
           const backoff = Math.min(maxCooldownMs, baseCooldownMs * 2 ** (account.consecutiveFailures - 1));
           account.health = "cooling";
-          account.cooldownUntil = nowMs + backoff;
+          account.cooldownUntil = Math.max(account.cooldownUntil ?? 0, nowMs + backoff);
           break;
         }
       }
@@ -1018,10 +1073,10 @@ class DoubaoAccountStore {
 
   async deleteAccount(id: string): Promise<boolean> {
     await this.ensureLoaded();
-    if (this.busyIds.has(id)) {
-      throw Object.assign(new Error("该账号当前正在执行生成任务，请稍后再删除"), { status: 409 });
-    }
     return this.serialize(async () => {
+      if (this.busyIds.has(id)) {
+        throw Object.assign(new Error("该账号当前正在执行生成任务，请稍后再删除"), { status: 409 });
+      }
       const idx = this.accounts.findIndex(item => item.id === id);
       if (idx === -1) return false;
       this.accounts.splice(idx, 1);
@@ -1040,18 +1095,21 @@ class DoubaoAccountStore {
       if (!account) return null;
       this.refreshAccountState(account);
 
+      if (info.detectedAt !== undefined && info.detectedAt < account.subscriptionDetectedAt) return this.toPublic(account);
       const tier: DoubaoSubscriptionTier = account.platform === "dola" ? "dola_free" : info.subscriptionTier;
       account.subscriptionTier = tier;
       account.subscriptionSku = account.platform === "dola" ? "dola_free" : info.subscriptionSku;
-      account.subscriptionLabel = info.subscriptionLabel || getSubscriptionTierLabel(tier);
+      account.subscriptionLabel = getSubscriptionTierLabel(tier);
       account.subscription = isCreativeVipTier(tier) ? "vip" : "free";
       account.officialQuotaRemaining = info.officialQuotaRemaining;
       account.officialQuotaTotal = info.officialQuotaTotal;
       if (Array.isArray(info.unlockedModels)) {
         account.unlockedModels = [...new Set(info.unlockedModels.filter(Boolean))];
-      }
-      if (isCreativeVipTier(tier)) {
-        account.lockedModels = [];
+        // 并发任务刷新余额不代表模型已解锁，只采信明确探测到的模型。
+        if (isCreativeVipTier(tier)) {
+          const unlocked = new Set(account.unlockedModels.map(normalizeDoubaoModelKey));
+          account.lockedModels = account.lockedModels.filter(key => !unlocked.has(key));
+        }
       }
       account.subscriptionDetectedAt = info.detectedAt ?? Date.now() / 1000;
 
@@ -1107,20 +1165,11 @@ class DoubaoAccountStore {
     return account.lockedModels.includes(key);
   }
 
-  private isEligibleForPoolIgnoringBusy(account: DoubaoAccountRecord, pool: DoubaoPoolKind): boolean {
-    this.refreshAccountState(account);
-    if (!account.enabled) return false;
-    if (!hasEssentialDoubaoCookie(account.platform, account.cookies)) return false;
-    if (account.health !== "healthy" && account.health !== "unknown") return false;
-    const state = pool === "image" ? account.imagePool : account.videoPool;
-    return state.tier !== "C";
-  }
-
   /**
    * 严格按分级梯队挑号：
    * - VIP 专属模型：付费号 A → 付费号 B
    * - 免费可用模型：免费号 A → 免费号 B → 付费号 A → 付费号 B
-   * - 若最高可用梯队有账号但全部忙碌，返回 null 由调用方排队等待，不向低梯队或付费号降级。
+   * - 优先级高的组已满时检查同一权限范围的下一组，免费组均忙时等待，不切换到付费组。
    * - 任何 C 级池子账号当日彻底跳过，绝不考虑。
    */
   pickCandidate(
@@ -1128,23 +1177,41 @@ class DoubaoAccountStore {
     opts: {
       pool: DoubaoPoolKind;
       platform?: DoubaoPlatform;
+      accountId?: string;
       preferredPlatform?: DoubaoPlatform;
       requireVip?: boolean;
       model?: string;
     },
   ): DoubaoAccountRecord | null {
-    const eligible = this.accounts.filter(account => {
-      if (excludeIds.has(account.id)) return false;
-      if (!this.isEligibleForPoolIgnoringBusy(account, opts.pool)) return false;
-      if (opts.platform && account.platform !== opts.platform) return false;
-      if (opts.requireVip && !isCreativeVipTier(account.subscriptionTier)) return false;
-      if (this.isModelLockedOnAccount(account, opts.model)) return false;
-      return true;
-    });
-    if (!eligible.length) return null;
+    const { pool, platform, requireVip, model } = opts;
+    const getPool = (acc: DoubaoAccountRecord) => (pool === "image" ? acc.imagePool : acc.videoPool);
+    const matching = this.accounts.filter(item => (!platform || item.platform === platform) && (!opts.accountId || item.id === opts.accountId));
+    if (!matching.length) throw new DoubaoAccountError("noAccount", pool);
+    const remaining = matching.filter(item => !excludeIds.has(item.id));
+    if (!remaining.length) throw new DoubaoAccountError("transient", pool);
+    const enabled = remaining.filter(item => item.enabled);
+    if (!enabled.length) throw new DoubaoAccountError("disabled", pool);
 
-    const getPool = (acc: DoubaoAccountRecord) => (opts.pool === "image" ? acc.imagePool : acc.videoPool);
+    const nowMs = Date.now();
+    for (const item of enabled) this.refreshAccountState(item, nowMs);
+    const allowed = enabled.filter(item => (!requireVip || isCreativeVipTier(item.subscriptionTier)) && !this.isModelLockedOnAccount(item, model));
+    if (!allowed.length) throw new DoubaoAccountError("subscription_required", pool);
+    const signedIn = allowed.filter(item => item.health !== "logged_out" && hasEssentialDoubaoCookie(item.platform, item.cookies));
+    if (!signedIn.length) throw new DoubaoAccountError("logged_out", pool);
+    const verified = signedIn.filter(item => item.health !== "captcha");
+    if (!verified.length) throw new DoubaoAccountError("captcha", pool);
+    const funded = opts.accountId ? verified : verified.filter(item => item.health !== "quota_exhausted" && getPool(item).tier !== "C");
+    if (!funded.length) throw new DoubaoAccountError("quota", pool);
+    const ready = funded.filter(item => item.health === "healthy" || item.health === "unknown" || (opts.accountId && item.health === "quota_exhausted"));
+    if (!ready.length) {
+      const rateLimited = funded.every(item => item.lastError === failureMessages.rate_limit);
+      throw new DoubaoAccountError(rateLimited ? "rate_limit" : "cooling", pool);
+    }
+    const eligible = ready;
+    // 只有全局或账号并发已满才进入等待，其他限制无需等待无关任务释放。
+    if (this.activeSlots >= this.config.concurrency) return null;
 
+    if (opts.accountId) return eligible.find(item => this.hasRoom(item)) ?? null;
     const groups: DoubaoAccountRecord[][] = opts.requireVip
       ? [
           eligible.filter(acc => isCreativeVipTier(acc.subscriptionTier) && getPool(acc).tier === "A"),
@@ -1157,11 +1224,11 @@ class DoubaoAccountStore {
           eligible.filter(acc => isCreativeVipTier(acc.subscriptionTier) && getPool(acc).tier === "B"),
         ];
 
-    const topGroup = groups.find(group => group.length > 0);
-    if (!topGroup || !topGroup.length) return null;
-
-    let chosenGroup = topGroup.filter(item => !this.busyIds.has(item.id));
-    if (!chosenGroup.length) return null;
+    // 同一权限范围优先使用有空位的 A/B 组。免费账号繁忙不能隐式升级到付费账号。
+    const start = groups.findIndex(group => group.length > 0);
+    if (start < 0) throw new DoubaoAccountError("subscription_required", pool);
+    let chosenGroup = groups.slice(start, start < 2 ? 2 : 4).map(group => group.filter(item => this.hasRoom(item))).find(group => group.length);
+    if (!chosenGroup) return null;
 
     if (opts.preferredPlatform) {
       const preferred = chosenGroup.filter(item => item.platform === opts.preferredPlatform);
@@ -1186,6 +1253,8 @@ class DoubaoAccountStore {
     });
 
     scored.sort((a, b) => {
+      const load = (this.busyIds.get(a.account.id) ?? 0) - (this.busyIds.get(b.account.id) ?? 0);
+      if (load) return load;
       // 同梯队付费账号在基础分接近时优先消耗官方剩余额度更充裕的账号
       if (
         isCreativeVipTier(a.account.subscriptionTier)
@@ -1205,6 +1274,8 @@ class DoubaoAccountStore {
     excludeIds: Set<string>,
     signal?: AbortSignal,
     options: {
+      accountId?: string;
+      onWait?: (used: number, limit: number) => void;
       pool?: DoubaoPoolKind;
       platform?: DoubaoPlatform;
       requireVip?: boolean;
@@ -1216,104 +1287,34 @@ class DoubaoAccountStore {
     const platform = options.platform;
     const requireVip = Boolean(options.requireVip);
     const model = options.model;
-    const poolName = pool === "image" ? "图片" : "视频";
-
-    const enabledAccounts = this.accounts.filter(item =>
-      item.enabled
-      && hasEssentialDoubaoCookie(item.platform, item.cookies)
-      && (!platform || item.platform === platform)
-      && (!requireVip || isCreativeVipTier(item.subscriptionTier)),
-    );
-    if (!enabledAccounts.length) {
-      if (requireVip) {
-        throw new Error(
-          "该模型需要已开通豆包付费订阅（标准/加强/高级套餐）的账号，当前账号池里没有可用的付费订阅账号。请在「设置 → 豆包 / Dola 账号」登录付费豆包账号并点击「重新校验」识别档位后重试。",
-        );
-      }
-      if (platform === "dola") {
-        throw new Error("没有可用的 Dola 账号。请在「设置 → 豆包 / Dola 账号」登录或导入 Dola 账号后重试。");
-      }
-      throw new Error(
-        platform === "doubao"
-          ? "没有可用的豆包账号。请在「设置 → 豆包 / Dola 账号」登录豆包账号后重试。"
-          : "未配置可用的豆包 / Dola 账号。请打开「设置 → 豆包 / Dola 账号」完成浏览器登录或导入 Cookie。",
-      );
-    }
-
-    const preferredPlatform: DoubaoPlatform | undefined = platform
-      ?? (this.config.preferPlatform === "doubao" || this.config.preferPlatform === "dola"
-        ? this.config.preferPlatform
-        : undefined);
 
     while (true) {
       signal?.throwIfAborted();
-      const maxSlots = Math.max(1, this.config.concurrency);
-      if (this.activeSlots < maxSlots) {
-        const picked = this.pickCandidate(excludeIds, {
-          pool,
-          platform,
-          preferredPlatform,
-          requireVip,
-          model,
-        });
-        if (picked) {
-          this.busyIds.add(picked.id);
-          this.activeSlots += 1;
-          const snapshot = structuredClone(picked);
-          let released = false;
-          return {
-            account: snapshot,
-            release: () => {
-              if (released) return;
-              released = true;
-              this.busyIds.delete(snapshot.id);
-              this.activeSlots = Math.max(0, this.activeSlots - 1);
-              this.notifyWaiters();
-            },
-          };
-        }
-
-        // 检查是否还有未被排除且可能即将就绪（仅忙碌且当前池子未降为 C 级）的账号
-        const anyBusyWaiting = this.accounts.some(item => {
-          return (
-            this.isEligibleForPoolIgnoringBusy(item, pool)
-            && (!platform || item.platform === platform)
-            && (!requireVip || isCreativeVipTier(item.subscriptionTier))
-            && !this.isModelLockedOnAccount(item, model)
-            && !excludeIds.has(item.id)
-            && this.busyIds.has(item.id)
-          );
-        });
-        if (!anyBusyWaiting) {
-          const candidates = this.accounts.filter(item => {
-            this.refreshAccountState(item);
-            return (
-              item.enabled
-              && (!platform || item.platform === platform)
-              && (!requireVip || isCreativeVipTier(item.subscriptionTier))
-            );
-          });
-          const allTierC =
-            candidates.length > 0
-            && candidates.every(item => (pool === "image" ? item.imagePool : item.videoPool).tier === "C");
-          const summary = candidates
-            .map(item => {
-              const pState = pool === "image" ? item.imagePool : item.videoPool;
-              const tierLabel = pState.tier === "C" ? `${poolName}池C级(耗尽)` : `${poolName}池${pState.tier}级`;
-              return `${item.label}[${item.subscriptionLabel}/${item.health}/${tierLabel}]`;
-            })
-            .join("、");
-          if (allTierC) {
-            throw new Error(
-              `所有可用账号的今日${poolName}额度均已耗尽（已降为 C 级），将于次日北京时间 00:00 自动重置回 A 级。当前状态：${summary}`,
-            );
-          }
-          throw new Error(
-            `当前没有可用的豆包 / Dola 账号可执行${poolName}任务（${summary || "全部不可用"}），请在「设置 → 豆包 / Dola 账号」检查状态、点击「重新校验」或次日北京时间 00:00 后重试。`,
-          );
-        }
+      const preferredPlatform = platform ?? (this.config.preferPlatform === "auto" ? undefined : this.config.preferPlatform);
+      const picked = this.pickCandidate(excludeIds, { pool, platform, preferredPlatform, requireVip, model, accountId: options.accountId });
+      if (picked) {
+        const snapshot = structuredClone(picked);
+        const id = picked.id;
+        this.busyIds.set(id, (this.busyIds.get(id) ?? 0) + 1);
+        this.activeSlots += 1;
+        let released = false;
+        return {
+          account: snapshot,
+          release: () => {
+            if (released) return;
+            released = true;
+            const remaining = (this.busyIds.get(id) ?? 1) - 1;
+            if (remaining > 0) this.busyIds.set(id, remaining);
+            else this.busyIds.delete(id);
+            this.activeSlots = Math.max(0, this.activeSlots - 1);
+            this.notifyWaiters();
+          },
+        };
       }
 
+      const busy = this.accounts.find(item => (!platform || item.platform === platform) && !excludeIds.has(item.id) && !this.hasRoom(item));
+      if (busy) options.onWait?.(this.busyIds.get(busy.id) ?? 0, this.limit(busy));
+      else options.onWait?.(this.activeSlots, this.config.concurrency);
       await new Promise<void>((resolve, reject) => {
         const onAbort = () => {
           const idx = this.waiters.indexOf(onWake);

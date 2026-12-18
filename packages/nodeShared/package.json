@@ -1,5 +1,5 @@
 {
-  "name": "@toonflow/node-shared",
+  "name": "@super-agent-tv/node-shared",
   "version": "0.0.0",
   "private": true,
   "type": "module",
@@ -26,6 +26,7 @@
     "./modelLabel": "./src/components/modelLabel.vue",
     "./modelSelect": "./src/components/modelSelect.vue",
     "./showNodeError": "./src/showNodeError.ts",
+    "./errorNotice": "./src/components/errorNotice.vue",
     "./useNodeReferences": "./src/useNodeReferences.ts",
     "./useNodeGeneration": "./src/useNodeGeneration.ts",
     "./useModelForm": "./src/useModelForm.ts",
@@ -46,15 +47,15 @@
   "dependencies": {
     "@form-create/element-ui": "^3",
     "@tabler/icons-vue": "^3.46.0",
-    "@toonflow/i18n": "workspace:*",
-    "@toonflow/model-icons": "workspace:*",
-    "@toonflow/providers": "workspace:*",
+    "@super-agent-tv/i18n": "workspace:*",
+    "@super-agent-tv/model-icons": "workspace:*",
+    "@super-agent-tv/providers": "workspace:*",
     "eventsource-parser": "3.1.1",
     "vue-draggable-plus": "^0.6.1",
     "x-sender": "1.4.6"
   },
   "devDependencies": {
-    "@toonflow/nodes-scaffold": "workspace:*",
+    "@super-agent-tv/nodes-scaffold": "workspace:*",
     "typescript": "~6.0.3",
     "vite": "^8.2.2",
     "vue-tsc": "^3.3.11"

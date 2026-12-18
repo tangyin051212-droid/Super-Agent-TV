@@ -1,6 +1,6 @@
 <template>
   <el-dialog v-model="visible" :title="`Agent · ${agent.displayName}`" width="min(1080px, calc(100vw - 32px))" alignCenter appendToBody :beforeClose="close" @closed="emit('closed')">
-    <el-alert v-if="error" :title="error" type="error" :closable="false" showIcon />
+    <el-alert v-if="error" type="error" :closable="false" showIcon><template #title><errorNotice :message="error" /></template></el-alert>
     <div v-loading="loading" class="agentEditor">
       <nav class="fileList" aria-label="Agent 文件">
         <el-button v-if="readme" text :type="selectedPath === '' ? 'primary' : undefined" @click="selectFile('')"><icon-book :size="18" aria-hidden="true" />说明</el-button>
@@ -21,7 +21,8 @@
 </template>
 
 <script setup lang="ts">
-import { translate } from "@toonflow/i18n/vue";
+import errorNotice from "@super-agent-tv/node-shared/errorNotice";
+import { translate } from "@super-agent-tv/i18n/vue";
 import axios from "axios";
 import { computed, onBeforeUnmount, onMounted, ref } from "vue";
 import { ElMessage, ElMessageBox } from "element-plus";
@@ -40,7 +41,7 @@ const readme = ref("");
 const files = ref<{ path: string; content: string; original: string }[]>([]);
 const selectedPath = ref("");
 const selectedFile = computed(() => files.value.find(file => file.path === selectedPath.value));
-const headers = { "x-toonflow-workspace": "1" };
+const headers = { "x-super-agent-tv-workspace": "1" };
 const controller = new AbortController();
 onBeforeUnmount(() => controller.abort());
 onMounted(async () => {

@@ -13,7 +13,7 @@
         <h3 id="mcpConnectionTitle">连接状态</h3>
         <el-button text :icon="IconRefresh" :loading="loading" :disabled="saving" @click="refreshStatus">刷新</el-button>
       </div>
-      <el-alert v-if="statusError" :title="statusError" type="error" :closable="false" showIcon />
+      <el-alert v-if="statusError" type="error" :closable="false" showIcon><template #title><errorNotice :message="statusError" /></template></el-alert>
       <template v-else-if="status">
         <div class="connectionState">
           <el-tag :type="status.enabled ? 'success' : 'info'" effect="plain">{{ status.enabled ? "已开启" : "已关闭" }}</el-tag>
@@ -40,10 +40,10 @@
       <el-input :modelValue="status?.endpoint ?? ''" dir="ltr" readonly aria-label="MCP 服务地址" />
       <p v-if="status?.port" class="description">当前本地监听端口：{{ status.port }}</p>
       <p v-if="status?.port && status.port !== status.preferredPort && !status.error" class="description">首选端口 {{ status.preferredPort }} 已被占用，已顺延至 {{ status.port }}。</p>
-      <el-alert v-if="status?.error" class="listenerError" :title="status.error" type="error" :closable="false" showIcon />
+      <el-alert v-if="status?.error" class="listenerError" type="error" :closable="false" showIcon><template #title><errorNotice :message="status.error" /></template></el-alert>
       <div class="actions">
-        <el-button :icon="IconCopy" :disabled="!mcpSettings.enabled || !status?.endpoint || saving" @click="copyConfig('http')">复制 HTTP 配置</el-button>
-        <el-button v-if="status?.stdio" :icon="IconTerminal2" :disabled="!mcpSettings.enabled || saving" @click="copyConfig('stdio')">复制 stdio 配置</el-button>
+        <el-button :icon="IconCopy" :disabled="!mcpSettings.enabled || !status?.httpAvailable || installBusy" @click="copyConfig('http')">复制 HTTP 配置</el-button>
+        <el-button v-if="status?.stdio" :icon="IconTerminal2" :disabled="!mcpSettings.enabled || installBusy" @click="copyConfig('stdio')">复制 stdio 配置</el-button>
       </div>
       <p class="description">HTTP 配置包含访问凭证，请仅提供给可信的客户端。</p>
     </section>
@@ -60,27 +60,40 @@
 
     <section class="settingSection" aria-labelledby="mcpInstallTitle">
       <h3 id="mcpInstallTitle">一键安装提示词</h3>
-      <p class="description">复制下面这段提示词，粘贴给 Claude Code 或 Codex。它会自行写入 MCP 配置、安装操作手册并验证连通，之后就能直接创建项目、画布和节点。</p>
-      <el-alert v-if="installError" :title="installError" type="error" :closable="false" showIcon />
-      <template v-else-if="installPrompt">
+      <p class="description">粘贴到目标客户端，安装或更新 MCP 与 Skill。重连后可核对手册版本和画布工具。</p>
+      <template v-if="mcpSettings.enabled && (status?.stdio || status?.httpAvailable)">
         <div class="actions">
-          <el-button type="primary" :icon="IconCopy" :loading="promptLoading" @click="copyInstallPrompt">复制安装提示词</el-button>
-          <el-button :icon="IconFileText" :loading="promptLoading" @click="promptVisible = true">查看全文</el-button>
-          <el-button :icon="IconDownload" :loading="promptLoading" @click="downloadInstallPrompt">导出为文本</el-button>
+          <el-radio-group v-model="installClient" aria-label="目标客户端" size="small" :disabled="!!promptAction">
+            <el-radio-button value="auto">自动识别</el-radio-button>
+            <el-radio-button value="claude">Claude Code</el-radio-button>
+            <el-radio-button value="codex">Codex</el-radio-button>
+          </el-radio-group>
+          <el-radio-group v-if="status?.stdio" v-model="installTransport" aria-label="连接方式" size="small" :disabled="!!promptAction">
+            <el-radio-button value="stdio">本机 stdio</el-radio-button>
+            <el-radio-button value="http" :disabled="!status.httpAvailable">HTTP</el-radio-button>
+          </el-radio-group>
         </div>
-        <p class="description">提示词内含 MCP 访问凭证，请仅粘贴给可信的 Agent。</p>
+        <p v-if="transport === 'stdio'" class="description">仅限同机使用。提示词包含本机路径，不含访问凭证。</p>
+        <p v-else class="description">HTTP 提示词和导出文件包含访问凭证，请仅提供给可信的客户端。</p>
+        <div class="actions">
+          <el-button type="primary" :icon="IconCopy" :loading="promptAction === 'copy'" :disabled="installBusy" @click="handlePrompt('copy')">复制安装提示词</el-button>
+          <el-button :icon="IconFileText" :loading="promptAction === 'view'" :disabled="installBusy" @click="handlePrompt('view')">查看全文</el-button>
+          <el-button :icon="IconDownload" :loading="promptAction === 'download'" :disabled="installBusy" @click="handlePrompt('download')">导出为文本</el-button>
+        </div>
       </template>
-      <p v-else-if="!promptLoading" class="description">开启 MCP 并确认服务地址可用后，这里会生成安装提示词。</p>
+      <p v-else-if="status?.enabled && status.endpoint" class="description">请使用本机地址或 HTTPS 访问，并确认凭证有效。</p>
+      <p v-else class="description">开启 MCP 并确认服务地址可用后，即可复制安装提示词。</p>
+      <el-alert v-if="installError" type="error" :closable="false" showIcon><template #title><errorNotice :message="installError" /></template></el-alert>
     </section>
 
     <el-dialog v-model="skillVisible" title="Super-Agent-TV Skill" width="min(760px, calc(100vw - 32px))" alignCenter appendToBody>
       <div class="skillContent"><messageMarkdown :content="skillContent" /></div>
     </el-dialog>
-    <el-dialog v-model="promptVisible" title="一键安装提示词" width="min(760px, calc(100vw - 32px))" alignCenter appendToBody>
-      <p class="copyHint">此提示词包含访问凭证，请仅提供给可信的 Agent。</p>
+    <el-dialog v-model="promptVisible" title="一键安装提示词" @closed="installPrompt = ''" width="min(760px, calc(100vw - 32px))" alignCenter appendToBody>
+      <p v-if="transport === 'http'" class="copyHint">此提示词包含访问凭证，请仅提供给可信的 Agent。</p>
       <el-input :modelValue="installPrompt" type="textarea" dir="ltr" :autosize="{ minRows: 12, maxRows: 22 }" readonly aria-label="一键安装提示词" />
     </el-dialog>
-    <el-dialog v-model="copyVisible" :title="`复制 ${copyTitle}`" width="min(680px, calc(100vw - 32px))" alignCenter appendToBody @opened="copyInput?.select()">
+    <el-dialog v-model="copyVisible" :title="`复制 ${copyTitle}`" width="min(680px, calc(100vw - 32px))" alignCenter appendToBody @opened="copyInput?.select()" @closed="copyContent = ''">
       <p class="copyHint">浏览器无法自动复制，请选中文本后手动复制。{{ copyHasCredential ? "此配置包含访问凭证，请仅提供给可信的客户端。" : "" }}</p>
       <el-input ref="copyInput" :modelValue="copyContent" type="textarea" dir="ltr" :autosize="{ minRows: 8, maxRows: 18 }" readonly :aria-label="copyTitle" />
     </el-dialog>
@@ -88,7 +101,8 @@
 </template>
 
 <script setup lang="ts">
-import { translate } from "@toonflow/i18n/vue";
+import errorNotice from "@super-agent-tv/node-shared/errorNotice";
+import { translate } from "@super-agent-tv/i18n/vue";
 import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import axios from "axios";
 import { ElMessage, type InputInstance } from "element-plus";
@@ -102,13 +116,14 @@ type McpStatus = {
   enabled: boolean;
   connections: { id: string; state: { directory?: string; panel?: string; canvasId?: string } }[];
   endpoint: string | null;
+  httpAvailable: boolean;
   stdio: { command: string; args: string[] } | null;
   preferredPort: number;
   port: number | null;
   error: string | null;
 };
 
-const headers = { "x-toonflow-workspace": "1" };
+const headers = { "x-super-agent-tv-workspace": "1" };
 const mcpSettings = computed(() => {
   const raw = settings.value.mcp;
   const value = raw && typeof raw === "object" && !Array.isArray(raw) ? raw as Record<string, unknown> : {};
@@ -134,8 +149,19 @@ const copyHasCredential = ref(false);
 const copyInput = ref<InputInstance>();
 const installPrompt = ref("");
 const installError = ref("");
-const promptLoading = ref(false);
+const installClient = ref<"auto" | "claude" | "codex">("auto");
+const installTransport = ref<"stdio" | "http">("stdio");
+const transport = computed(() => status.value?.stdio ? installTransport.value : "http");
+const promptAction = ref<"view" | "copy" | "download" | "">("");
+const installBusy = computed(() => saving.value || loading.value || !!promptAction.value);
 const promptVisible = ref(false);
+watch([installClient, transport, () => status.value?.endpoint, () => mcpSettings.value.token, () => mcpSettings.value.enabled], () => {
+  installError.value = "";
+  promptVisible.value = false;
+  copyVisible.value = false;
+  installPrompt.value = "";
+  copyContent.value = "";
+});
 let statusSyncTimer: ReturnType<typeof setTimeout> | undefined;
 
 function errorMessage(error: unknown) {
@@ -151,6 +177,7 @@ async function refreshStatus() {
     if (portDraft.value === (status.value?.preferredPort ?? mcpSettings.value.port)) portDraft.value = data.data.preferredPort;
     status.value = data.data;
   } catch (error) {
+    status.value = undefined;
     statusError.value = errorMessage(error);
   } finally {
     loading.value = false;
@@ -164,11 +191,10 @@ async function setEnabled(enabled: boolean) {
       const raw = current.mcp;
       const mcp = raw && typeof raw === "object" && !Array.isArray(raw) ? raw as Record<string, unknown> : {};
       let token = typeof mcp.token === "string" ? mcp.token : "";
-      if (enabled && !token) token = Array.from(crypto.getRandomValues(new Uint8Array(32)), value => value.toString(16).padStart(2, "0")).join("");
+      if (enabled && token.length < 32) token = Array.from(crypto.getRandomValues(new Uint8Array(32)), value => value.toString(16).padStart(2, "0")).join("");
       return { mcp: { ...mcp, enabled, token } };
     });
     await refreshStatus();
-    await loadInstallPrompt();
     if (enabled && !status.value?.connections.length) {
       clearTimeout(statusSyncTimer);
       // ACT: 开启 MCP 后页面 SSE 握手存在短暂延迟，补刷一次使连接状态立即呈现。
@@ -195,7 +221,6 @@ async function savePort() {
       return { mcp: { ...mcp, port } };
     });
     await refreshStatus();
-    await loadInstallPrompt();
   } catch (error) {
     ElMessage.error(errorMessage(error));
   } finally {
@@ -204,13 +229,14 @@ async function savePort() {
 }
 
 async function copyConfig(transport: "http" | "stdio") {
-  if (!status.value || !mcpSettings.value.enabled) return;
+  await refreshStatus();
+  if (!status.value || !mcpSettings.value.enabled || (transport === "http" && !status.value.httpAvailable)) return;
   const config = transport === "stdio" ? status.value.stdio : {
-    url: status.value.endpoint,
+    type: "http", url: status.value.endpoint,
     headers: { Authorization: `Bearer ${mcpSettings.value.token}` },
   };
   if (!config) return;
-  await copyText(JSON.stringify({ mcpServers: { toonflow: config } }, null, 2), translate("MCP 配置"), transport === "http");
+  await copyText(JSON.stringify({ mcpServers: { superAgentTv: config } }, null, 2), translate("MCP 配置"), transport === "http");
 }
 
 async function copyText(content: string, title: string, hasCredential = false) {
@@ -235,7 +261,7 @@ async function handleSkill(action: "view" | "copy" | "download") {
       await saveFile(readSkill, "SKILL.md");
       return;
     }
-    skillContent.value ||= await (await readSkill()).text();
+    skillContent.value = await (await readSkill()).text();
     if (action === "view") skillVisible.value = true;
     else await copyText(skillContent.value, "Skill");
   } catch (error) {
@@ -245,36 +271,34 @@ async function handleSkill(action: "view" | "copy" | "download") {
   }
 }
 
-async function loadInstallPrompt() {
-  promptLoading.value = true;
+async function handlePrompt(action: "view" | "copy" | "download") {
+  if (installBusy.value) return;
+  const params = { client: installClient.value, transport: transport.value };
+  promptAction.value = action;
   installError.value = "";
   try {
-    const { data } = await axios.get<{ code: number; data: { available: boolean; prompt: string }; message?: string }>("/api/mcp/installPrompt", { headers });
+    const { data } = await axios.get<{ code: number; data: { available: boolean; transport: string; prompt: string }; message?: string }>("/api/mcp/installPrompt", { headers, params });
     if (data.code !== 200) throw new Error(data.message || "生成安装提示词失败");
-    installPrompt.value = data.data.available ? data.data.prompt : "";
+    if (!data.data.available || !data.data.prompt || data.data.transport !== params.transport || !mcpSettings.value.enabled) {
+      await refreshStatus();
+      throw new Error(translate("连接方式已不可用，请刷新 MCP 状态后重试"));
+    }
+    const prompt = data.data.prompt;
+    if (action === "copy") await copyText(prompt, translate("安装提示词"), params.transport === "http");
+    else if (action === "view") {
+      installPrompt.value = prompt;
+      promptVisible.value = true;
+    } else {
+      await saveFile(new Blob([prompt], { type: "text/markdown;charset=utf-8" }), `super-agent-tv-${params.client}-${params.transport}.md`);
+    }
   } catch (error) {
-    installPrompt.value = "";
     installError.value = errorMessage(error);
   } finally {
-    promptLoading.value = false;
+    promptAction.value = "";
   }
 }
 
-async function copyInstallPrompt() {
-  if (!installPrompt.value) return;
-  await copyText(installPrompt.value, "安装提示词", true);
-}
-
-async function downloadInstallPrompt() {
-  if (!installPrompt.value) return;
-  const blob = new Blob([installPrompt.value], { type: "text/markdown;charset=utf-8" });
-  await saveFile(() => Promise.resolve(blob), "super-agent-tv-install-prompt.md");
-}
-
-onMounted(async () => {
-  await refreshStatus();
-  await loadInstallPrompt();
-});
+onMounted(refreshStatus);
 onBeforeUnmount(() => {
   clearTimeout(statusSyncTimer);
 });
@@ -317,6 +341,7 @@ onBeforeUnmount(() => {
       display: flex;
       align-items: center;
       gap: 8px;
+      flex-wrap: wrap;
       font-size: 12px;
 
       .el-input-number { width: 120px; }

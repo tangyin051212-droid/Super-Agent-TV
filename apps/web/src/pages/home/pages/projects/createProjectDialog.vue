@@ -82,7 +82,7 @@
         <code class="previewPath" dir="ltr" :title="previewFullPath">{{ previewFullPath || "—" }}</code>
       </div>
 
-      <p v-if="submitError" class="submitError" role="alert">{{ submitError }}</p>
+      <p v-if="submitError" class="submitError" role="alert"><errorNotice :message="submitError" /></p>
     </div>
 
     <template #footer>
@@ -109,6 +109,7 @@
 </template>
 
 <script setup lang="ts">
+import errorNotice from "@super-agent-tv/node-shared/errorNotice";
 import { computed, nextTick, onBeforeUnmount, ref, watch } from "vue";
 import type { InputInstance } from "element-plus";
 import { IconFolder, IconFolderOpen, IconFolderUp } from "@tabler/icons-vue";

@@ -3,6 +3,7 @@
     v-bind="nodeProps"
     :titleDetail="resolution"
     :processing="nodeProcessing"
+    :taskActive="!!(actions?.creatingAnalysis || player?.capturing)"
     :progress="running ? displayProgress : actions?.processing ? { stage: 'preparing', text: actions.processingText || '正在分离音频', indeterminate: true, elapsedSec: actions.processingElapsedSec || 0 } : null"
     v-model:bottomVisible="node.selected"
     :topVisible="node.selected"
@@ -144,33 +145,33 @@
 </template>
 
 <script setup lang="ts">
-import mediaNodePreview from "@toonflow/node-shared/mediaNodePreview";
+import mediaNodePreview from "@super-agent-tv/node-shared/mediaNodePreview";
 import { computed, nextTick, onMounted, onScopeDispose, ref, shallowRef, watch } from "vue";
 import { ElButton, ElCard, ElOption, ElOptionGroup, ElDropdown, ElDropdownMenu, ElDropdownItem } from "element-plus";
 import { IconCameraAi, IconSparkles, IconArrowUp, IconPlayerStop, IconPlayerPlay, IconPlayerPause, IconTrash, IconTransfer, IconMusic, IconLayersSubtract, IconScissors, IconMovie, IconPhotoScan, IconPlayerSkipBack, IconPlayerSkipForward, IconUpload, IconFolder } from "@tabler/icons-vue";
-import { findNodeModel, getNodeModelIdentity, getNodeModelKey, nodeSkeleton, nodeTools, useNode, useNodeModelMemory, useNodeModelSelection, z, type NodeMediaModel, type NodeMediaResult, type NodeVideoRequest, type NodeHandle } from "@toonflow/nodes-scaffold/runtime";
-import { groupNodeModels } from "@toonflow/node-shared/groupNodeModels";
-import { compatibleModels, matchingModes as computeMatchingModes, noCompatibleModelText, type ReferenceCounts } from "@toonflow/node-shared/modelCompatibility";
-import { defaultMediaRatio, defaultVideoDuration, defaultVideoResolution, pickDuration, pickRatio, pickResolution, readMediaAspect } from "@toonflow/node-shared/smartMediaDefaults";
-import { getVideoRatios } from "@toonflow/providers";
-import modelLabel from "@toonflow/node-shared/modelLabel";
-import modelSelect from "@toonflow/node-shared/modelSelect";
-import { showNodeError } from "@toonflow/node-shared/showNodeError";
-import { useNodeGeneration } from "@toonflow/node-shared/useNodeGeneration";
-import { getModelFormValues, useModelForm } from "@toonflow/node-shared/useModelForm";
-import { useNodeReferences } from "@toonflow/node-shared/useNodeReferences";
-import { getPromptText } from "@toonflow/node-shared/promptText";
-import promptInput from "@toonflow/node-shared/promptInput";
-import videoPlayer from "@toonflow/node-video/videoPlayer";
-import videoFilmstrip from "@toonflow/node-video/videoFilmstrip";
-import { processVideo, spliceVideo } from "@toonflow/node-video/videoProcessing";
-import { getMediaMimeType } from "@toonflow/node-shared/mediaTypes";
-import mediaToolMenu from "@toonflow/node-shared/mediaToolMenu";
-import videoActions from "@toonflow/node-video/videoActions";
-import referenceItem from "@toonflow/node-shared/referenceItem";
-import mediaHistory from "@toonflow/node-shared/mediaHistory";
-import mediaPrice from "@toonflow/node-shared/mediaPrice";
-import { useMediaPrice } from "@toonflow/node-shared/useMediaPrice";
+import { findNodeModel, getNodeModelIdentity, getNodeModelKey, nodeSkeleton, nodeTools, useNode, useNodeModelMemory, useNodeModelSelection, z, type NodeMediaModel, type NodeMediaResult, type NodeVideoRequest, type NodeHandle } from "@super-agent-tv/nodes-scaffold/runtime";
+import { groupNodeModels } from "@super-agent-tv/node-shared/groupNodeModels";
+import { compatibleModels, matchingModes as computeMatchingModes, noCompatibleModelText, type ReferenceCounts } from "@super-agent-tv/node-shared/modelCompatibility";
+import { defaultMediaRatio, defaultVideoDuration, defaultVideoResolution, pickDuration, pickRatio, pickResolution, readMediaAspect } from "@super-agent-tv/node-shared/smartMediaDefaults";
+import { getVideoRatios } from "@super-agent-tv/providers";
+import modelLabel from "@super-agent-tv/node-shared/modelLabel";
+import modelSelect from "@super-agent-tv/node-shared/modelSelect";
+import { showNodeError } from "@super-agent-tv/node-shared/showNodeError";
+import { useNodeGeneration } from "@super-agent-tv/node-shared/useNodeGeneration";
+import { getModelFormValues, useModelForm } from "@super-agent-tv/node-shared/useModelForm";
+import { useNodeReferences } from "@super-agent-tv/node-shared/useNodeReferences";
+import { getPromptText } from "@super-agent-tv/node-shared/promptText";
+import promptInput from "@super-agent-tv/node-shared/promptInput";
+import videoPlayer from "@super-agent-tv/node-video/videoPlayer";
+import videoFilmstrip from "@super-agent-tv/node-video/videoFilmstrip";
+import { processVideo, spliceVideo } from "@super-agent-tv/node-video/videoProcessing";
+import { getMediaMimeType } from "@super-agent-tv/node-shared/mediaTypes";
+import mediaToolMenu from "@super-agent-tv/node-shared/mediaToolMenu";
+import videoActions from "@super-agent-tv/node-video/videoActions";
+import referenceItem from "@super-agent-tv/node-shared/referenceItem";
+import mediaHistory from "@super-agent-tv/node-shared/mediaHistory";
+import mediaPrice from "@super-agent-tv/node-shared/mediaPrice";
+import { useMediaPrice } from "@super-agent-tv/node-shared/useMediaPrice";
 import generationSettings from "./components/generationSettings.vue";
 
 defineOptions({
@@ -675,19 +676,19 @@ async function togglePreview(mode: PreviewMode) {
 }
 
 onMounted(() => {
-  window.addEventListener("toonflow:plugin-installed", refreshProviderModels);
-  window.addEventListener("toonflow:provider-config-changed", refreshProviderModels);
+  window.addEventListener("superAgentTv:plugin-installed", refreshProviderModels);
+  window.addEventListener("superAgentTv:provider-config-changed", refreshProviderModels);
   void loadModels().catch(error => { if (!disposed) showNodeError(error, "模型读取失败"); });
 });
 onScopeDispose(() => {
   disposed = true;
-  window.removeEventListener("toonflow:plugin-installed", refreshProviderModels);
-  window.removeEventListener("toonflow:provider-config-changed", refreshProviderModels);
+  window.removeEventListener("superAgentTv:plugin-installed", refreshProviderModels);
+  window.removeEventListener("superAgentTv:provider-config-changed", refreshProviderModels);
   generationController?.abort();
 });
 
 async function refreshProviderModels(event?: Event) {
-  if (event?.type === "toonflow:plugin-installed" && (event as CustomEvent<{ type?: string }>).detail?.type !== "provider") return;
+  if (event?.type === "superAgentTv:plugin-installed" && (event as CustomEvent<{ type?: string }>).detail?.type !== "provider") return;
   try {
     await generation;
     if (!disposed && !deleting.value) await loadModels();
@@ -738,7 +739,7 @@ function loadModels() {
   modelsLoading.value = true;
   modelsRequest = ai.getMediaModels().then((items) => {
     if (disposed || generating.value || deleting.value) return;
-    models.value = items.filter(item => item.type === "video" && (!data.value.retake || (item.providerId.toLowerCase() === "toonflow" && item.modelId === "Seedance 2.5")));
+    models.value = items.filter(item => item.type === "video" && (!data.value.retake || (item.providerId.toLowerCase() === "superagenttv" && item.modelId === "Seedance 2.5")));
     // ACT: 只给空配置选默认模型（优先上次手动选择的），保留暂时不可用的旧选择及其参数。
     if (!data.value.model || (data.value.retake && !findNodeModel(models.value, data.value.model))) {
       const choice = findNodeModel(visibleModels.value, modelMemory.get()) ?? modelGroups.value[0]?.models[0];

@@ -4,52 +4,30 @@
     :titleDetail="metaText"
     :processing="busy"
     :progress="mediaProgress ?? editorProgress"
-    v-model:bottomVisible="node.selected"
-    :topVisible="node.selected"
-    topWidth="max-content"
-    :bottomWidth="520"
     :downloadUrl="previewUrl"
     :downloadName="outputFile?.url.split(/[\\/]/).at(-1)"
     @fullscreen="openEditor">
-    <template #topActions>
-      <el-button :icon="IconLayoutDashboard" :disabled="uploading" text title="进入自由画布" aria-label="进入自由画布" @click.stop="openEditor">进入画布</el-button>
-      <el-button :icon="IconTransfer" :loading="uploading" :disabled="busy" text title="替换图片" aria-label="替换图片" @click.stop="fileInput?.click()">替换图片</el-button>
-    </template>
     <div class="freeCanvasContent nopan" @dblclick.stop="openEditor">
       <img v-if="previewUrl" class="freeCanvasPreview" :src="previewUrl" alt="自由画布图片" @load="resizeImage" />
       <div v-else class="freeCanvasEmpty" role="img" aria-label="暂无图片">
         <icon-layout-dashboard :size="46" stroke="1.25" aria-hidden="true" />
-        <div class="emptyActions">
-          <el-button class="nodrag nopan" :icon="IconLayoutDashboard" text :disabled="uploading" @dblclick.stop @click.stop="openEditor">{{ busy ? '进入画布' : '新建空白画布' }}</el-button>
-          <el-button class="nodrag nopan" :icon="IconUpload" text :disabled="busy" :loading="uploading" @dblclick.stop @click.stop="fileInput?.click()">上传图片</el-button>
-          <el-button v-if="files.pickAsset" class="nodrag nopan" :icon="IconFolder" text :disabled="busy" @dblclick.stop @click.stop="selectAsset">从素材库选择</el-button>
-        </div>
       </div>
-      <input ref="fileInput" class="fileInput" type="file" accept="image/*" aria-label="选择图片" @change="uploadImage" />
     </div>
-    <template #bottom>
-      <el-card class="promptCard" shadow="never" :bodyStyle="{ padding: '12px 14px' }">
-        <div class="canvasInfo">
-          <span>{{ outputFile ? '图片输出已就绪' : incomingImage ? '已接入连线参考图，可直接编辑' : '画布空白，可新建后编辑' }}</span>
-        </div>
-        <div class="canvasActions">
-          <el-button type="primary" :icon="IconLayoutDashboard" :disabled="uploading" @click="openEditor">进入自由画布</el-button>
-          <el-button v-if="incomingImage && outputFile && incomingImage.url !== outputFile.url" :disabled="busy" @click="useIncomingImage">载入连线输入图</el-button>
-          <el-button :icon="IconPhoto" :disabled="busy || !displayFile" @click="createInpaintChild">送到图片节点重绘</el-button>
-        </div>
-      </el-card>
-    </template>
   </nodeSkeleton>
   <freeCanvasEditor
     v-model:visible="editorVisible"
     :sourceUrl="sourceUrl"
     :sourceKey="displayFile?.url"
+    :hasDraft="!!(node.data as { freeCanvasDraft?: unknown }).freeCanvasDraft"
+    :parentBusy="!!pendingOutput || uploading || mediaGeneration.generating.value"
+    :pendingRecovery="mediaGeneration.pendingRecovery.value"
     :references="referenceImages"
     :downstreamResults="downstreamResults"
     :readReference="readReferenceImage"
     :readWorkspaceFile="readWorkspaceFile"
     :listMediaModels="listMediaModels"
     :generateMediaImage="generateMediaImage"
+    :stopMedia="() => mediaGeneration.cancel()"
     :mediaProgress="mediaProgress"
     :title="`${node.data.label || '自由画布'} · 编辑器`"
     :applyResult="saveGeneratedImage"
@@ -58,14 +36,14 @@
 
 <script setup lang="ts">
 import { computed, nextTick, onMounted, onScopeDispose, ref, shallowRef, watch } from "vue";
-import { ElButton, ElCard, ElMessage } from "element-plus";
-import { IconLayoutDashboard, IconTransfer, IconUpload, IconFolder, IconPhoto } from "@tabler/icons-vue";
+import { ElMessage } from "element-plus";
+import { IconLayoutDashboard } from "@tabler/icons-vue";
 import { useVueFlow } from "@vue-flow/core";
-import { findNodeModel, getNodeModelIdentity, nodeSkeleton, nodeTools, useNode as useNodeScaffold, z, type NodeGenerationProgress, type NodeHandle, type NodeMediaModel } from "@toonflow/nodes-scaffold/runtime";
-import { useNodePersistence } from "@toonflow/nodes-scaffold/nodeDocument";
-import type { WorkspaceFiles } from "@toonflow/nodes-scaffold/workspaceFiles";
-import { useNodeGeneration, type NodeGenerationTask } from "@toonflow/node-shared/useNodeGeneration";
-import { useNodeReferences } from "@toonflow/node-shared/useNodeReferences";
+import { findNodeModel, getNodeModelIdentity, nodeSkeleton, nodeTools, useNode as useNodeScaffold, z, type NodeGenerationProgress, type NodeHandle, type NodeMediaModel } from "@super-agent-tv/nodes-scaffold/runtime";
+import { useNodePersistence } from "@super-agent-tv/nodes-scaffold/nodeDocument";
+import { ensureWorkspaceDirectory, type WorkspaceFiles } from "@super-agent-tv/nodes-scaffold/workspaceFiles";
+import { useNodeGeneration, type NodeGenerationTask } from "@super-agent-tv/node-shared/useNodeGeneration";
+import { useNodeReferences } from "@super-agent-tv/node-shared/useNodeReferences";
 import freeCanvasEditor from "./components/freeCanvasEditor.vue";
 import type { GenerateMediaCanvasInput } from "./components/canvasGeneration";
 
@@ -86,15 +64,21 @@ const editorProgress = shallowRef<NodeGenerationProgress | null>(null);
 const mediaModels = shallowRef<NodeMediaModel[]>([]);
 const mediaReadProgress = shallowRef<NodeGenerationProgress | null>(null);
 let mediaController: AbortController | undefined;
-const mediaGeneration = useNodeGeneration(outputs, () => mediaController?.abort(), { ai, models: mediaModels });
+const mediaGeneration = useNodeGeneration(outputs, () => mediaController?.abort(), {
+  ai, models: mediaModels,
+  applyRecoveredImage(value) {
+    if (!createResultChild(value)) outputs.value.image = { dataType: "IMAGE", value };
+  },
+});
 const mediaProgress = computed(() => mediaReadProgress.value ?? mediaGeneration.progress.value);
 const uploading = ref(false);
 const pendingOutput = shallowRef<Promise<string>>();
 const busy = computed(() => !!pendingOutput.value || uploading.value || !!editorProgress.value || mediaGeneration.generating.value);
-const fileInput = ref<HTMLInputElement>();
 const imageAspect = ref(0);
-const assetDirectory = id && !/[\\/]/.test(id) && id !== "." && id !== ".." ? files.nodeMediaOutputDirectory(id, "image") : "";
-const layoutDirectory = assetDirectory ? `${assetDirectory}/freeCanvasInput` : "";
+function outputDirectories() {
+  const assetDirectory = id && !/[\\/]/.test(id) && id !== "." && id !== ".." ? files.nodeMediaOutputDirectory(id, "image") : "";
+  return { assetDirectory, layoutDirectory: assetDirectory ? `${assetDirectory}/freeCanvasInput` : "" };
+}
 const imageExtensions: Record<string, string> = { "image/png": "png", "image/jpeg": "jpg", "image/webp": "webp" };
 
 const { refList } = useNodeReferences();
@@ -116,7 +100,7 @@ const outputFile = computed(() => outputs.value.image?.dataType === "IMAGE" ? ou
 const displayFile = computed(() => outputFile.value ?? incomingImage.value);
 const sourceUrl = files.useFileUrl(displayFile, error => ElMessage.error(error instanceof Error ? error.message : "图片读取失败"));
 const previewUrl = computed(() => sourceUrl.value);
-const metaText = computed(() => imageAspect.value ? `${Math.round(imageAspect.value * 100) / 100} 比例` : "");
+const metaText = computed(() => previewUrl.value && imageAspect.value ? `${Math.round(imageAspect.value * 100) / 100} 比例` : "");
 
 async function readReferenceImage(key: string): Promise<Blob> {
   const reference = referenceImages.value.find(item => item.key === key);
@@ -150,7 +134,13 @@ const downstreamResults = computed(() => {
   return items;
 });
 
-function createResultChild(value: { url: string; mimeType: string }): string | undefined {
+function createResultChild(value: { url: string; mimeType: string }, action = "生成"): string | undefined {
+  // 结果已创建但保存中断时，复用同一任务路径对应的子节点。
+  for (const edge of flow.edges.value) {
+    if (edge.source !== id) continue;
+    const child = flow.findNode(edge.target);
+    if (child?.data?.outputs?.image?.value?.url === value.url) return child.id;
+  }
   const nodeTypes = flow.nodeTypes?.value ?? {};
   const type = Object.hasOwn(nodeTypes, "remote-imageGenerationNode")
     ? "remote-imageGenerationNode"
@@ -166,7 +156,7 @@ function createResultChild(value: { url: string; mimeType: string }): string | u
       y: node.computedPosition.y + existingCount * 280,
     },
     data: {
-      label: `${node.data.label || "自由画布"} - 生成 ${existingCount + 1}`,
+      label: `${node.data.label || "自由画布"} - ${action} ${existingCount + 1}`,
       outputs: { image: { dataType: "IMAGE", value } },
     },
   });
@@ -176,7 +166,9 @@ function createResultChild(value: { url: string; mimeType: string }): string | u
 
 async function listMediaModels(signal?: AbortSignal): Promise<NodeMediaModel[]> {
   const models = await ai.getMediaModels(signal);
-  const available = models.filter(model => model.type === "image" && model.providerId !== "comfyui");
+  // 与图片节点共用同一模型列表与排序，仅排除专用修复、放大节点模型。
+  const dedicated = /restore$|image-upscale$/i;
+  const available = models.filter(model => model.type === "image" && !dedicated.test(model.modelId));
   signal?.throwIfAborted();
   mediaModels.value = available;
   return available;
@@ -198,15 +190,17 @@ async function removeLayoutFile(workspace: WorkspaceFiles, path: string) {
 watch(() => {
   const task = savedMediaTask();
   const context = getPersistence?.();
-  if (!layoutDirectory || !task || task.nodeId !== id || task.directory !== context?.directory) return;
+  if (!context || !task || task.nodeId !== id || task.directory !== context.directory || task.canvasPath !== context.canvasPath) return;
   if (task.state !== "succeeded" && task.state !== "failed" && task.state !== "cancelled") return;
   const path = (task.recoveryData as { layoutPath?: unknown } | undefined)?.layoutPath;
+  const { layoutDirectory } = outputDirectories();
+  if (!layoutDirectory) return;
   const filePrefix = `${layoutDirectory}/`;
   if (typeof path === "string" && path.startsWith(filePrefix)
     && /^[\da-f]{8}-(?:[\da-f]{4}-){3}[\da-f]{12}\.(?:png|jpg|webp)$/.test(path.slice(filePrefix.length))) return path;
 }, path => {
   if (path) void removeLayoutFile(files.getWorkspaceFiles(), path);
-}, { immediate: true, flush: "post" });
+}, { flush: "post" });
 
 async function generateMediaImage(input: GenerateMediaCanvasInput, signal?: AbortSignal): Promise<{ blob: Blob; path: string; nodeId?: string }> {
   if (mediaController || mediaGeneration.generating.value || uploading.value || pendingOutput.value) throw new Error("当前节点正在处理图片");
@@ -216,6 +210,7 @@ async function generateMediaImage(input: GenerateMediaCanvasInput, signal?: Abor
   }
   const context = getPersistence?.();
   if (!context) throw new Error("画布尚未就绪，无法生成图片");
+  const { assetDirectory, layoutDirectory } = outputDirectories();
   if (!assetDirectory) throw new Error("节点 ID 无法用于图片输出目录");
   const workspace = files.getWorkspaceFiles();
   const connected = new Map(referenceImages.value.map(reference => [reference.key, reference]));
@@ -243,9 +238,7 @@ async function generateMediaImage(input: GenerateMediaCanvasInput, signal?: Abor
       const selected = findNodeModel(await listMediaModels(waiting), input);
       if (!selected) throw new Error("所选图片模型不可用，请刷新后重新选择");
       if (layout && layoutPath) {
-        for (const folder of ["assets", assetDirectory, layoutDirectory]) {
-          await workspace.mkdir(folder).catch(error => { if (error?.response?.data?.data?.code !== "EEXIST") throw error; });
-        }
+        await ensureWorkspaceDirectory(workspace, layoutDirectory);
         waiting.throwIfAborted();
         await workspace.write(layoutPath, layout, true);
         layoutWritten = true;
@@ -284,13 +277,8 @@ async function generateMediaImage(input: GenerateMediaCanvasInput, signal?: Abor
   }
 }
 
-function useIncomingImage() {
-  if (!incomingImage.value) return;
-  outputs.value.image = { dataType: "IMAGE", value: { url: incomingImage.value.url, mimeType: incomingImage.value.mimeType } };
-}
-
 onMounted(() => {
-  const openFreeCanvasEditor = Symbol.for("toonflow.openFreeCanvasEditor");
+  const openFreeCanvasEditor = Symbol.for("superAgentTv.openFreeCanvasEditor");
   if (Reflect.get(node.data, openFreeCanvasEditor) !== true) return;
   Reflect.deleteProperty(node.data, openFreeCanvasEditor);
   openEditor();
@@ -302,27 +290,19 @@ function openEditor() {
   editorVisible.value = true;
 }
 
-async function writeImageOutput(file: File): Promise<string> {
-  if (pendingOutput.value) throw new Error("图片正在保存");
-  const request = files.uploadFile(file).then(url => {
-    outputs.value.image = { dataType: "IMAGE", value: { url, mimeType: file.type } };
-    return url;
-  });
-  pendingOutput.value = request;
-  try {
-    return await request;
-  } finally {
-    pendingOutput.value = undefined;
-  }
-}
-
-async function saveGeneratedImage(blob: Blob): Promise<{ path: string; nodeId?: string }> {
+async function saveGeneratedImage(blob: Blob, action = "生成"): Promise<{ path: string; nodeId?: string }> {
   if (pendingOutput.value) throw new Error("图片正在保存");
   const file = new File([blob], `canvas-${Date.now()}.png`, { type: "image/png" });
-  const request = files.uploadFile(file).then(url => {
+  const context = getPersistence?.();
+  if (!context) throw new Error("画布尚未就绪");
+  const request = files.uploadFile(file, "image").then(url => {
+    const current = getPersistence?.();
+    if (current?.directory !== context.directory || current.canvasPath !== context.canvasPath || flow.findNode(id) !== node) {
+      throw new Error("节点或画布已变化，结果未应用");
+    }
     const value = { url, mimeType: file.type };
-    const nodeId = createResultChild(value);
-    if (!nodeId) outputs.value.image = { dataType: "IMAGE", value };
+    const nodeId = createResultChild(value, action);
+    if (!nodeId && action === "生成") outputs.value.image = { dataType: "IMAGE", value };
     return { path: url, nodeId };
   });
   pendingOutput.value = request.then(result => result.path);
@@ -333,52 +313,11 @@ async function saveGeneratedImage(blob: Blob): Promise<{ path: string; nodeId?: 
   }
 }
 
-function uploadImage(event: Event) {
-  const input = event.target as HTMLInputElement;
-  const file = input.files?.[0];
-  input.value = "";
-  if (file) void setImageFile(file);
-}
-
-async function selectAsset() {
-  const file = await files.pickAsset?.("image");
-  if (file) await setImageFile(file);
-}
-
-async function setImageFile(file: File) {
-  if (!file.type.startsWith("image/")) return void ElMessage.error("请选择图片文件");
-  uploading.value = true;
-  try {
-    await writeImageOutput(file);
-  } catch (error) {
-    ElMessage.error(error instanceof Error ? error.message : "图片上传失败");
-  } finally {
-    uploading.value = false;
-  }
-}
-
 async function resizeImage(event: Event) {
   const image = event.currentTarget as HTMLImageElement;
   if (!image.naturalWidth || !image.naturalHeight) return;
   imageAspect.value = image.naturalWidth / image.naturalHeight;
   await nextTick();
-}
-
-async function createInpaintChild() {
-  const source = displayFile.value;
-  if (!source) return;
-  const type = "remote-imageGenerationNode";
-  const nodeTypes = flow.nodeTypes?.value ?? {};
-  if (!Object.hasOwn(nodeTypes, type)) return void ElMessage.error("请先启用图片生成节点");
-  const id = crypto.randomUUID();
-  flow.addNodes({
-    id,
-    type,
-    position: { x: node.computedPosition.x + (node.dimensions.width || 320) + 80, y: node.computedPosition.y },
-    data: { label: `${node.data.label || "自由画布"} - 重绘`, outputs: { image: { dataType: "IMAGE", value: source } } },
-  });
-  flow.addEdges({ id: crypto.randomUUID(), source: node.id, sourceHandle: "image", target: id, targetHandle: "in" });
-  ElMessage.success("已创建图片节点，可继续涂抹重画");
 }
 
 nodeEvent.on("save", async reason => {
@@ -450,29 +389,5 @@ nodeTools.register({
     color: var(--el-text-color-placeholder);
   }
 
-  .fileInput { display: none; }
-
-  .emptyActions {
-    display: flex;
-    flex-direction: column;
-    align-items: center;
-    gap: 4px;
-
-    .el-button { margin: 0; }
-  }
-}
-
-.promptCard {
-  .canvasInfo {
-    margin-bottom: 10px;
-    color: var(--el-text-color-secondary);
-    font-size: 12px;
-  }
-
-  .canvasActions {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 8px;
-  }
 }
 </style>

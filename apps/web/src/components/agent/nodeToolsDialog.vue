@@ -36,7 +36,7 @@
       </el-form>
     </div>
     <template #footer>
-      <el-alert v-if="saveError" class="saveError" :title="saveError" type="error" :closable="false" showIcon />
+      <el-alert v-if="saveError" class="saveError" type="error" :closable="false" showIcon><template #title><errorNotice :message="saveError" /></template></el-alert>
       <el-button :disabled="saving" @click="visible = false">取消</el-button>
       <el-button type="primary" :loading="saving" @click="saveConfig">保存</el-button>
     </template>
@@ -44,11 +44,12 @@
 </template>
 
 <script setup lang="ts">
+import errorNotice from "@super-agent-tv/node-shared/errorNotice";
 import axios from "axios";
 import { ref, useId, watch } from "vue";
 import { ElMessage } from "element-plus";
-import { translate } from "@toonflow/i18n/vue";
-import { nodeToolPermissionsSchema } from "@toonflow/tool-canvas/runtime";
+import { translate } from "@super-agent-tv/i18n/vue";
+import { nodeToolPermissionsSchema } from "@super-agent-tv/tool-canvas/runtime";
 import { agentNodeToolPermissions, saveSettings } from "@/stores/settings";
 
 const visible = defineModel<boolean>({ default: false });

@@ -95,7 +95,7 @@ internal static class checkWebView2
         string[] candidates =
         {
             exeDir,
-            Path.Combine(Path.GetTempPath(), "toonflowWebView2Loader-" + expectedHash.Substring(0, 12))
+            Path.Combine(Path.GetTempPath(), "superAgentTvWebView2Loader-" + expectedHash.Substring(0, 12))
         };
         foreach (string dir in candidates)
         {
@@ -263,7 +263,7 @@ internal static class checkWebView2
         try
         {
             tempRoot = Path.GetTempPath();
-            userDataFolder = Path.Combine(tempRoot, "toonflowWebView2-" + Guid.NewGuid().ToString("N"));
+            userDataFolder = Path.Combine(tempRoot, "superAgentTvWebView2-" + Guid.NewGuid().ToString("N"));
             Directory.CreateDirectory(userDataFolder);
             userDataFolder = Path.GetFullPath(userDataFolder).TrimEnd('\\');
         }

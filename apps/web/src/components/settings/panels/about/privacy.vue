@@ -10,7 +10,8 @@
     <section class="settingSection" aria-labelledby="networkTitle">
       <h3 id="networkTitle">联网说明</h3>
       <ul class="networkList">
-        <li>版本更新检查：仅在您打开「设置 → 关于」界面或手动点击「检查更新」时，向 GitHub 仓库查询是否有新版本。</li>
+        <li>版本更新：正式桌面版启动时默认向 GitHub 或您配置的更新源检查新版本。可在「设置 → 关于」关闭启动提醒，仍可手动检查。</li>
+        <li>错误反馈：仅在您预览并确认后，才会向 GitHub 公开提交诊断日志和报错提示截图，不包含完整屏幕、项目内容或原始异常。</li>
         <li>AI 模型调用：仅在您主动配置并调用第三方模型服务或内置渠道时，向对应的模型接口发起请求。</li>
       </ul>
     </section>

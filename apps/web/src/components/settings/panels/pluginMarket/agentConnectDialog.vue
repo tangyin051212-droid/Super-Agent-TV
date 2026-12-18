@@ -4,7 +4,7 @@
       <el-form-item label="标识"><el-input v-model="name" placeholder="例如 storyAgent" autocomplete="off" :maxlength="96" /></el-form-item>
       <el-form-item label="Agent Card URL"><el-input v-model="cardUrl" placeholder="https://example.com/.well-known/agent-card.json" autocomplete="off" /></el-form-item>
       <el-form-item label="访问令牌（可选）"><el-input v-model="token" type="password" showPassword autocomplete="off" /></el-form-item>
-      <el-alert v-if="error" :title="error" type="error" :closable="false" showIcon />
+      <el-alert v-if="error" type="error" :closable="false" showIcon><template #title><errorNotice :message="error" /></template></el-alert>
     </el-form>
     <template #footer>
       <el-button :disabled="saving" @click="visible = false">取消</el-button>
@@ -14,6 +14,7 @@
 </template>
 
 <script setup lang="ts">
+import errorNotice from "@super-agent-tv/node-shared/errorNotice";
 import axios from "axios";
 import { ref } from "vue";
 import { ElMessage } from "element-plus";
@@ -41,7 +42,7 @@ async function connect() {
   try {
     const { data } = await axios.post("/api/agents/connect", {
       name: name.value.trim(), cardUrl: cardUrl.value.trim(), ...(token.value.trim() ? { token: token.value.trim() } : {}),
-    }, { headers: { "x-toonflow-workspace": "1" } });
+    }, { headers: { "x-super-agent-tv-workspace": "1" } });
     if (data.code !== 200) throw new Error(data.message || "连接失败");
     emit("saved");
     ElMessage.success("远程 Agent 已连接");

@@ -31,7 +31,7 @@
         </el-radio-group>
         <el-input v-model="text" type="textarea" size="small" :autosize="{ minRows: 1, maxRows: 5 }" :maxlength="8000" :disabled="submitting" :placeholder="options.length ? '也可以直接回答或补充说明' : '输入你的回答'" aria-label="回答问题" @keydown.enter.exact.prevent="submit(false)" />
       </template>
-      <p v-if="error" class="questionError" role="alert">{{ error }}</p>
+      <p v-if="error" class="questionError" role="alert"><errorNotice :message="error" /></p>
       <div class="questionActions">
         <el-button type="primary" size="small" nativeType="submit" :loading="submitting" :disabled="!canSubmit">提交回答</el-button>
         <el-button size="small" :disabled="submitting" @click="submit(true)">跳过</el-button>
@@ -42,6 +42,7 @@
 </template>
 
 <script setup lang="ts">
+import errorNotice from "@super-agent-tv/node-shared/errorNotice";
 import { computed, reactive, ref, watch } from "vue";
 import { ElButton, ElCheckbox, ElCheckboxGroup, ElInput, ElInputNumber, ElOption, ElRadio, ElRadioGroup, ElSelect, ElSwitch, ElTag } from "element-plus";
 import { IconMessageQuestion } from "@tabler/icons-vue";

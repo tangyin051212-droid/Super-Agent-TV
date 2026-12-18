@@ -1,5 +1,5 @@
-import { getNodeModelKey, type NodeMediaModel, type NodeGenerationProgress, type NodeMediaProgressStage } from "@toonflow/nodes-scaffold/runtime";
-import { isModelCompatible } from "@toonflow/node-shared/modelCompatibility";
+import { getNodeModelKey, type NodeMediaModel, type NodeGenerationProgress, type NodeMediaProgressStage } from "@super-agent-tv/nodes-scaffold/runtime";
+import { isModelCompatible } from "@super-agent-tv/node-shared/modelCompatibility";
 
 export type CanvasMode = "text" | "layout" | "edit" | "editLayout";
 type ComfyVariant = {
@@ -12,62 +12,67 @@ export type ComfyCanvasModel = {
   providerId: "comfyui";
   modelId: string;
   label: string;
+  legacyModelIds?: string[];
   supportsMjStyle: boolean;
   modes: Partial<Record<CanvasMode, ComfyVariant>>;
 };
-type CanvasInputs = { hasImage: boolean; hasLayout: boolean; hasPlacements: boolean; referenceCount: number };
-export type CanvasModel = { kind: "comfy"; key: string; model: ComfyCanvasModel; variant: ComfyVariant }
-  | { kind: "media"; key: string; model: NodeMediaModel; composeImage: boolean };
+type CanvasInputs = { hasImage: boolean; hasLayout: boolean; referenceCount: number };
+export type CanvasModel = NodeMediaModel & (
+  | { kind: "comfy"; key: string; variant: ComfyVariant }
+  | { kind: "media"; key: string; composeImage: boolean }
+);
 
 export function modelsForCanvas(comfy: ComfyCanvasModel[], media: NodeMediaModel[], inputs: CanvasInputs) {
-  const { hasImage, hasLayout, hasPlacements, referenceCount } = inputs;
+  const { hasImage, hasLayout, referenceCount } = inputs;
   const edit = hasImage || referenceCount > 0;
   const mode: CanvasMode = edit ? hasLayout ? "editLayout" : "edit" : hasLayout ? "layout" : "text";
   const models: CanvasModel[] = [];
-  for (const model of comfy) {
-    const variant = model.modes[mode];
-    if (variant && referenceCount <= variant.maxReferences) models.push({ kind: "comfy", key: getNodeModelKey(model), model, variant });
-  }
+  // 保持与图片节点一致的模型来源和顺序：本地 ComfyUI 与云端模型统一由媒体模型列表决定。
   for (const model of media) {
+    if (model.providerId === "comfyui") {
+      const region = comfy.find(item => item.modelId === model.modelId || item.legacyModelIds?.includes(model.modelId));
+      const variant = region?.modes[mode];
+      if (variant && referenceCount <= variant.maxReferences) models.push({ ...model, kind: "comfy", key: getNodeModelKey(model), variant });
+      continue;
+    }
     const canUse = (image: number) => isModelCompatible(model, { image, video: 0, audio: 0 }, "image");
-    const composeImage = hasImage || hasPlacements || (hasLayout && canUse(referenceCount + 1));
-    if (canUse(referenceCount + Number(composeImage))) models.push({ kind: "media", key: getNodeModelKey(model), model, composeImage });
+    // 无底图时，选框本身不应让仅支持改图的模型出现在列表里。
+    if (!canUse(referenceCount + Number(hasImage))) continue;
+    const composeImage = hasImage || (hasLayout && canUse(referenceCount + 1));
+    models.push({ ...model, kind: "media", key: getNodeModelKey(model), composeImage });
   }
   return models;
 }
 
 type Box = { x: number; y: number; width: number; height: number };
 type PromptBox = Box & { prompt: string; text?: string; palette?: string[] };
-type Placement = Box & { label: string };
 
 export function mediaCanvasPrompt(input: {
   prompt: string;
   boxes: PromptBox[];
-  placements: Placement[];
   baseReference?: string;
   hasSourceImage: boolean;
   referenceLabels: string[];
   width: number;
   height: number;
 }) {
-  const { prompt, boxes, placements, baseReference, hasSourceImage, referenceLabels, width, height } = input;
-  if (!boxes.length && !hasSourceImage && !referenceLabels.length) return prompt;
+  const { prompt, boxes, baseReference, hasSourceImage, referenceLabels, width, height } = input;
+  if (!boxes.length && !referenceLabels.length && (!baseReference || !prompt.includes(baseReference))) return prompt;
   const section = [
     prompt,
     hasSourceImage ? "输入图 1 是整张画布的布局或底图。" : "生成一张完整画面。",
     ...referenceLabels.map((label, index) => `${label} 对应输入图 ${index + (hasSourceImage ? 2 : 1)}。`),
     baseReference && hasSourceImage ? `${baseReference} 对应作为底图的输入图 1。` : "",
   ];
-  if (boxes.length || placements.length) {
+  if (boxes.length) {
     const percent = (value: number, total: number) => `${(100 * value / total).toFixed(1)}%`;
     const position = (box: Box) => `距左 ${percent(box.x, width)}，距顶 ${percent(box.y, height)}，宽 ${percent(box.width, width)}，高 ${percent(box.height, height)}`;
     section.push(`按整张画布的坐标布局生成，画布原始尺寸 ${width} × ${height}。`);
-    if (hasSourceImage && boxes.length) section.push("编号和边框用于标记区域，请从结果中移除。");
+    if (hasSourceImage) section.push("编号和边框用于标记区域，请从结果中移除。");
     for (const [index, box] of boxes.entries()) {
       const content = box.text === undefined ? box.prompt : [`写入文字 ${JSON.stringify(box.text)}`, box.prompt, ...(box.palette ?? [])].filter(Boolean).join("，");
       section.push(`区域 ${index + 1}（${position(box)}）：${content}`);
     }
-    for (const placement of placements) section.push(`将 ${placement.label} 放在（${position(placement)}）。`);
   }
   return section.filter(Boolean).join("\n");
 }
@@ -87,7 +92,7 @@ type RegionEvent = { type: "progress"; progress: RegionProgress } | { type: "res
 export async function runComfyCanvas(input: object, signal: AbortSignal, onProgress: (progress: RegionProgress) => void): Promise<Blob> {
   const response = await fetch("/api/comfy/generateRegion", {
     method: "POST",
-    headers: { Accept: "application/x-ndjson", "Content-Type": "application/json", "x-toonflow-workspace": "1" },
+    headers: { Accept: "application/x-ndjson", "Content-Type": "application/json", "x-super-agent-tv-workspace": "1" },
     body: JSON.stringify(input),
     signal,
   });

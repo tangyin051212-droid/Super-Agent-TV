@@ -1,13 +1,14 @@
 import { msg, t, translateError } from "@/lib/i18n";
-import { messageError } from "@toonflow/i18n/errors";
+import { messageError } from "@super-agent-tv/i18n/errors";
 import { once } from "node:events";
-import { existsSync, readFileSync, rmSync, writeAtomicSync } from "@toonflow/file";
+import { existsSync, readFileSync, rmSync, writeAtomicSync } from "@super-agent-tv/file";
 import { createServer, type Server } from "node:http";
 import { dirname, resolve } from "node:path";
 import type { Socket } from "node:net";
-import type { Express } from "express";
+import type { Express, Request } from "express";
+import { isLocalHostRequest } from "@/utils/workspace";
+import { getAppOrigin, getMcpSettings } from "@/utils/mcp/control";
 import conf from "@/utils/conf";
-import { getMcpSettings } from "@/utils/mcp/control";
 import { closeMcpServers } from "@/utils/mcp/servers";
 
 let runtime: { app: Express; appOrigin: string; requestHeaders: Record<string, string>; server?: Server; sockets?: Set<Socket>; url?: string; port?: number; preferredPort?: number; file?: string; command: string; entry: string; error?: { cause: unknown; keepAddress: boolean } } | undefined;
@@ -123,6 +124,21 @@ export function getMcpRuntime() {
     stdio: runtime?.file && existsSync(runtime.entry)
       ? { command: runtime.command, args: [runtime.entry, "--runtime", runtime.file] }
       : null,
+  };
+}
+
+// 设置面板和安装提示词必须使用同一个实例的实际端口；远程页面不分发宿主机路径。
+export function getClientRuntime(req: Request) {
+  const origin = getAppOrigin(req);
+  const { endpoint, stdio, preferredPort, port, error } = getMcpRuntime();
+  const local = isLocalHostRequest(req) && !Object.keys(req.headers).some(key => key === "forwarded" || key === "x-real-ip" || key.startsWith("x-forwarded-"));
+  const settings = getMcpSettings();
+  const ready = settings.enabled && settings.token.length >= 32;
+  return {
+    enabled: settings.enabled, preferredPort, port, error,
+    endpoint: local ? endpoint : `${origin}/mcp`,
+    httpAvailable: ready && (local ? !!endpoint : origin.startsWith("https://")),
+    stdio: local && ready && runtime?.file && existsSync(runtime.file) ? stdio : null,
   };
 }
 

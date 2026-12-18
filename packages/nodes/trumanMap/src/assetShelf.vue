@@ -11,7 +11,7 @@
       <span>{{ setsMode ? '点击放到视野附近的空地' : selecting ? `已选 ${selectedIds?.length ?? 0} 种 · 点击多选` : '点击添加 · 拖入放置' }}</span>
     </div>
     <div ref="assetContent" class="assetContent">
-      <div v-if="fileError" class="libraryNotice" role="alert"><p>{{ fileError }}</p></div>
+      <div v-if="fileError" class="libraryNotice" role="alert"><p><errorNotice :message="fileError" /></p></div>
       <div v-if="setsMode" class="setGrid">
         <button v-for="template in filteredSets" :key="template.id" type="button" class="setCard" :disabled="disabled" :title="`在视野附近的空地搭好整套${translate(template.name)}，每件都可再改`" @click="emit('addSet', template.id)"><strong>{{ translate(template.name) }}</strong><span>{{ translate(template.genre) }} · 约{{ template.half[0] * 2 }}×{{ template.half[1] * 2 }}米</span></button>
       </div>
@@ -56,9 +56,10 @@
 </template>
 
 <script setup lang="ts">
+import errorNotice from "@super-agent-tv/node-shared/errorNotice";
 import { computed, onBeforeUnmount, onMounted, ref, shallowRef, useId, watch } from "vue";
 import { ElButton } from "element-plus";
-import { t, translate } from "@toonflow/i18n/vue";
+import { t, translate } from "@super-agent-tv/i18n/vue";
 import { IconCheck, IconChevronDown, IconUpload, IconX } from "@tabler/icons-vue";
 import assetSearchControls from "./assetSearchControls.vue";
 import assetThumbnail from "./assetThumbnail.vue";

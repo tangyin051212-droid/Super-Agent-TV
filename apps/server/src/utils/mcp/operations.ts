@@ -1,8 +1,9 @@
 import { getLocale, t, validationOptions } from "@/lib/i18n";
 import { z } from "zod";
-import { toolNameSchema } from "@toonflow/tools-scaffold/runtime";
+import { toolNameSchema } from "@super-agent-tv/tools-scaffold/runtime";
 import { automationCommandSchema } from "@/agent/runtime/schedule";
 import { addMediaProvider, mediaModelsSchema, mediaProviderFileSchema, validateMediaProviderSource } from "@/utils/media/provider";
+import { audioGenerationSchema, imageGenerationSchema, videoGenerationSchema } from "@/utils/media/schemas";
 import { getAppRequestHeaders, getMcpRuntime } from "@/utils/mcp/runtime";
 import { extNameSchema } from "@/utils/plugins/ext";
 import { installNode, installRemotePlugin, installSkill, installTool } from "@/utils/plugins/install";
@@ -37,6 +38,9 @@ const ttsSamplingFields = {
 };
 const audioMimeType = z.string().regex(/^audio\/[a-zA-Z0-9.+-]+$/);
 const accountId = z.string().min(1).max(120);
+const perAccount = z.int().min(1).max(4).optional();
+const quoteFields = { directory, prompt: z.string().trim().max(100000), fresh: z.boolean().optional() };
+const reviewFields = { directory, canvasPath: path, nodeId: z.string().min(1).max(512), mediaType: z.enum(["image", "video"]) };
 
 function summarizeComfyStatus(data: unknown) {
   if (!data || typeof data !== "object" || Array.isArray(data)) return data;
@@ -188,6 +192,33 @@ export const appOperations: {
     name: "listMediaModels", description: "列出当前实时可用的全部媒体模型（涵盖 ComfyUI 本地工作流、豆包/Dola、Muse 及已配置云端供应商），含参考模式、分辨率/比例与时长能力。", method: "GET", path: "/api/ai/media/models", parameters: z.strictObject({}),
   },
   {
+    name: "getMediaPrice", description: "按工作区内真实素材和模型规格估价，不提交生成。mediaType 取 image/video/audio，prompt 可为空字符串。返回 null 表示报价未知。",
+    method: "POST", path: "/api/ai/media/price", injectDirectory: true,
+    parameters: z.discriminatedUnion("mediaType", [
+      imageGenerationSchema.safeExtend({ ...quoteFields, mediaType: z.literal("image") }),
+      videoGenerationSchema.safeExtend({ ...quoteFields, mediaType: z.literal("video"), videoDurations: z.array(z.number().positive().max(3600)).max(64).optional() }),
+      audioGenerationSchema.safeExtend({ ...quoteFields, mediaType: z.literal("audio") }),
+    ]),
+  },
+  {
+    name: "getMediaBalance", description: "按已配置的媒体供应商查询余额，保留原单位。余额未知不能视为零，无需传密钥。",
+    method: "POST", path: "/api/ai/media/balance", parameters: z.strictObject({ providerId: z.string().regex(/^[a-z][a-zA-Z0-9]{0,95}$/) }),
+  },
+  {
+    name: "getMediaTaskStatus", description: "查询此工作区的原任务状态、进度、错误与产物。运行中任务可能继续回收结果。仅在明确要求恢复且 resumable 为真时传 resume:true。",
+    method: "POST", path: "/api/ai/media/tasks/status", injectDirectory: true,
+    parameters: z.strictObject({ directory, taskIds: z.array(z.uuid()).min(1).max(100), resume: z.boolean().optional() }),
+    transformResult: data => Array.isArray(data) ? data.map(({ providerData: _providerData, ...task }) => task) : data,
+  },
+  {
+    name: "listReviewableMediaTasks", description: "按画布相对路径、节点和媒体类型列出可复查的豆包/Dola、Muse 原任务回执，不启动复查。",
+    method: "POST", path: "/api/ai/media/tasks/review", injectDirectory: true, parameters: z.strictObject(reviewFields),
+  },
+  {
+    name: "reviewMediaTask", description: "按指定原回执复查并取回作品，可能重新访问本地登录的渠道。可复查已取消任务，不重新提交生成，不替换节点当前输出。用返回的 taskId 查询 getMediaTaskStatus。",
+    method: "POST", path: "/api/ai/media/tasks/review", injectDirectory: true, parameters: z.strictObject({ ...reviewFields, taskId: z.uuid() }),
+  },
+  {
     name: "listWorkspaceDirectories", description: "浏览默认工作区或本机绝对路径下的子文件夹，返回目录列表、workspaceRoot 与快捷位置。", method: "GET", path: "/api/workspaces/list",
     parameters: z.strictObject({ path: z.string().max(4096).optional(), absolutePath: z.string().max(4096).optional() }),
   },
@@ -215,15 +246,15 @@ export const appOperations: {
     refresh: { type: "provider" },
   },
   {
-    name: "getDoubaoStatus", description: "查询内置豆包 / Dola 渠道的账号池状态（脱敏）、free/vip 订阅分层、模型可用性、冷却状态与并发运行配置。", method: "GET", path: "/api/doubao/status", parameters: z.strictObject({}),
+    name: "getDoubaoStatus", description: "查询豆包 / Dola 账号池、点数、会员与可用模型、冷却状态、总并发及单账号并发配置。未知额度不能当作零。", method: "GET", path: "/api/doubao/status", parameters: z.strictObject({}),
   },
   {
-    name: "saveDoubaoConfig", description: "更新内置豆包 / Dola 渠道的并发数、图片/视频超时、浏览器路径或首选平台（auto/doubao/dola）。", method: "PUT", path: "/api/doubao/config/save",
+    name: "saveDoubaoConfig", description: "更新内置豆包 / Dola 渠道的并发数、浏览器路径或首选平台（auto/doubao/dola）。", method: "PUT", path: "/api/doubao/config/save",
     parameters: z.strictObject({
       chromiumPath: z.string().max(1024).optional(),
       concurrency: z.number().int().min(1).max(16).optional(),
-      imageTimeoutSec: z.number().int().min(60).max(1200).optional(),
-      videoTimeoutSec: z.number().int().min(120).max(1800).optional(),
+      perAccount: perAccount.describe("豆包单账号并发"),
+      dolaConcurrency: perAccount.describe("Dola 单账号并发"),
       preferPlatform: z.enum(["auto", "doubao", "dola"]).optional(),
     }),
   },
@@ -236,30 +267,19 @@ export const appOperations: {
     parameters: z.strictObject({ id: accountId }),
   },
   {
-    name: "getMuseStatus", description: "查询内置 Muse 渠道的账号池状态（脱敏）、额度统计、保活状态与运行配置。", method: "GET", path: "/api/muse/status", parameters: z.strictObject({}),
+    name: "getMuseStatus", description: "查询内置 Muse 渠道的账号池状态（脱敏）、额度统计与运行配置。", method: "GET", path: "/api/muse/status", parameters: z.strictObject({}),
   },
   {
-    name: "saveMuseConfig", description: "更新内置 Muse 渠道的并发数、超时、浏览器路径及自动保活配置。", method: "PUT", path: "/api/muse/config/save",
+    name: "saveMuseConfig", description: "更新 Muse 总并发 concurrency、单账号并发 perAccount 和浏览器路径。", method: "PUT", path: "/api/muse/config/save",
     parameters: z.strictObject({
+      perAccount,
       chromiumPath: z.string().max(1024).optional(),
       concurrency: z.number().int().min(1).max(16).optional(),
-      imageTimeoutSec: z.number().int().min(60).max(1200).optional(),
-      videoTimeoutSec: z.number().int().min(60).max(1800).optional(),
-      keepaliveEnabled: z.boolean().optional(),
-      keepaliveDisabledAccounts: z.boolean().optional(),
     }),
-  },
-  {
-    name: "testMuseAccount", description: "检测指定 Muse 账号的登录态与可用性。", method: "POST", path: "/api/muse/accounts/test",
-    parameters: z.strictObject({ id: accountId }),
   },
   {
     name: "getMuseQuota", description: "查询指定 Muse 账号的当前额度信息。", method: "POST", path: "/api/muse/accounts/quota",
     parameters: z.strictObject({ id: accountId }),
-  },
-  {
-    name: "runMuseKeepalive", description: "手动触发 Muse 账号保活检查，可指定单个 accountId 及是否唤醒 VM。", method: "POST", path: "/api/muse/keepalive",
-    parameters: z.strictObject({ accountId: accountId.optional(), wakeVm: z.boolean().optional() }),
   },
   {
     name: "getTtsStatus", description: "查询本地语音合成服务（Breeze-TTS-2）的健康状态、端口地址及模型/音色目录配置。", method: "GET", path: "/api/tts/status", parameters: z.strictObject({}),
@@ -369,9 +389,9 @@ export async function runAppOperation(name: string, parameters: Record<string, u
     return addMediaProvider(source, installSignal, provider?.terminal);
   }
   const origin = getMcpRuntime().appOrigin;
-  if (!origin) throw new Error("Toonflow 服务尚未就绪");
+  if (!origin) throw new Error("Super-Agent-TV 服务尚未就绪");
   const url = new URL(operation.path, origin);
-  const headers: Record<string, string> = { ...getAppRequestHeaders(), "x-toonflow-workspace": "1", Origin: origin, Referer: `${origin}/`, "Accept-Language": getLocale() };
+  const headers: Record<string, string> = { ...getAppRequestHeaders(), "x-super-agent-tv-workspace": "1", Origin: origin, Referer: `${origin}/`, "Accept-Language": getLocale() };
   let body: string | ArrayBuffer | undefined;
   if (operation.name === "saveAsset") {
     url.searchParams.set("path", args.path as string);

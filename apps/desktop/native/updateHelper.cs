@@ -119,7 +119,7 @@ internal static class updateHelper
             var oldInfo = verifyApp(Path.Combine(candidate, "app"), identifier, channel, null, null);
             string mutexName;
             using (var sha = SHA256.Create()) mutexName = BitConverter.ToString(sha.ComputeHash(utf8.GetBytes(candidate.ToUpperInvariant()))).Replace("-", "");
-            mutex = new Mutex(false, "Local\\ToonflowUpdate-" + mutexName);
+            mutex = new Mutex(false, "Local\\SuperAgentTvUpdate-" + mutexName);
             try { locked = mutex.WaitOne(0); }
             catch (AbandonedMutexException) { locked = true; }
             if (!locked) throw new InvalidOperationException("当前安装正在执行另一个更新。");
@@ -215,7 +215,7 @@ internal static class updateHelper
     {
         string name = Path.GetFileNameWithoutExtension(planPath);
         if (!Regex.IsMatch(name, "^update-[a-fA-F0-9]{32}$")) throw new InvalidOperationException("更新计划文件名无效。");
-        return "ToonflowUpdate_" + name.Substring(7).ToLowerInvariant();
+        return "SuperAgentTvUpdate_" + name.Substring(7).ToLowerInvariant();
     }
 
     private static void deleteScheduledTask(string planPath)
@@ -324,7 +324,7 @@ internal static class updateHelper
                 throw new Win32Exception(Marshal.GetLastWin32Error(), "无法确认更新助手的 Job 状态。");
             if (inJob)
             {
-                // ACT: hJob 为空时读取当前进程最内层的 Job，即宿主退出时一并结束的 Job；更外层与 Toonflow 无关的 Job 允许保留。
+                // ACT: hJob 为空时读取当前进程最内层的 Job，即宿主退出时一并结束的 Job；更外层与 Super-Agent-TV 无关的 Job 允许保留。
                 // 列表上限 4096 个进程，超出或读取失败都按失败处理，不冒险交接。
                 int size = 8 + 4096 * IntPtr.Size;
                 list = Marshal.AllocHGlobal(size);
@@ -425,8 +425,8 @@ internal static class updateHelper
             CreateNoWindow = true,
             WindowStyle = ProcessWindowStyle.Normal
         };
-        options.EnvironmentVariables.Remove("TOONFLOW_UPDATE_TRANSACTION");
-        if (transaction != null) options.EnvironmentVariables["TOONFLOW_UPDATE_TRANSACTION"] = transaction;
+        options.EnvironmentVariables.Remove("SUPER_AGENT_TV_UPDATE_TRANSACTION");
+        if (transaction != null) options.EnvironmentVariables["SUPER_AGENT_TV_UPDATE_TRANSACTION"] = transaction;
         process = Process.Start(options);
         if (process == null) throw new InvalidOperationException("更新后无法启动 Super-Agent-TV。");
         // 在应用确认就绪或清理完成前保持句柄，不能用进程名称定位本次启动。
@@ -707,7 +707,7 @@ internal static class updateHelper
         string uninstaller = Path.Combine(root, "UninstallNSIS.exe");
         if (!File.Exists(uninstaller)) return;
         ensurePlainPath(uninstaller);
-        string ini = Path.Combine(root, "toonflow.ini");
+        string ini = Path.Combine(root, "superAgentTv.ini");
         ensurePlainPath(ini);
         var oldDirectory = new StringBuilder(32768);
         GetPrivateProfileString("application", "installDirectory", "", oldDirectory, (uint)oldDirectory.Capacity, ini);
@@ -716,7 +716,7 @@ internal static class updateHelper
         {
             if (registry != null)
             {
-                string registered = registry.GetValue("toonflowInstallDirectory") as string ?? registry.GetValue("InstallLocation") as string;
+                string registered = registry.GetValue("superAgentTvInstallDirectory") as string ?? registry.GetValue("InstallLocation") as string;
                 if (!String.IsNullOrEmpty(registered) && !samePath(registered, root) && !samePath(registered, Path.Combine(root, "app"))
                     && (oldDirectory.Length == 0 || !samePath(registered, oldDirectory.ToString())))
                 {
@@ -728,7 +728,7 @@ internal static class updateHelper
         writeFile(ini, "[application]\r\nidentifier=" + identifier + "\r\ninstallDirectory=" + root + "\r\n");
         using (var registry = Registry.CurrentUser.CreateSubKey(registryPath))
         {
-            registry.SetValue("toonflowInstallDirectory", root);
+            registry.SetValue("superAgentTvInstallDirectory", root);
             registry.SetValue("InstallLocation", root);
             registry.SetValue("DisplayName", "Super-Agent-TV");
             registry.SetValue("DisplayVersion", version);

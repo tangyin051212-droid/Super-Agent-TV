@@ -1,7 +1,7 @@
 <template>
   <el-dialog :modelValue="true" title="对比原图" width="min(860px, calc(100vw - 24px))" alignCenter appendToBody @close="emit('close')">
     <div class="imageCompare">
-      <p v-if="readError || previewError" role="alert">{{ readError || previewError }}</p>
+      <p v-if="readError || previewError" role="alert"><errorNotice :message="readError || previewError" /></p>
       <div v-else class="compareStage">
         <div class="compareFrame" @pointerdown.prevent="beginDrag" @pointermove="drag">
           <img :src="result" alt="处理结果" draggable="false" :style="ready ? {clipPath: 'inset(0 0 0 ' + split + '%)'} : undefined" />
@@ -20,10 +20,11 @@
 </template>
 
 <script setup lang="ts">
+import errorNotice from "@super-agent-tv/node-shared/errorNotice";
 import { ref } from "vue";
 import { ElDialog } from "element-plus";
-import { useNodeFiles, type NodeMediaValue } from "@toonflow/nodes-scaffold/runtime";
-import { useMediaPreview } from "@toonflow/node-shared/mediaPreview";
+import { useNodeFiles, type NodeMediaValue } from "@super-agent-tv/nodes-scaffold/runtime";
+import { useMediaPreview } from "@super-agent-tv/node-shared/mediaPreview";
 
 const props = defineProps<{ original: NodeMediaValue; result: string }>();
 const emit = defineEmits<{ close: [] }>();

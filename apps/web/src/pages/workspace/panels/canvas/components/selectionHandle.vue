@@ -7,7 +7,7 @@
   <button
     v-if="(nodes !== undefined || (nodesSelectionActive && !userSelectionActive && getSelectedNodes.length) || dragNodes.length) && connectionNodes.length"
     class="selectionHandle nodrag nopan"
-    :style="{ transform: `translate(${anchor.x}px, ${anchor.y}px) translate(-50%, -50%)` }"
+    :style="{ transform: `translate(${anchor.x}px, ${anchor.y}px) translate(-50%, -50%) scale(var(--canvasHandleScale, 1.5))` }"
     type="button"
     :aria-label="nodes !== undefined ? '连接分组节点' : '连接选中节点'"
     @pointerdown.stop.prevent="startConnection"
@@ -25,8 +25,8 @@
 import { computed, inject, onBeforeUnmount, ref, shallowRef, watchEffect, type ShallowRef } from "vue";
 import { getBezierPath, getRectOfNodes, Position, useVueFlow, type GraphNode } from "@vue-flow/core";
 import { IconCircleDashed } from "@tabler/icons-vue";
-import type { NodeConnectionFeedback, NodeHandle } from "@toonflow/nodes-scaffold/connection";
-import { useNodeInputs } from "@toonflow/nodes-scaffold/nodeInputs";
+import type { NodeConnectionFeedback, NodeHandle } from "@super-agent-tv/nodes-scaffold/connection";
+import { useNodeInputs } from "@super-agent-tv/nodes-scaffold/nodeInputs";
 import { getSelectionConnections } from "../selectionConnections";
 import { getSelectionTree } from "../selectionNodes";
 
@@ -50,9 +50,26 @@ const sourceIds = computed(() => new Set(connectionNodes.value.map(node => node.
 const pointer = ref<{ x: number; y: number }>();
 const target = shallowRef<{ node: GraphNode; handleId?: string; handleType?: NodeHandle["type"] }>();
 const dragging = ref(false);
+const selectionBounds = computed(() => getRectOfNodes(dragNodes.value.length ? dragNodes.value : sourceNodes.value));
+const zoom = computed(() => viewport.value.zoom);
 const anchor = computed(() => {
-  const bounds = getRectOfNodes(dragNodes.value.length ? dragNodes.value : sourceNodes.value);
-  return { x: bounds.x + bounds.width + 8, y: bounds.y + bounds.height / 2 };
+  const bounds = selectionBounds.value;
+  // 分组右侧留白 24px，子节点端口外移 12px。缩小时给按钮和端口留出各自的命中半径。
+  const childOffset = props.nodes ? 12 - 24 : 12;
+  const offset = Math.max(8, childOffset + (24 + 22) / zoom.value);
+  const x = bounds.x + bounds.width + offset;
+  let y = bounds.y + bounds.height / 2;
+  // 与相邻节点的输入重合时沿垂直方向让开，保留输入端口的拖线入口。
+  const clearance = 46 / zoom.value;
+  const nearby: number[] = [];
+  for (const node of flow.getNodes.value) {
+    if (node.hidden || sourceIds.value.has(node.id) || Math.abs(node.computedPosition.x - 12 - x) >= clearance) continue;
+    for (const handle of node.handleBounds.target ?? []) nearby.push(node.computedPosition.y + handle.y + handle.height / 2);
+  }
+  for (const center of nearby.sort((a, b) => a - b)) {
+    if (Math.abs(center - y) < clearance) y = center + clearance;
+  }
+  return { x, y };
 });
 function resolveConnections() {
   if (target.value && target.value.handleType !== "source" && flow.nodesConnectable.value) {

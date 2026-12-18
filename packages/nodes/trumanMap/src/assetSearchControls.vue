@@ -12,7 +12,7 @@
 <script setup lang="ts">
 import { computed } from "vue";
 import { IconSearch } from "@tabler/icons-vue";
-import { markMessages, translate } from "@toonflow/i18n/vue";
+import { markMessages, translate } from "@super-agent-tv/i18n/vue";
 import { assetThemes, assetItemTypes, type AssetCategory, type AssetTheme, type AssetItemType } from "./sceneDocument";
 
 defineProps<{ disabled?: boolean; selecting?: boolean; hasRecent?: boolean }>();

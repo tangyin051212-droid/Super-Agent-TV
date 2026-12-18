@@ -53,7 +53,7 @@ const editingProvider = ref<CustomProvider>();
 const deletingId = ref("");
 const upgradingId = ref("");
 const busy = computed(() => !!deletingId.value || !!upgradingId.value);
-const visibleProviders = computed(() => customProviders.value.filter(item => item.id.toLowerCase() !== "toonflow"));
+const visibleProviders = computed(() => customProviders.value.filter(item => item.id.toLowerCase() !== "superagenttv"));
 
 function getProviderVersion(provider: CustomProvider) {
   const version = provider.version;
@@ -61,14 +61,14 @@ function getProviderVersion(provider: CustomProvider) {
 }
 
 function openProvider(provider?: CustomProvider) {
-  if (provider?.id.toLowerCase() === "toonflow") return;
+  if (provider?.id.toLowerCase() === "superagenttv") return;
   addCustomProviderDialog.value ??= defineAsyncComponent(() => import("./addCustomProviderDialog.vue"));
   editingProvider.value = provider;
   providerDialogVisible.value = true;
 }
 
 async function upgradeProvider(provider: CustomProvider) {
-  if (provider.id.toLowerCase() === "toonflow" || busy.value || !upgradeVersion(provider)) return;
+  if (provider.id.toLowerCase() === "superagenttv" || busy.value || !upgradeVersion(provider)) return;
   upgradingId.value = provider.id;
   try {
     const { provider: latest } = await getBuiltinSource<BuiltinLanguageProvider>("language", provider.id);
@@ -91,7 +91,7 @@ async function upgradeProvider(provider: CustomProvider) {
 }
 
 async function deleteProvider(id: string) {
-  if (id.toLowerCase() === "toonflow" || busy.value) return;
+  if (id.toLowerCase() === "superagenttv" || busy.value) return;
   deletingId.value = id;
   try {
     await saveSettings(settings => {

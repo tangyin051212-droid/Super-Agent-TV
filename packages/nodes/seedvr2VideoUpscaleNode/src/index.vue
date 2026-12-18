@@ -65,13 +65,13 @@ import { IconArrowRight, IconArrowUp, IconFolder, IconPlayerStop, IconSparkles, 
 import {
   findNodeModel, getNodeModelIdentity, nodeSkeleton, nodeTools, useNode as useNodeScaffold, z,
   type NodeHandle, type NodeMediaModel,
-} from "@toonflow/nodes-scaffold/runtime";
-import { useNodePersistence } from "@toonflow/nodes-scaffold/nodeDocument";
-import { useNodeGeneration } from "@toonflow/node-shared/useNodeGeneration";
-import { useNodeReferences } from "@toonflow/node-shared/useNodeReferences";
-import { showNodeError } from "@toonflow/node-shared/showNodeError";
-import mediaHistory from "@toonflow/node-shared/mediaHistory";
-import mediaNodePreview from "@toonflow/node-shared/mediaNodePreview";
+} from "@super-agent-tv/nodes-scaffold/runtime";
+import { useNodePersistence } from "@super-agent-tv/nodes-scaffold/nodeDocument";
+import { useNodeGeneration } from "@super-agent-tv/node-shared/useNodeGeneration";
+import { useNodeReferences } from "@super-agent-tv/node-shared/useNodeReferences";
+import { showNodeError } from "@super-agent-tv/node-shared/showNodeError";
+import mediaHistory from "@super-agent-tv/node-shared/mediaHistory";
+import mediaNodePreview from "@super-agent-tv/node-shared/mediaNodePreview";
 import videoPlayer from "./videoPlayer.vue";
 
 defineOptions({

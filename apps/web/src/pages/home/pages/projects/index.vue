@@ -337,7 +337,7 @@
 <script setup lang="ts">
 import { computed, ref, watch } from "vue";
 import { ElMessage, ElMessageBox } from "element-plus";
-import { t } from "@toonflow/i18n/vue";
+import { t } from "@super-agent-tv/i18n/vue";
 import {
   IconAlertTriangle,
   IconChecklist,
@@ -364,7 +364,7 @@ import projectCard from "./projectCard.vue";
 import projectLaunchCard from "./projectLaunchCard.vue";
 import projectRow from "./projectRow.vue";
 
-const viewModeStorageKey = "toonflow.projectsViewMode";
+const viewModeStorageKey = "superAgentTv.projectsViewMode";
 type FilterMode = "all" | "pinned" | "missing";
 type SortMode = "lastOpened" | "name" | "created";
 type ViewMode = "grid" | "list";

@@ -1,7 +1,7 @@
 import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
 import type { Application, Request, Response } from "express";
 import { z } from "zod";
-import { base64ToBytes, normalizeServicePath, pluginServerLimits, validateSocketClose } from "@toonflow/plugin-server/protocol";
+import { base64ToBytes, normalizeServicePath, pluginServerLimits, validateSocketClose } from "@super-agent-tv/plugin-server/protocol";
 import { translateError, translateMessage } from "@/lib/i18n";
 import { assertAppRequest, getAppOrigin } from "@/utils/mcp/control";
 import { authenticateWeb } from "@/utils/multiTenant";
@@ -42,9 +42,9 @@ export function createConnection(req: Request) {
   const runtime = requireRuntime(req.app);
   const enabled = isEnabled();
   const user = req.res?.locals.multiTenantUser as { id: string; role: string } | undefined;
-  if (enabled && (!req.res?.locals.multiTenantWeb || !user)) throw Object.assign(new Error("请先登录 Toonflow"), { status: 401 });
+  if (enabled && (!req.res?.locals.multiTenantWeb || !user)) throw Object.assign(new Error("请先登录 Super-Agent-TV"), { status: 401 });
   const origin = getAppOrigin(req);
-  const deviceToken = isMobileLinkRequest(req) ? req.get("x-toonflow-device-token") ?? "" : undefined;
+  const deviceToken = isMobileLinkRequest(req) ? req.get("x-super-agent-tv-device-token") ?? "" : undefined;
   const identity = user ? `${user.role}:${user.id}` : deviceToken ? `device:${digest(deviceToken)}` : `host:${origin}`;
   if (runtime.owners.size >= 128 || [...runtime.owners.values()].filter(owner => owner.identity === identity).length >= 8) {
     throw Object.assign(new Error("插件服务连接数量超过限制"), { status: 429 });
@@ -61,7 +61,7 @@ export function createConnection(req: Request) {
         if (enabled !== isEnabled()) throw Object.assign(new Error("运行模式已变化，请重新连接插件服务"), { status: 401 });
         if (enabled) {
           const current = await authenticateWeb(req);
-          if (!current || `${current.role}:${current.id}` !== identity) throw Object.assign(new Error("请先登录 Toonflow"), { status: 401 });
+          if (!current || `${current.role}:${current.id}` !== identity) throw Object.assign(new Error("请先登录 Super-Agent-TV"), { status: 401 });
         }
         if (deviceToken && !getMobileLinkConfig().devices.some(device => device.tokenHash === digest(deviceToken))) {
           throw Object.assign(new Error("设备未配对或授权已撤销"), { status: 401 });

@@ -1,5 +1,5 @@
 {
-  "name": "@toonflow/node-seedvr2-video-upscale",
+  "name": "@super-agent-tv/node-seedvr2-video-upscale",
   "version": "2.0.0",
   "private": true,
   "type": "module",
@@ -17,10 +17,10 @@
     "@tabler/icons-vue": "^3.46.0"
   },
   "devDependencies": {
-    "@toonflow/node-shared": "workspace:*",
-    "@toonflow/node-video": "workspace:*",
-    "@toonflow/nodes-scaffold": "workspace:*",
-    "@toonflow/providers": "workspace:*",
+    "@super-agent-tv/node-shared": "workspace:*",
+    "@super-agent-tv/node-video": "workspace:*",
+    "@super-agent-tv/nodes-scaffold": "workspace:*",
+    "@super-agent-tv/providers": "workspace:*",
     "typescript": "~6.0.3",
     "vite": "^8.2.2",
     "vue-tsc": "^3.3.11"

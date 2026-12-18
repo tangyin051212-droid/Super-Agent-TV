@@ -2,7 +2,7 @@
   <el-dialog v-model="visible" title="Agent 系统提示词" width="min(960px, calc(100vw - 32px))" alignCenter appendToBody :closeOnClickModal="false" :closeOnPressEscape="!saving" :showClose="!saving">
     <div v-if="loading" class="loadState" role="status">正在读取系统提示词…</div>
     <div v-else-if="loadError" class="loadState">
-      <el-text type="danger" role="alert">{{ loadError }}</el-text>
+      <el-text type="danger" role="alert"><errorNotice :message="loadError" /></el-text>
       <el-button @click="loadPrompt">重试</el-button>
     </div>
     <div v-else class="promptEditor">
@@ -11,7 +11,7 @@
         <p v-pre>保留 {{tools}}、{{guidelines}}、{{environment}} 及相关条件块，以自动填入工具规则和运行环境。</p>
       </div>
       <el-input v-model="draft" class="promptInput" type="textarea" :maxlength="maxLength" showWordLimit resize="none" :disabled="saving" aria-label="Agent 系统提示词" />
-      <el-text v-if="saveError" type="danger" role="alert">{{ saveError }}</el-text>
+      <el-text v-if="saveError" type="danger" role="alert"><errorNotice :message="saveError" /></el-text>
     </div>
     <template #footer>
       <div class="dialogFooter">
@@ -26,6 +26,7 @@
 </template>
 
 <script setup lang="ts">
+import errorNotice from "@super-agent-tv/node-shared/errorNotice";
 import axios from "axios";
 import { onBeforeUnmount, onMounted, ref } from "vue";
 import { ElMessage } from "element-plus";
@@ -49,7 +50,7 @@ async function loadPrompt() {
   loadError.value = "";
   try {
     const { data } = await axios.get<{ code: number; data: { defaultSystemPrompt: string; maxLength: number }; message?: string }>("/api/settings/systemPrompt", {
-      headers: { "x-toonflow-workspace": "1", "Cache-Control": "no-cache" }, signal: controller.signal,
+      headers: { "x-super-agent-tv-workspace": "1", "Cache-Control": "no-cache" }, signal: controller.signal,
     });
     if (data.code !== 200) throw new Error(data.message || "读取系统提示词失败");
     if (typeof data.data?.defaultSystemPrompt !== "string" || !Number.isSafeInteger(data.data.maxLength) || data.data.maxLength <= 0) {

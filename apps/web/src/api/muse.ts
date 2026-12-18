@@ -7,19 +7,23 @@ export type MusePublicProxy = {
 };
 
 export type MuseQuotaInfo = {
+  tokenRemaining?: number;
+  tokenTotal?: number;
   plan: string;
   weeklyReset: string;
   weeklyUsedPct: number | null;
   extraUsedPct: number | null;
   extraLeft: number | null;
   extraExpires: string;
-  rawText: string;
   checkedAt: number;
 };
 
 export type MusePublicAccount = {
   id: string;
   label: string;
+  loginAccount?: string;
+  tokenRemaining?: number;
+  tokenTotal?: number;
   enabled: boolean;
   status: "unknown" | "ok" | "error";
   lastError: string;
@@ -38,15 +42,14 @@ export type MusePublicAccount = {
   proxy: MusePublicProxy | null;
   quota: MuseQuotaInfo | null;
   busy: boolean;
+  activeTasks: number;
+  taskLimit: number;
 };
 
 export type MuseConfig = {
   chromiumPath: string;
   concurrency: number;
-  imageTimeoutSec: number;
-  videoTimeoutSec: number;
-  keepaliveEnabled: boolean;
-  keepaliveDisabledAccounts: boolean;
+  perAccount: number;
 };
 
 export type MusePoolStats = {
@@ -115,16 +118,6 @@ export type MuseInteractiveLoginState = {
   prompt?: LoginPromptSnapshot | null;
 };
 
-export type MuseKeepaliveAccountResult = {
-  id: string;
-  label: string;
-  ok: boolean;
-  skipped?: boolean;
-  reason?: string;
-  vmState?: string;
-  rotated?: boolean;
-};
-
 export type DesktopVisibilityInfo = {
   visible: boolean;
   windowStation: string;
@@ -140,11 +133,6 @@ export type MuseStatusResponse = {
   desktop?: DesktopVisibilityInfo;
   browserRunning: boolean;
   login: MuseInteractiveLoginState;
-  keepalive: {
-    running: boolean;
-    lastRunAt: number;
-    lastResults: MuseKeepaliveAccountResult[];
-  };
 };
 
 export type MuseProxyInput =
@@ -163,6 +151,7 @@ export function saveMuseConfig(config: Partial<MuseConfig>) {
 export function addMuseAccounts(data: {
   rawCookies: string;
   label?: string;
+  loginAccount?: string;
   notes?: string;
   proxy?: MuseProxyInput;
   batch?: boolean;
@@ -177,6 +166,7 @@ export function addMuseAccounts(data: {
 export function updateMuseAccount(data: {
   id: string;
   label?: string;
+  loginAccount?: string;
   enabled?: boolean;
   notes?: string;
   rawCookies?: string;
@@ -196,15 +186,6 @@ export function deleteMuseAccount(id: string) {
     method: "DELETE",
     url: "/api/muse/accounts/delete",
     data: { id },
-  });
-}
-
-export function testMuseAccount(id: string) {
-  return http<{ ok: boolean; vmState: string; quota: MuseQuotaInfo | null; message: string }>({
-    method: "POST",
-    url: "/api/muse/accounts/test",
-    data: { id },
-    timeout: 120000,
   });
 }
 
@@ -281,18 +262,5 @@ export function focusMuseLogin() {
   return http<{ ok: boolean }>({
     method: "POST",
     url: "/api/muse/login/focus",
-  });
-}
-
-export function runMuseKeepalive(data: { accountId?: string; wakeVm?: boolean } = {}) {
-  return http<{
-    running: boolean;
-    lastRunAt: number;
-    lastResults: MuseKeepaliveAccountResult[];
-  }>({
-    method: "POST",
-    url: "/api/muse/keepalive",
-    data,
-    timeout: 120000,
   });
 }

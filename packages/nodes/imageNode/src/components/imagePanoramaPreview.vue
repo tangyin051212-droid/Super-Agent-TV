@@ -96,12 +96,13 @@
         <el-button type="primary" :loading="busy" :disabled="!ready" @click="capture">{{ disabled ? '正在保存…' : capturing ? '正在截图…' : '截图并添加节点' }}</el-button>
       </div>
       <p class="captureHint">{{ captureCount === 1 ? '截取当前视角' : captureCount === 4 ? '每隔 90° 截取水平视角，排列为 2 × 2' : mode === 'sphere' ? '上方、水平、下方各 4 个方向，排列为 4 × 3' : '每隔 30° 截取一张，排列为 4 × 3' }} · 每张 1280 × 720 · {{ showOriginal ? '截图仍使用校正结果' : '截图包含已启用的校正' }}</p>
-      <p v-if="captureError" class="captureError" role="alert">{{ captureError }}</p>
+      <p v-if="captureError" class="captureError" role="alert"><errorNotice :message="captureError" /></p>
     </footer>
   </section>
 </template>
 
 <script setup lang="ts">
+import errorNotice from "@super-agent-tv/node-shared/errorNotice";
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { ElButton, ElOption, ElSelect, ElSlider, ElSwitch } from "element-plus";
 import * as three from "three";

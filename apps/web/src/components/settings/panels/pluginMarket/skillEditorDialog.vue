@@ -1,7 +1,7 @@
 <template>
   <el-dialog v-model="visible" :title="`编辑技能 · ${skill.displayName}`" width="min(1080px, calc(100vw - 32px))" alignCenter appendToBody :beforeClose="close" @closed="emit('closed')">
     <div class="skillEditor" :aria-busy="filesLoading || fileLoading">
-      <el-alert v-if="filesError" :title="filesError" type="error" :closable="false" showIcon />
+      <el-alert v-if="filesError" type="error" :closable="false" showIcon><template #title><errorNotice :message="filesError" /></template></el-alert>
       <template v-else>
         <div class="fileTree">
           <el-button
@@ -40,7 +40,7 @@
           </el-tree>
         </div>
         <div class="fileEditor">
-          <el-alert v-if="fileError" :title="fileError" type="error" :closable="false" showIcon />
+          <el-alert v-if="fileError" type="error" :closable="false" showIcon><template #title><errorNotice :message="fileError" /></template></el-alert>
           <template v-else-if="!fileLoading">
             <el-text v-if="selectedPath === mainPath" size="small" type="info">name 为技能标识，不可修改</el-text>
             <markdownEditor v-if="isMarkdown" :key="selectedPath" :context="markdownContext" :preserveFrontmatter="selectedPath === mainPath" />
@@ -66,11 +66,12 @@
 </template>
 
 <script setup lang="ts">
+import errorNotice from "@super-agent-tv/node-shared/errorNotice";
 import axios from "axios";
 import { computed, defineAsyncComponent, onBeforeUnmount, onMounted, reactive, ref } from "vue";
 import { ElMessage, ElMessageBox } from "element-plus";
 import { IconChevronRight, IconFile, IconFilePlus, IconFolder, IconFolderOpen } from "@tabler/icons-vue";
-import markdownExtension, { type MarkdownEditorContext } from "@toonflow/ext-md";
+import markdownExtension, { type MarkdownEditorContext } from "@super-agent-tv/ext-md";
 import { writeClipboardText } from "@/lib/clipboard";
 import type { Plugin } from "./types";
 
@@ -100,7 +101,7 @@ const moving = ref(false);
 const confirming = ref(false);
 const drafts = new Map<string, string>();
 const dirtyPaths = ref(new Set<string>());
-const headers = { "x-toonflow-workspace": "1" };
+const headers = { "x-super-agent-tv-workspace": "1" };
 let controller = new AbortController();
 
 const markdownEditor = defineAsyncComponent(markdownExtension.load);

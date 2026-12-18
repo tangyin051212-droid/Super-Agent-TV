@@ -1,6 +1,6 @@
 import { z } from "zod";
-import { chainMethods, queryMethods, runMethods } from "@toonflow/ffmpeg/remote";
-import type { ToolPlugin } from "@toonflow/tools-scaffold/runtime";
+import { chainMethods, queryMethods, runMethods } from "@super-agent-tv/ffmpeg/remote";
+import type { ToolPlugin } from "@super-agent-tv/tools-scaffold/runtime";
 
 const configSchema = z.strictObject({});
 const probeSchema = z.strictObject({

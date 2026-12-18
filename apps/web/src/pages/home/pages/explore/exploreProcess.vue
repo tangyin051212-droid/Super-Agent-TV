@@ -116,12 +116,12 @@ import { computed, ref, shallowRef, watch } from "vue";
 import { VueFlow, Panel, type Node, type Edge, type VueFlowStore } from "@vue-flow/core";
 import { Background } from "@vue-flow/background";
 import { IconArrowLeft, IconFileText, IconFocusCentered, IconLayersIntersect, IconLock, IconMinus, IconMusic, IconPhoto, IconPlus, IconVideo, IconX } from "@tabler/icons-vue";
-import nodeSkeleton from "@toonflow/nodes-scaffold/nodeSkeleton";
-import mediaNodePreview from "@toonflow/node-shared/mediaNodePreview";
-import videoPlayer from "@toonflow/node-video/videoPlayer";
-import markdownPreview from "@toonflow/node-text/markdownPreview";
+import nodeSkeleton from "@super-agent-tv/nodes-scaffold/nodeSkeleton";
+import mediaNodePreview from "@super-agent-tv/node-shared/mediaNodePreview";
+import videoPlayer from "@super-agent-tv/node-video/videoPlayer";
+import markdownPreview from "@super-agent-tv/node-text/markdownPreview";
 import groupNode from "@/pages/workspace/panels/canvas/components/groupNode.vue";
-import type { ExploreProcess } from "@toonflow/server/channel";
+import type { ExploreProcess } from "@super-agent-tv/server/channel";
 import "@vue-flow/core/dist/style.css";
 import "@vue-flow/core/dist/theme-default.css";
 

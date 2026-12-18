@@ -56,13 +56,13 @@
     <localModels v-else-if="activeTab === 'localModels'" :visible />
     <template v-else>
       <template v-if="activeTab === 'installed'">
-        <el-alert v-for="message in visibleLoadErrors" :key="message" class="loadError" :title="message" type="error" :closable="false" showIcon />
+        <el-alert v-for="message in visibleLoadErrors" :key="message" class="loadError" type="error" :closable="false" showIcon><template #title><errorNotice :message="message" /></template></el-alert>
         <el-alert v-if="pluginExistenceError" class="loadError" :title="pluginExistenceError" type="warning" :closable="false" showIcon>
           <el-button size="small" @click="pluginExistenceRefreshKey++">重新检查</el-button>
         </el-alert>
         <p v-if="checkingPluginExistence" class="listStatus" role="status">正在检查插件是否已在市场中…</p>
       </template>
-      <el-alert v-else-if="marketError" class="loadError" :title="marketError" type="error" :closable="false" showIcon>
+      <el-alert v-else-if="marketError" class="loadError" type="error" :closable="false" showIcon><template #title><errorNotice :message="marketError" /></template>
         <el-button size="small" @click="marketRefreshKey++">重试</el-button>
       </el-alert>
 
@@ -123,7 +123,7 @@
             </el-tag>
             <p v-if="plugin.state === 2 && plugin.rejectReason" class="reviewReason"><span>审核意见</span>{{ plugin.rejectReason }}</p>
           </div>
-          <el-text v-if="plugin.loadError" type="danger" size="small">{{ plugin.loadError }}</el-text>
+          <el-text v-if="plugin.loadError" type="danger" size="small"><errorNotice :message="plugin.loadError" /></el-text>
           <div v-if="plugin.author || plugin.version" class="pluginMeta">
             <span v-if="plugin.author" class="pluginAuthor">{{ plugin.author }}</span>
             <span v-if="plugin.version" class="pluginVersion" type="info" size="small" effect="plain">v{{ plugin.version }}</span>
@@ -236,7 +236,7 @@
                 </el-button>
               </el-badge>
               <el-popconfirm
-                v-if="plugin.author !== 'Toonflow' || plugin.type === 'skill' || plugin.type === 'agent' || plugin.type === 'ext'"
+                v-if="plugin.author !== 'Super-Agent-TV' || plugin.type === 'skill' || plugin.type === 'agent' || plugin.type === 'ext'"
                 :title="`确定卸载“${plugin.displayName}”${plugin.type === 'skill' ? '及其附属文件' : ''}吗？`"
                 width="280"
                 confirmButtonText="卸载"
@@ -338,7 +338,8 @@
 </template>
 
 <script setup lang="ts">
-import { translate } from "@toonflow/i18n/vue";
+import errorNotice from "@super-agent-tv/node-shared/errorNotice";
+import { translate } from "@super-agent-tv/i18n/vue";
 import axios from "axios";
 import parse from "semver/functions/parse";
 import { computed, defineAsyncComponent, markRaw, onMounted, onBeforeUnmount, ref, watch } from "vue";
@@ -346,7 +347,7 @@ import { IconBox, IconBook, IconTool, IconFileText, IconSparkles2, IconUpload, I
 import { ElMessage, ElMessageBox } from "element-plus";
 import http from "@/lib/http";
 import videoPlayer from "@/components/videoPlayer.vue";
-import type { Plugin as MarketPlugin } from "@toonflow/server/channel";
+import type { Plugin as MarketPlugin } from "@super-agent-tv/server/channel";
 import saveFile from "@/lib/saveFile";
 import { writeClipboardText } from "@/lib/clipboard";
 import pluginConfigDialog from "./pluginConfigDialog.vue";
@@ -441,8 +442,8 @@ const refreshKey = ref(0);
 const refreshInstalled = () => {
   refreshKey.value++;
 };
-onMounted(() => window.addEventListener("toonflow:plugin-installed", refreshInstalled));
-onBeforeUnmount(() => window.removeEventListener("toonflow:plugin-installed", refreshInstalled));
+onMounted(() => window.addEventListener("superAgentTv:plugin-installed", refreshInstalled));
+onBeforeUnmount(() => window.removeEventListener("superAgentTv:plugin-installed", refreshInstalled));
 onBeforeUnmount(() => marketMutationController.abort());
 watch(
   () => [visible, activeTab.value, accountToken.value],
@@ -465,7 +466,7 @@ const selectedSkill = ref<Plugin>();
 const detailsVisible = ref(false);
 const demoVideoFailed = ref(false);
 const messageMarkdown = defineAsyncComponent(() => import("@/components/messageMarkdown.vue"));
-const requestHeaders = { "x-toonflow-workspace": "1" };
+const requestHeaders = { "x-super-agent-tv-workspace": "1" };
 
 function getPluginTagStyle(color: string) {
   const backgroundColor = /^#[0-9a-f]{6}(?:[0-9a-f]{2})?$/i.test(color) ? color : "#0052D9";
@@ -690,8 +691,8 @@ async function installMarketPlugin(plugin: Plugin) {
     const { data } = await axios.post(`/api/${path}/install`, { url: plugin.url, fileName: plugin.fileName, version: plugin.version, identifier: plugin.name }, { headers: requestHeaders });
     if (data.code !== 200) throw new Error(data.message || "安装插件失败");
     if (typeof data.data?.name !== "string" || !data.data.name.trim()) throw new Error("安装接口未返回有效的插件名称，请先检查插件列表，确认插件是否已安装。");
-    window.dispatchEvent(new CustomEvent("toonflow:plugin-installed", { detail: { type: plugin.type, name: data.data.name } }));
-    if (plugin.type === "ext") window.dispatchEvent(new CustomEvent("toonflow:ext-updated", { detail: { name: data.data.name } }));
+    window.dispatchEvent(new CustomEvent("superAgentTv:plugin-installed", { detail: { type: plugin.type, name: data.data.name } }));
+    if (plugin.type === "ext") window.dispatchEvent(new CustomEvent("superAgentTv:ext-updated", { detail: { name: data.data.name } }));
     ElMessage.success(action === "更新" ? `${plugin.displayName}已更新` : `${plugin.displayName}已安装`);
   } catch (error) {
     refreshInstalled();
@@ -772,7 +773,7 @@ async function updatePlugin(plugin: Plugin, action: "setEnabled" | "uninstall", 
     loading.value ||
     pendingPlugins.value.has(plugin.key) ||
     exportingPlugins.value.has(plugin.key) ||
-    (action === "uninstall" && plugin.author === "Toonflow" && (plugin.type === "node" || plugin.type === "tool"))
+    (action === "uninstall" && plugin.author === "Super-Agent-TV" && (plugin.type === "node" || plugin.type === "tool"))
   )
     return;
   pendingPlugins.value.add(plugin.key);
@@ -799,8 +800,8 @@ async function updatePlugin(plugin: Plugin, action: "setEnabled" | "uninstall", 
       ElMessage.success("插件已卸载");
     } else plugin.enabled = enabled;
     if (plugin.type === "node")
-      window.dispatchEvent(new CustomEvent("toonflow:plugin-installed", { detail: { type: plugin.type, name: plugin.name } }));
-    if (plugin.type === "ext") window.dispatchEvent(new CustomEvent("toonflow:ext-updated", { detail: { name: plugin.name } }));
+      window.dispatchEvent(new CustomEvent("superAgentTv:plugin-installed", { detail: { type: plugin.type, name: plugin.name } }));
+    if (plugin.type === "ext") window.dispatchEvent(new CustomEvent("superAgentTv:ext-updated", { detail: { name: plugin.name } }));
   } catch (error) {
     ElMessage.error(errorMessage(error, `${actionLabel}失败，请重试`));
   } finally {

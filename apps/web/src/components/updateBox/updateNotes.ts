@@ -1,4 +1,4 @@
-import { markMessages } from "@toonflow/i18n";
+import { markMessages } from "@super-agent-tv/i18n";
 
 export type ReleaseNote = {
   label: string;
@@ -22,6 +22,22 @@ export type VersionRelease = {
  */
 export const versionReleases = markMessages<VersionRelease[]>([
   {
+    version: "1.0.0.4",
+    categories: [
+      {
+        title: "修复",
+        sections: [
+          {
+            notes: [
+              { label: "豆包 / Dola 后台生成", text: "生成图片、视频及恢复任务时不再显示浏览器窗口或任务栏图标，手动登录与验证保持原样。" },
+              { label: "Windows 更新", text: "请从最新发布页下载对应版本的 EXE 安装包手动升级，历史版本安装包也保留在同一页面。" },
+            ],
+          },
+        ],
+      },
+    ],
+  },
+  {
     version: "1.0.0.3",
     categories: [
       {
@@ -30,9 +46,8 @@ export const versionReleases = markMessages<VersionRelease[]>([
           {
             title: "豆包 / Dola 智能额度调度与自动换号",
             notes: [
-              { label: "双池 A/B/C 三级调度", text: "图片池与视频池独立分级，免费模型按「免费号 A → 免费号 B → 付费号 A → 付费号 B」派单，优先保护付费套餐额度；C 级当日排除，次日北京时间 00:00 自动重置回 A 级。" },
-              { label: "自动识别订阅档位与余额", text: "登录、导入 Cookie 与点击「重新校验」时自动识别豆包套餐档位与官方剩余点数；移除手动 VIP 开关，账号列表直接展示订阅标签与双池状态。" },
-              { label: "额度耗尽与失败自动换号", text: "生成遇额度耗尽强制降为 C 级，或遇人机验证/登录失效/平台异常时，画布弹出提醒并自动切换其他可用账号继续任务。" },
+              { label: "账号额度", text: "图片和视频额度独立管理，账号列表显示剩余点数。" },
+              { label: "额度提醒", text: "可用额度耗尽时，画布会提示账号状态变化。" },
               { label: "模型目录与额度点估价同步", text: "按豆包与 Dola 真实能力同步 14 个生图/生视频模型（含 4–30 秒、720p/1080p 与 21:9 比例），画布直接展示「消耗 X 额度点」。" },
             ],
           },

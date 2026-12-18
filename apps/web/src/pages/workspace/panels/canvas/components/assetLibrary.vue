@@ -31,7 +31,7 @@
         <span :title="previewAsset.name">{{ previewAsset.name }}</span>
         <el-button text :icon="IconX" aria-label="关闭音频预览" @click="previewAsset = undefined" />
       </div>
-      <el-alert v-if="previewError" :title="previewError" type="error" :closable="false" showIcon />
+      <el-alert v-if="previewError" type="error" :closable="false" showIcon><template #title><errorNotice :message="previewError" /></template></el-alert>
       <audio v-else :src="mediaSrc" :aria-label="previewAsset.name" controls preload="auto" @loadeddata="handleLoaded" @error="handleError" />
       <p v-if="preparing" role="status">正在生成兼容预览…</p>
     </div>
@@ -44,7 +44,7 @@
 
   <el-dialog :modelValue="previewAsset?.kind === 'video'" :title="previewAsset?.name" width="min(800px, calc(100vw - 32px))" alignCenter appendToBody destroyOnClose @update:modelValue="previewAsset = undefined">
     <div v-if="previewAsset?.kind === 'video'" class="assetPreview">
-      <el-alert v-if="previewError" :title="previewError" type="error" :closable="false" showIcon />
+      <el-alert v-if="previewError" type="error" :closable="false" showIcon><template #title><errorNotice :message="previewError" /></template></el-alert>
       <video v-else class="previewVideo" :src="mediaSrc" :aria-label="previewAsset.name" controls playsinline preload="auto" @loadeddata="handleLoaded" @error="handleError" />
       <p v-if="preparing" role="status">正在生成兼容预览…</p>
     </div>
@@ -52,7 +52,7 @@
 
   <el-dialog v-if="expanded" :modelValue="previewAsset?.kind === 'audio'" :title="previewAsset?.name" width="min(560px, calc(100vw - 32px))" alignCenter appendToBody destroyOnClose @update:modelValue="previewAsset = undefined">
     <div v-if="previewAsset?.kind === 'audio'" class="assetPreview">
-      <el-alert v-if="previewError" :title="previewError" type="error" :closable="false" showIcon />
+      <el-alert v-if="previewError" type="error" :closable="false" showIcon><template #title><errorNotice :message="previewError" /></template></el-alert>
       <audio v-else class="previewAudio" :src="mediaSrc" :aria-label="previewAsset.name" controls preload="auto" @loadeddata="handleLoaded" @error="handleError" />
       <p v-if="preparing" role="status">正在生成兼容预览…</p>
     </div>
@@ -96,21 +96,23 @@
 </template>
 
 <script setup lang="ts">
-import { computed, inject, nextTick, onBeforeUnmount, ref, shallowRef, watch } from "vue";
+import errorNotice from "@super-agent-tv/node-shared/errorNotice";
+import { computed, h, inject, nextTick, onBeforeUnmount, ref, shallowRef, watch } from "vue";
 import axios from "axios";
-import { t } from "@toonflow/i18n/vue";
+import { t, translate } from "@super-agent-tv/i18n/vue";
+import robotMascot from "@/components/robotMascot.vue";
 import { ElMessage, ElTree, type InputInstance, type TreeNodeData } from "element-plus";
 import { IconChevronRight, IconDots, IconEye, IconFile, IconFolder, IconFolderOpen, IconFolderPlus, IconMusic, IconPhoto, IconSearch, IconUpload, IconVideo, IconX } from "@tabler/icons-vue";
-import type { NodeOutput } from "@toonflow/nodes-scaffold/values";
-import { mentionAssetType } from "@toonflow/server/agent/mentionSources";
+import type { NodeOutput } from "@super-agent-tv/nodes-scaffold/values";
+import { mentionAssetType } from "@super-agent-tv/server/agent/mentionSources";
 import mentionThumbnail from "@/components/agent/mentionThumbnail.vue";
 import { startAssetDrag } from "../canvasDrop";
 import useWorkspaceFiles from "@/lib/workspaceFiles";
 import { generalSettings } from "@/stores/settings";
 import assetMenu from "./assetMenu.vue";
 import assetBrowser from "./assetBrowser.vue";
-import { useMediaPreview } from "@toonflow/node-shared/mediaPreview";
-import { getMediaMimeType } from "@toonflow/node-shared/mediaTypes";
+import { useMediaPreview } from "@super-agent-tv/node-shared/mediaPreview";
+import { getMediaMimeType } from "@super-agent-tv/node-shared/mediaTypes";
 
 type AssetEntry = { name: string; path: string; type: "file" | "directory"; children?: AssetEntry[]; draft?: boolean };
 type AssetOutput = { label: string; output: NodeOutput };
@@ -293,6 +295,21 @@ function showError(error: unknown, name?: string) {
   ElMessage.error(name ? `${name}：${message}` : message);
 }
 
+const celebrateInAgent = inject<(() => void) | undefined>("celebrateInAgent", undefined);
+function showAssetSuccess(message: string, complete: boolean) {
+  if (!complete) return ElMessage.success(message);
+  if (celebrateInAgent) {
+    celebrateInAgent();
+    return ElMessage.success(message);
+  }
+  ElMessage.success({
+    message: h("span", { style: { display: "inline-flex", alignItems: "center", gap: "10px" } }, [
+      message,
+      h(robotMascot, { scene: "celebrate", style: { width: "52px" } }),
+    ]),
+  });
+}
+
 async function uploadFiles(event: Event) {
   const input = event.target as HTMLInputElement;
   const files = Array.from(input.files ?? []);
@@ -313,7 +330,7 @@ async function uploadFiles(event: Event) {
       }
     }
     if (uploaded) {
-      ElMessage.success(t`已上传 ${uploaded} 个素材`);
+      showAssetSuccess(t`已上传 ${uploaded} 个素材`, uploaded === files.length);
       await refreshAssets();
     }
   } finally {
@@ -438,8 +455,7 @@ async function saveAsset() {
     }
     if (!saved) return;
     saveVisible.value = false;
-    if (batch.length) ElMessage.success(t`已保存 ${saved} 个素材到素材库`);
-    else ElMessage.success("已保存到素材库");
+    showAssetSuccess(batch.length ? t`已保存 ${saved} 个素材到素材库` : translate("已保存到素材库"), saved === items.length);
     await loadEntries();
   } catch (error) {
     showError(error);

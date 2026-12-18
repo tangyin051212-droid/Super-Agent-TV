@@ -1,10 +1,10 @@
-import { createToolConfig } from "@toonflow/tools-scaffold";
+import { createToolConfig } from "@super-agent-tv/tools-scaffold";
 
 await createToolConfig({
   name: "ffmpeg",
   displayName: "FFmpeg 媒体处理",
   description: "使用本机 FFmpeg 处理工作区音视频、图片，并通过 FFprobe 查询媒体信息。",
-  author: "Toonflow",
+  author: "Super-Agent-TV",
   github: "https://github.com/tangyin051212-droid/Super-Agent-TV",
   prompt: `处理前按需使用 ffprobe 查询实际媒体信息，再通过 ffmpeg 的 steps 顺序调用 fluent 方法，operation 选择执行或能力查询。
 FFmpeg 选项、滤镜和文件序列沿用原生语法；工具不重写输出位置，不设置固定处理超时。根据用户要求选择输出位置，除非用户要求覆盖，否则使用新文件名。

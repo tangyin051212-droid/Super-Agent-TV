@@ -1,4 +1,4 @@
-import { lstat, mkdtemp, readFile, rm } from "@toonflow/file";
+import { lstat, mkdtemp, readFile, rm } from "@super-agent-tv/file";
 import { execFile } from "node:child_process";
 import { dirname, join } from "node:path";
 import { promisify } from "node:util";

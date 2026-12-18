@@ -102,7 +102,7 @@
 <script setup lang="ts">
 import { computed, ref } from "vue";
 import { IconDotsVertical, IconFolderOpen, IconPin, IconPinFilled, IconTrash } from "@tabler/icons-vue";
-import { locale, translate } from "@toonflow/i18n/vue";
+import { locale, translate } from "@super-agent-tv/i18n/vue";
 import type { Project } from "@/stores/workspace";
 import { formatRelativeTime, splitHighlightParts } from "@/lib/workspaceProjects";
 import projectCover from "./projectCover.vue";

@@ -53,14 +53,14 @@
 </template>
 
 <script setup lang="ts">
-import { locale, t, translate } from "@toonflow/i18n/vue";
+import { locale, t, translate } from "@super-agent-tv/i18n/vue";
 import { computed, inject, ref, shallowRef, watch } from "vue";
 import { IconArrowUp, IconMicrophone, IconPaperclip, IconPhoto, IconPlayerStopFilled, IconX } from "@tabler/icons-vue";
 import { ElMessage } from "element-plus";
-import { getReadableFileMimeType, readableFileAccept } from "@toonflow/server/documentFormats";
-import { getMediaMimeType } from "@toonflow/node-shared/mediaTypes";
-import type { AgentContext, AgentMention, AgentStats } from "@toonflow/server/agent/types";
-import type { CanvasContext } from "@toonflow/tool-canvas/runtime";
+import { getReadableFileMimeType, readableFileAccept } from "@super-agent-tv/server/documentFormats";
+import { getMediaMimeType } from "@super-agent-tv/node-shared/mediaTypes";
+import type { AgentContext, AgentMention, AgentStats } from "@super-agent-tv/server/agent/types";
+import type { CanvasContext } from "@super-agent-tv/tool-canvas/runtime";
 import modelPopover from "@/components/modelPopover.vue";
 import { getClipboardFiles } from "@/lib/clipboard";
 import skillMenu from "../skillMenu.vue";
@@ -397,7 +397,7 @@ async function pasteAttachments(event: ClipboardEvent) {
   } catch (error) {
     event.preventDefault();
     event.stopImmediatePropagation();
-    if (sender === instance && props.active) ElMessage.warning(error instanceof Error ? error.message : "添加附件失败，请重试");
+    if (sender === instance && props.active) ElMessage.error(error instanceof Error ? error.message : "添加附件失败，请重试");
   } finally {
     pendingPastes.value--;
   }

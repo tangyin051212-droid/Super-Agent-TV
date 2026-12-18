@@ -1,11 +1,12 @@
 <template>
   <div class="nodeMarkdownPreview">
-    <div v-if="error" class="previewError" role="status">{{ error }}</div>
+    <div v-if="error" class="previewError" role="status"><errorNotice :message="error" /></div>
     <div ref="content" class="textNodeMarkdown" @click="openLink" />
   </div>
 </template>
 
 <script setup lang="ts">
+import errorNotice from "@super-agent-tv/node-shared/errorNotice";
 import { onBeforeUnmount, ref, watch } from "vue";
 import { loadMarkdownImage, markdownDom, resolveMarkdownPath, type MarkdownProps } from "./markdownContent";
 

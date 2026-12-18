@@ -1,5 +1,6 @@
-import { translateError, translateMessage } from "./i18n";
-import type { MessageDescriptor } from "@toonflow/i18n";
+import { translateMessage } from "./i18n";
+import { errorHints, errorKind } from "@super-agent-tv/i18n/errors";
+import type { MessageDescriptor } from "@super-agent-tv/i18n";
 import { z } from "zod";
 export interface ApiResponse<T = unknown> {
   code: number;
@@ -27,11 +28,12 @@ export function error<T = unknown>(message: string | MessageDescriptor = "", dat
 
 export function errorFromCause(cause: unknown): ApiResponse {
   if (cause instanceof z.ZodError) {
-    return error("参数错误", cause.issues.map(issue => ({ ...issue, message: translateMessage(issue.message) })), 400);
+    return error("参数错误", cause.issues.map(({ code }) => ({ code })), 400);
   }
   const failure = cause as { status?: number; code?: string } | null;
-  const code = failure?.code;
-  const status = failure?.status || ({ ENOENT: 404, ENOTDIR: 404, EEXIST: 409, ENOTEMPTY: 409, EACCES: 403, EPERM: 403 }[code ?? ""] ?? 500);
+  const code = typeof failure?.code === "string" && /^[A-Z][A-Z0-9_]{1,48}$/.test(failure.code) ? failure.code : undefined;
+  const status = failure?.status && failure.status >= 400 && failure.status <= 599 ? failure.status : ({ ENOENT: 404, ENOTDIR: 404, EEXIST: 409, ENOTEMPTY: 409, EACCES: 403, EPERM: 403 }[code ?? ""] ?? 500);
+  const kind = errorKind(`${code ?? ""} ${cause instanceof Error ? cause.message : ""}`);
   const message =
     {
       ENOENT: "找不到这个文件或文件夹，可能已被移动、删除，或者位置选错了。",
@@ -41,6 +43,9 @@ export function errorFromCause(cause: unknown): ApiResponse {
       EACCES: "没有权限访问这个文件或文件夹。请检查权限，或换一个位置重试。",
       EPERM: "系统不允许这次操作。文件可能正在被其他程序使用，请关闭后重试。",
       EISDIR: "你选中的是文件夹，但这里需要的是文件。请重新选择具体文件。",
-    }[code ?? ""] ?? translateError(cause);
+      ESTALE: "内容发生变化，请重新加载或另存副本。",
+      FFMPEG_REQUIRED: errorHints.ffmpeg,
+      PROVIDER_TERMINAL_CONFIRM: "此供应商包含调用本机命令行的代码。",
+    }[code ?? ""] ?? errorHints[kind === "unknown" ? errorKind(String(status)) : kind];
   return error(message, code ? { code } : null, status);
 }
