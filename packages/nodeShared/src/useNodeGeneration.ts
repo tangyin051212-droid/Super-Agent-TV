@@ -76,6 +76,11 @@ type GenerationOptions = {
   /** 恢复时按任务顺序传入各任务结果，返回最终应用到输出的结果。 */
   applyRecoveredImage?: (value: { url: string; mimeType: string }) => void;
   recover?: (results: NodeMediaResult[][], tasks: NodeGenerationTask[], signal: AbortSignal) => Promise<NodeMediaResult[]>;
+  /** 节点内并行存在的其他长任务（如本地语音、音频后期工具），并入 getGenerationStatus / cancelGeneration。 */
+  extraTasks?: {
+    getStatus(): { running: boolean; status?: "idle" | "succeeded" | "failed"; progress?: unknown; error?: string; kind?: string } | undefined;
+    cancel(): Promise<boolean> | boolean;
+  };
 };
 type MediaType = NodeGenerationTask["mediaType"];
 type GenerationRequest = NodeImageRequest | NodeVideoRequest | NodeAudioRequest;
@@ -153,7 +158,13 @@ export function useNodeGeneration(outputs: Readonly<Ref<NodeOutputs>>, cancel: (
     }
     const noticeDetail = cleanStatusMessage(latestNoticeMap.value[task.taskId]) || undefined;
     const mergeDetail = (own?: string) => [noticeDetail, own].filter(Boolean).join(" · ") || undefined;
+    const concisePlatform = task.providerId === "doubao" || task.providerId === "muse"
+      || task.providerId === "geminiWeb" || task.providerId === "chatgptWeb";
     if (!raw) {
+      if (concisePlatform) {
+        const isSubmitting = task.state === "submitting";
+        return { stage: isSubmitting ? "submitting" as const : "queued" as const, text: isSubmitting ? "正在准备任务" : "正在排队", percent: undefined as number | undefined, indeterminate: true, detail: undefined as string | undefined };
+      }
       if (task.state === "submitting") {
         return { stage: "submitting" as const, text: "任务提交中…", percent: undefined as number | undefined, indeterminate: true, detail: mergeDetail("正在建立后台无头会话") as string | undefined };
       }
@@ -168,44 +179,37 @@ export function useNodeGeneration(outputs: Readonly<Ref<NodeOutputs>>, cancel: (
       : task.providerId === "muse" ? "Muse"
         : task.providerId === "geminiWeb" ? "Gemini"
           : task.providerId === "chatgptWeb" ? "ChatGPT" : "";
-    if (task.providerId === "muse") {
-      if (raw.stage === "preparing" || raw.stage === "submitting") {
-        return { stage: raw.stage, text: msg || (raw.stage === "preparing" ? "正在准备参考素材" : "正在提交到 Muse"), percent: raw.percent, indeterminate: !raw.exact, detail: mergeDetail() };
+    if (concisePlatform) {
+      // GPT/豆包/Dola/Muse/Gemini 只展示精简阶段文案，不暴露模型型号、素材张数、账号邮箱、内部通道或重试报错细节。
+      const noun = task.mediaType === "video" ? "视频" : task.mediaType === "audio" ? "音乐" : "图片";
+      const msgText = raw.message ?? "";
+      if (raw.stage === "saving") {
+        return { stage: "saving" as const, text: "正在保存结果", percent: raw.percent ?? 99, indeterminate: false, detail: undefined as string | undefined };
       }
       if (raw.stage === "downloading") {
-        return { stage: "downloading" as const, text: task.mediaType === "video" ? "正在取回视频…" : "正在取回图片…", percent: raw.percent ?? 94, indeterminate: !raw.exact, detail: mergeDetail(msg) };
-      }
-      if (raw.stage === "generating" || raw.stage === "queued") {
-        const isQueue = raw.stage === "queued" || /排队|队列|排队中/.test(msg ?? "");
-        return { stage: isQueue ? "queued" as const : "generating" as const, text: isQueue ? "Muse 排队中…" : task.mediaType === "video" ? "Muse 视频生成中…" : "Muse 图片生成中…", percent: raw.percent, indeterminate: !(raw.exact && raw.percent !== undefined), detail: mergeDetail(msg) };
-      }
-    }
-    if (accountPlatformName && task.providerId !== "muse") {
-      if (raw.stage === "preparing") {
-        return { stage: "preparing" as const, text: msg || "正在准备账号会话与素材…", percent: raw.percent, indeterminate: raw.percent === undefined, detail: mergeDetail() };
-      }
-      if (raw.stage === "submitting") {
-        return { stage: "submitting" as const, text: msg || `正在向 ${accountPlatformName} 提交任务…`, percent: raw.percent, indeterminate: raw.percent === undefined, detail: mergeDetail() };
-      }
-      if (raw.stage === "queued") {
-        return { stage: "queued" as const, text: msg || `${accountPlatformName} 排队中…`, percent: raw.percent, indeterminate: true, detail: mergeDetail() };
-      }
-      if (raw.stage === "downloading") {
-        const cleanText = task.providerId === "doubao"
-          ? (task.mediaType === "video" ? "正在通过官方无水印通道取回原画视频…" : "正在通过官方无水印通道取回高清原图…")
-          : task.providerId === "chatgptWeb" && task.mediaType === "image"
-            ? "正在取回 ChatGPT 高清原图…"
-            : (msg || `正在取回 ${accountPlatformName} 生成结果…`);
-        return { stage: "downloading" as const, text: cleanText, percent: raw.percent ?? 94, indeterminate: !raw.exact, detail: mergeDetail() };
+        return { stage: "downloading" as const, text: "正在获取结果", percent: raw.percent ?? 94, indeterminate: !raw.exact, detail: undefined as string | undefined };
       }
       if (raw.stage === "generating") {
-        const noun = task.mediaType === "video" ? "视频" : task.mediaType === "audio" ? "音乐" : "图片";
-        const cleanText = msg && !/排队/.test(msg) ? msg : `${accountPlatformName} ${noun}生成中…`;
-        return { stage: "generating" as const, text: cleanText, percent: raw.percent, indeterminate: !(raw.exact && raw.percent !== undefined), detail: mergeDetail() };
+        const text = /确认.*指令/.test(msgText) ? "正在确认模型回执" : `正在生成${noun}`;
+        return { stage: "generating" as const, text, percent: raw.percent, indeterminate: !(raw.exact && raw.percent !== undefined), detail: undefined as string | undefined };
       }
-      if (raw.stage === "saving") {
-        return { stage: "saving" as const, text: "正在保存生成结果…", percent: raw.percent ?? 99, indeterminate: !raw.exact, detail: mergeDetail() };
+      if (raw.stage === "queued") {
+        const confirmed = /已接收|已受理|已收到|已确认|确认参数|核对/.test(msgText) && !/重试|切换|冷却|额度/.test(msgText);
+        return { stage: "queued" as const, text: confirmed ? "正在确认模型回执" : "正在排队", percent: raw.percent, indeterminate: true, detail: undefined as string | undefined };
       }
+      if (/上传/.test(msgText)) {
+        const text = task.mediaType === "image" || /参考图/.test(msgText) ? "正在提交图片" : "正在提交素材";
+        return { stage: raw.stage, text, percent: raw.percent, indeterminate: raw.percent === undefined, detail: undefined as string | undefined };
+      }
+      let text = "正在准备任务";
+      if (raw.stage === "submitting") {
+        if (/提示词|指令/.test(msgText)) text = "正在输入提示词";
+        else if (/回执|确认接收|核对/.test(msgText)) text = "正在确认模型回执";
+        else if ((raw.percent ?? 100) > 8 && !/连接|初始化|进入|技能栏|对话模式|配置|分配/.test(msgText)) text = "正在输入提示词";
+      } else if (/回执|确认接收/.test(msgText)) {
+        text = "正在确认模型回执";
+      }
+      return { stage: raw.stage, text, percent: raw.percent, indeterminate: raw.percent === undefined, detail: undefined as string | undefined };
     }
     if (task.providerId === "agnes") {
       const full = /队列已满|queue.*full|too many|busy|频繁|限流/i.test(raw.message ?? "");
@@ -343,8 +347,14 @@ export function useNodeGeneration(outputs: Readonly<Ref<NodeOutputs>>, cancel: (
   const taskStatus = (task: NodeGenerationTask) => ({ taskId: task.taskId, state: task.state, resumable: task.resumable });
   const getStatus = () => {
     const tasks = savedTasks();
-    return { status: generating.value ? "running" : status.value, outputs: outputs.value, ...(error.value ? { error: error.value } : {}),
-      ...(progress.value ? { progress: progress.value } : {}),
+    const extra = options?.extraTasks?.getStatus();
+    const runningNow = generating.value || !!extra?.running;
+    const mergedStatus = runningNow ? "running" : (extra?.status === "failed" ? "failed" : (status.value === "idle" && extra?.status ? extra.status : status.value));
+    const mergedProgress = progress.value ?? (runningNow && extra?.progress ? extra.progress : undefined);
+    const mergedError = error.value || (!generating.value && extra?.error ? extra.error : "");
+    return { status: mergedStatus, outputs: outputs.value, ...(mergedError ? { error: mergedError } : {}),
+      ...(mergedProgress ? { progress: mergedProgress } : {}),
+      ...(extra?.kind && (runningNow || !generating.value) ? { activeTaskKind: extra.kind } : {}),
       ...(tasks.length === 1 ? { task: taskStatus(tasks[0]!) } : tasks.length ? { tasks: tasks.map(taskStatus) } : {}) };
   };
 
@@ -658,6 +668,8 @@ export function useNodeGeneration(outputs: Readonly<Ref<NodeOutputs>>, cancel: (
     if (cancelling.value) throw new Error("任务正在取消，请稍后重试");
     cancelling.value = true;
     try {
+      const extraCancelled = options?.extraTasks ? await options.extraTasks.cancel() : false;
+      if (!generating.value && !recovering) return extraCancelled;
       const context = getPersistence?.();
       const pending = savedTasks().filter(isPending);
       if (options && pending.length) {

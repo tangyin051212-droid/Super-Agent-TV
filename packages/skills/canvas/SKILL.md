@@ -1,8 +1,8 @@
 ---
 name: canvas
-description: Super-Agent-TV画布操作手册。使用画布工具创建、切换和重命名画布，批量添加、移动、重命名、连接和删除节点，自动布局局部或整幅画布、调整视口，以及单个或批量调用节点注册的函数（覆盖文本、统一图片/视频/语音与本地 TTS、自由画布精细构图、图层、画笔、选区、排版和导出、老照片修复、SeedVR2 图片/视频放大、3D 白模预演等节点）。用户要求操作当前画布或搭建节点流程时使用。
+description: Super-Agent-TV画布操作手册。使用画布工具创建、切换和重命名画布，批量添加、克隆、移动、缩放、对齐、编组、连接、重命名和删除节点，调整视口，自动布局局部或整幅画布，并发或串行批量调用节点函数（覆盖文本、统一图片/视频、统一音频/语音/音乐生成与音频后期处理、自由画布精细构图/图层编组合并/笔迹/选区/排版/导出、老照片修复、SeedVR2 放大、3D 白模预演等）。用户要求操作当前画布或搭建节点流程时使用。
 metadata:
-  version: "2.5.0"
+  version: "2.6.0"
   displayName: 画布操作手册
   author: Super-Agent-TV
   github: https://github.com/tangyin051212-droid/Super-Agent-TV
@@ -42,13 +42,13 @@ metadata:
 | --- | --- |
 | `getCanvas` | 默认返回 `id`、节点数、连线数、选中数量和 `viewport`。`include: ["canvases"]` 查询 `{ id, name }` 画布列表，`include: ["nodeTypes"]` 查询 `availableNodeTypes` 的 `{ type, label }`；两类列表共用分页，`limit` 默认 30、最多 100。 |
 | `findCanvasNodes` | 按 `query`（ID 或完整名称）、`types`（最多 20 类）、`selectedOnly` 筛选；省略筛选时分页列举。返回 `nodes` 摘要，名称预览最多 512 字符；`limit` 默认 30、最多 100。 |
-| `getCanvasNodes` | `nodeIds` 每次 1–20 个、不允许重复；`fields` 默认 `label/type/position`，还可选 `ports/data/outputs`。`dataKeys` 限定需要的 data 自身属性，最多 20 个；返回 `nodes` 投影。 |
+| `getCanvasNodes` | `nodeIds` 每次 1–20 个、不允许重复；`fields` 默认 `label/type/position`，还可选 `size`（实测宽高）、`parent`（父分组 ID）、`ports/data/outputs`。`dataKeys` 限定需要的 data 自身属性，最多 20 个；返回 `nodes` 投影。 |
 | `getCanvasEdges` | `nodeIds` 可选、最多 20 个；`direction` 取 `incoming/outgoing/both`，默认 `both`，省略 ID 才分页遍历全部边。返回 `edges`；`limit` 默认 100、最多 200。 |
 | `getNodeTools` | `nodeIds` 每次 1–20 个、不允许重复，`names` 可筛选最多 20 个完整函数名。返回 `nodeTools`（含 `nodeId/name/description/parameters`）；`limit` 默认 20、最多 50。schema 不截断，单项过大则明确报错。 |
 
 分页检查 `hasMore` / `nextCursor`，保留全部原查询参数，仅替换 `cursor`；节点筛选和连线查询每次最多扫描 2000 项，即使当前 `nodes` / `edges` 为空，`hasMore: true` 也表示尚未扫描完。`totalNodes` / `totalEdges` 是整张画布的总量，不是筛选命中数。游标不自行解析或构造，失效后重新查询。`selectedOnly` 按各页读取当时的选择状态筛选，用户编辑可能改变查询结果，不把分页当成冻结快照。
 
-单节点内部也可能很大。`getCanvasNodes` 用 `path` 选择投影内的子路径，例如 `path: ["data", "promptModel"]` 或 `["outputs", "text", "value"]`，返回该路径的 `value`；首段只能是六种投影字段，`ports` 对应节点的 `data.handles`。数组和对象用 `valueOffset` / `valueLimit` 分页，默认 0 / 30、最多 100 项；字符串用 `textOffset` / `textLimit` 分段，默认 0 / 1000、最多 4000 字符。`valueOffset` 或 `textOffset` 大于 0 时必须提供 `path`，避免所有投影字段一起错位。路径只访问自身属性，不能读取继承属性。
+单节点内部也可能很大。`getCanvasNodes` 用 `path` 选择投影内的子路径，例如 `path: ["data", "promptModel"]` 或 `["outputs", "text", "value"]`，返回该路径的 `value`；首段只能是八种投影字段（`label/type/position/size/parent/ports/data/outputs`），`ports` 对应节点的 `data.handles`。数组和对象用 `valueOffset` / `valueLimit` 分页，默认 0 / 30、最多 100 项；字符串用 `textOffset` / `textLimit` 分段，默认 0 / 1000、最多 4000 字符。`valueOffset` 或 `textOffset` 大于 0 时必须提供 `path`，避免所有投影字段一起错位。路径只访问自身属性，不能读取继承属性。
 
 `path` 最多 64 层，每段最多 256 字符（允许 JSON 对象的空键），整个路径的 JSON UTF-8 长度最多 2048 字节。达到路径深度或字节边界时返回 `pathDepthLimit` / `pathBytesLimit`，不得将该标记误认成已读完整内容；超长键用 `keyTooLong` 标记，并提供 `nextOffset` 以继续读取后续字段。
 
@@ -78,16 +78,23 @@ metadata:
 
 | 工具 | 参数 | 行为与返回 |
 | --- | --- | --- |
-| `addNode` | `{ type, position: { x, y }, label? }` | 新增单个节点，返回节点信息；函数用 `getNodeTools` 查询。未指定名称时使用类型的 `label`。需要一次新增多个节点时改用 `addNodes`。 |
-| `addNodes` | `{ nodes: [{ type, position: { x, y }, label? }] }` | 批量新增 1–64 个节点，每项结构同 `addNode`。先整体校验再一次提交，任一项类型无效则不产生半批节点。返回 `nodes`（每项含新节点 ID、类型、名称和位置）与 `addedCount`；后续可用 `connectNodes` 连线、`arrangeCanvas` 自动布局。 |
-| `moveNodes` | `{ moves: [{ nodeId, position: { x, y } }] }` | 批量移动，返回 `nodes` 节点信息。不可拖动的节点会拒绝操作。 |
-| `renameNodes` | `{ renames: [{ nodeId, label }] }` | 批量更新显示名称，返回 `nodes` 节点信息。不改变节点 ID。 |
-| `deleteNodes` | `{ nodeIds: [...] }` | 删除节点及其连接边，返回 `nodeIds`、`removedEdgeCount`、最多 100 项 `removedEdgeIds` 和 `truncated`；截断仅影响回执。 |
-| `connectNodes` | `{ connections: [{ source, sourceHandle, target, targetHandle }] }` | 批量连接输出与输入端口，返回 `{ edges }`。完全相同的连接已存在时返回已有边。 |
-| `deleteEdges` | `{ edgeIds: [...] }` | 删除指定连线，返回 `edgeIds` 及关联节点信息 `nodes`。 |
-| `selectNodes` | `{ nodeIds: [...] }` | 替换当前选择，返回 `selectedCount`、最多 100 项 `selectedNodeIds` 和 `truncated`；空数组取消节点选择。 |
-| `arrangeCanvas` | `{ direction?, spacing?, nodeIds?, fit? }` | 自动布局：按真实节点尺寸与连线排列顶层节点，子节点随父节点移动。`direction` 取 `LR`（默认，从左到右）或 `TB`（从上到下）；`spacing` 指定节点间距（16–640），省略时按节点实际尺寸自动计算；`nodeIds` 指定时只整理这些顶层节点及其连线，其余节点保持原位；`fit` 默认 `true`，整理后自动适配视口。返回 `arrangedCount`、最多 100 项 `arrangedNodeIds`、`truncated`、`direction`、`spacing`（`nodeGap/rankGap/groupGap`）、`fitted` 和 `viewport`；不改内容、连线或选择，不触发生成。 |
-| `fitCanvas` | `{ nodeIds?: [...] }` | 调整视口，返回 `fitted`、`viewport`、`nodeCount` 和 `truncated`；传入 `nodeIds` 时另返回最多 100 项 `nodeIds`，省略时展示全部节点。 |
+| `addNode` | `{ type, position: { x, y }, label?, size? }` | 新增单个节点，返回节点信息（含 `position`、`size`）；`size:{width,height}`（各 80–8192）可指定初始尺寸，省略默认 `440×272`。函数用 `getNodeTools` 查询。批量新增优先用 `addNodes`。 |
+| `addNodes` | `{ nodes: [{ type, position: { x, y }, label?, size? }] }` | 批量新增 1–64 个节点。先整体校验再一次提交，任一项类型无效则不产生半批节点。返回 `nodes`（每项 `node.id` 等）与 `addedCount`；后续可用 `connectNodes` 连线、`batchNodeTools` 批量配置、`arrangeCanvas` 布局。 |
+| `duplicateNodes` | `{ nodeIds, offset?, withEdges? }` | 克隆 1–64 个节点（含子节点及已保存配置/提示词，剥离旧任务身份），按 `offset`（默认 `{x:40,y:40}`）偏移放置；`withEdges` 默认 true 复制相关连线。返回 `idMap`、`rootNodeIds`、`copiedCount`。 |
+| `moveNodes` | `{ moves: [{ nodeId, position: { x, y } }] }` | 批量移动（1–64 项），返回 `nodes`。不可拖动的节点拒绝操作。 |
+| `resizeNodes` | `{ resizes: [{ nodeId, width, height }] }` | 批量调整尺寸（1–64 项，80–8192）。媒体节点锁定画面比例时高度按内容自适应，以回读 `size` 为准。 |
+| `renameNodes` | `{ renames: [{ nodeId, label }] }` | 批量更新显示名称（1–64 项），返回 `nodes`。不改变节点 ID。 |
+| `deleteNodes` | `{ nodeIds }` | 删除节点及其连接边（1–64 项），返回 `nodeIds`、`removedEdgeCount`、最多 100 项 `removedEdgeIds` 和 `truncated`。 |
+| `connectNodes` | `{ connections: [{ source, sourceHandle, target, targetHandle, label? }] }` | 批量连接（1–64 组），可选连线标签 `label`，返回 `{ edges }`。完全相同的连接已存在时返回已有边。 |
+| `deleteEdges` | `{ edgeIds }` | 删除指定连线（1–64 项），返回 `edgeIds` 及关联节点信息 `nodes`。 |
+| `updateEdges` | `{ updates: [{ edgeId, label?, animated?, hidden? }] }` | 批量修改 1–64 条连线的标签（`null`/`""` 清除）、流动动画与显隐（不删除）。 |
+| `selectNodes` | `{ nodeIds }` | 替换当前选择，返回 `selectedCount`、最多 100 项 `selectedNodeIds` 和 `truncated`；空数组取消选择。 |
+| `setCanvasViewport` | `{ x?, y?, zoom?, fit?, nodeIds?, padding? }` | 传 `x/y/zoom`（zoom 0.2–8）设精确视口，或传 `fit:true`（可附 `nodeIds` 与 `padding` 0–0.8）聚焦节点。后台画布同样生效且不切换显示。 |
+| `alignNodes` | `{ nodeIds, mode, spacing? }` | 2–200 个节点的精确对齐与排布：`left/centerX/right`、`top/centerY/bottom`、`distributeX/distributeY`（首尾不动等距分布）、`row/column/grid`（`spacing` 16–640，默认 80）。保持父子分组并自动贴合分组边界。 |
+| `groupNodes` | `{ nodeIds, label?, color?, opacity? }` | 将节点放入新建 `canvasGroup` 分组框，可设名称、`color`（#RRGGBB）与 `opacity`（0–1），返回 `groupId` 与实际顶层子节点。 |
+| `ungroupNodes` | `{ groupIds }` | 解散 1–64 个 `canvasGroup` 分组（仅接受分组 ID，传业务节点报错），子节点提升到父级并保持画布绝对位置，返回保留的子节点 ID。 |
+| `arrangeCanvas` | `{ direction?, spacing?, nodeIds?, fit? }` | 自动布局：按真实节点尺寸与连线排列顶层节点，子节点随父节点移动。`direction` 取 `LR`（默认）或 `TB`；`spacing` 16–640，省略自动计算；`nodeIds` 最多 200 个顶层节点；`fit` 默认 `true`。不改内容、连线或选择，不触发生成。 |
+| `fitCanvas` | `{ nodeIds?: [...] }` | 调整视口聚焦指定或全部节点，返回 `fitted`、`viewport` 等。 |
 
 上述操作回执的 `truncated` 只表示 ID 列表缩略，不表示操作只完成了预览部分。不要为了取全回执重复执行操作；按需用读取工具核对受影响范围。
 
@@ -95,9 +102,9 @@ metadata:
 
 - `position` 使用画布坐标，不是屏幕像素坐标；`x`、`y` 必须是有限数字。开启网格吸附时，新增和移动的位置会按网格取整，以返回的 `node.position` 为准。
 - 节点 `label` 去除首尾空白后为 1–200 个字符。
-- `addNode` 与 `addNodes` 只接受当前 `availableNodeTypes` 中的类型，不接受任意 `data` 或自定义节点 ID；新建节点默认尺寸为 `440×272`。需要填写内容或设置节点参数时使用已注册的节点函数。
-- 当前常见内置节点包括：文本（`remote-textNode`）、统一图片生成（`remote-imageGenerationNode`，整合素材导入、局部重绘与 ComfyUI MJ 双采）、统一视频生成（`remote-videoGenerationNode`，整合素材导入、多模式生视频与多片段重拍）、统一语音生成（`remote-audioGenerationNode`，整合音频导入、云端音频与本地 Breeze-TTS-2 音色设计/克隆/替换，取代默认隐藏的旧 `audioNode`/`voiceGenerationNode`）、自由画布（`remote-freeCanvasNode`）、老照片修复（`remote-oldPhotoRestoreNode`）、SeedVR2 3B 图片放大（`remote-seedvr2ImageUpscaleNode`）、SeedVR2 3B 视频放大（`remote-seedvr2VideoUpscaleNode`）与 3D 白模预演（`remote-trumanMap`）。实际可用类型仍以 `getCanvas({ include: ["nodeTypes"] })` 为准。
-- `addNodes` 每批 1–64 项，`batchNodeTools` 每批 1–32 项；上述移动、重命名、删除、连接操作每批 1–64 项，单项也使用数组参数。任一项校验失败则整批不执行；执行期间的异常不代表已产生的副作用自动回滚，恢复前仍需回读。
+- `addNode` 与 `addNodes` 只接受当前 `availableNodeTypes` 中的类型，不接受任意 `data` 或自定义节点 ID；新建节点默认尺寸为 `440×272`（可传 `size` 指定）。需要填写内容或设置节点参数时使用已注册的节点函数。
+- 常见内置节点：文本（`remote-textNode`）、统一图片生成（`remote-imageGenerationNode`）、统一视频生成（`remote-videoGenerationNode`）、**统一音频/语音/音乐节点**（`remote-audioGenerationNode`，显示名“音频生成”/默认标签“语音生成”，整合音频导入、云端音频与音乐、本地 Breeze-TTS-2 语音及音频后期 `processAudio`，**新建音频/音乐节点一律用它，不用默认隐藏的旧 `audioNode`/`voiceGenerationNode`**）、自由画布（`remote-freeCanvasNode`）、老照片修复与 SeedVR2 放大节点、3D 白模预演（`remote-trumanMap`）。实际以 `getCanvas({ include: ["nodeTypes"] })` 为准。
+- 结构批量操作每批 1–64 项（`arrangeCanvas` 的 `nodeIds` 最多 200，`alignNodes` 2–200）；`batchNodeTools` 每批 **1–64** 项。多数批量工具任一项结构校验失败则整批不执行；`batchNodeTools` 执行期异常按 `stopOnError` 处理，已执行副作用不自动回滚，恢复前必须回读。
 - `arrangeCanvas` 的 `spacing` 取 16–640 的画布坐标值；`nodeIds` 最多 200 项，只接受顶层节点作为排列单元，传入子节点 ID 会自动归到其顶层父节点，节点不存在或没有顶层父节点时报错。
 - 工具顶层参数采用严格对象校验，不传未声明字段。`nodeTools.args` 与 `batchNodeTools.calls[].args` 还要满足具体节点函数的参数定义。
 - 节点 ID、画布 ID、边 ID 是不同的标识，不用显示名称代替它们。
@@ -120,11 +127,12 @@ metadata:
 - `nodeId` 与 `name` 必须来自同一项函数清单；`name` 保留完整 `node:` 前缀。
 - 按该项 `parameters` 的 JSON Schema 构造 `args`，遵守必填字段、枚举与数据结构；无参数函数也传 `{}`。
 - 不假定所有节点都有同一组函数，例如设置提示词、导入素材、生成媒体等能力必须以该节点实际注册内容为准。
-- 需要核对或修改生成配置时，若清单提供 `node:getConfig`，通过它读取当前配置、可用模型能力与参考兼容性（图片节点从 `visibleModels` 中选型，视频与音频节点直接从返回的已过滤 `models` 中选型）；需要变更的选项使用 `node:setConfig` 按实际参数说明修改，再核对返回结果。注意 ComfyUI 本地视频分辨率使用 `0.1MP`–`1MP` 百万像素档位（默认 `0.9MP`），无图参考且支持的 ComfyUI 文生图模型可设 `mjStyle: true`，统一语音节点可通过 `voiceMode` 在 `cloud`/`design`/`clone`/`convert` 间切换。配置修改不触发生成；用户已确认的有效设置继续沿用，不因普通编辑任务重新选模型。
+- 需要核对或修改生成配置时，若清单提供 `node:getConfig`，通过它读取当前配置、可用模型能力与参考兼容性（图片节点从 `visibleModels` 中选型，视频与音频节点直接从返回的已过滤 `models` 中选型）；需要变更的选项使用 `node:setConfig` 按实际参数说明修改，再核对返回结果。`other` 自定义参数按模型 `rules` 填写：字段须存在于 `rules`（含嵌套 `children/control` 的 `field`），固定 `options` 的值必须在选项内，数值须在 `min/max` 内，填错会直接报错并列出可选值。注意 ComfyUI 本地视频分辨率使用 `0.1MP`–`1MP` 百万像素档位（默认 `0.9MP`），无图参考且支持的 ComfyUI 文生图模型可设 `mjStyle: true`，统一音频节点 `voiceMode` 为 `cloud`/`design`/`clone`/`convert`。配置修改不触发生成。
 - 图片、视频或音频生成前展示实际模型/渠道（如豆包/Dola、Muse、ComfyUI 本地、本地 TTS 或云端 API）、对象与数量、规格、提示词、参考及费用/额度说明，等待用户明确批准后再触发生成；报价未知就说明未知，本地 ComfyUI 与本地 TTS 运行于本机无云端计费但仍需用户确认触发。单张、小样、追加、重生成和重试都受授权范围约束，具体批次可一次确认。使用可用的 `askUser`，没有该工具时文字提问等待答复；未回答不能触发生成。用户明确指定或已确认的模型优先；未指定时根据任务需求从当前可用且兼容的渠道模型中提出建议并确认，不能把节点自动默认值当成用户选择。
 - 返回值由节点函数决定；无返回值时为 `null`。五个画布读取工具的 64 KiB 上限不适用于 `nodeTools` 业务函数执行结果。执行成功不自动代表媒体生成成功，须检查返回内容及最新节点状态。
 - 新建节点后可立即用返回的节点 ID 查询 `getNodeTools` 并调用，不必结束当前轮对话。
-- 对一批节点执行同一操作时用 `batchNodeTools({ calls: [{ nodeId, name, args }] })`，每批 1–32 项，不要对每个节点重复调用 `nodeTools`。每项的 `nodeId`、`name`、`args` 要求与 `nodeTools` 完全相同，仍须先读 `getNodeTools` 的 `parameters` 再填写，不猜测函数名或参数。`stopOnError` 默认 `true`，任一项失败即停止并整体报错，不返回成功项清单，先前写入或启动的任务可能已经生效，必须逐项回读后再补缺；设为 `false` 时继续执行其余调用，`results` 中每项含 `nodeId`、`name` 以及 `result` 或 `error`，并返回 `callCount` 与 `failedCount`。
+- 对一批节点执行函数时用 `batchNodeTools({ calls: [{ nodeId, name, args }], concurrency?, stopOnError? })`，每批 **1–64** 项。`concurrency`（1–16，默认 1）为 1 时严格按顺序串行；大于 1 时不同 `nodeId` 并行执行、同一 `nodeId` 多次调用仍严格按顺序串行，适合并发配置节点或同时启动多个后台生成。`stopOnError` 默认 `true`：遇错停止派发新调用并抛出错误，错误文本内含 JSON 摘要（`succeededCount/failedCount/skippedCount/results`，含已完成项 `resultPreview`），已执行项不回滚，**必须核对后只补缺失败项，禁止整批重放**；设为 `false` 时继续执行全部，返回 `results`（每项 `nodeId/name/result` 或 `error`）、`callCount`、`succeededCount`、`failedCount`。
+- 媒体/语音/音乐生成函数（`node:generateImage`、`node:generateVideo`、`node:generateAudio`、`node:generateMusic`）都是后台非阻塞启动，立即返回 `generating`，用 `node:getGenerationStatus` 轮询进度与产物；本地语音模式与本地后期 `processAudio` 的状态和取消也已并入这两个函数。不同画布用各自 `canvasId` 可并行推进，同一画布顶层命令按队列执行。
 - 权限按整批先行校验，任一项函数被禁止则整批不执行。批量调用前仍遵守逐项的算力授权要求，用户已批准的批次可一次确认。
 
 ## 常见任务
@@ -169,6 +177,22 @@ metadata:
 
 只要精确坐标时使用 `moveNodes` 的 `moves` 数组；只要求看清内容时直接用 `fitCanvas`，不重排节点。不删除或重建节点来代替移动。
 
+## 统一音频与音乐生成（`remote-audioGenerationNode`）
+
+统一音频节点（显示名“音频生成”）输入端口 `in`（收图片/视频/音频/文本，图/视频最多 10 个、音频最多 1 个且与图/视频互斥，模型还须 `mode` 兼容），输出 `audio`。
+
+1. **模式 `voiceMode`**：`cloud` 云端音频/配音/音乐；`design` 本地音色设计（`text` + `instruction`）；`clone` 声音克隆（`text` + `voiceId` 或 `reference`+`refText`）；`convert` 声音替换（`source` 或连入音频 + `voiceId` 或参考音色）。本地语音模型未安装时如实提示用户在界面下载。导入已有音频用 `node:setAudio({ path, mimeType })`。
+2. **音乐生成**（`voiceMode: "cloud"`）：
+   - **SeedMusic 音乐**（`doubao`/`doubao-music`）：纯文本无参考，`prompt` 写曲风/情绪/乐器/男声或女声/歌词主题（精炼至约 380 字内），不支持 `duration/vocals/genre` 独立字段，不支持 Dola；扣豆包账号点数（无免费日额）。
+   - **Gemini Music（Lyria）**（`geminiWeb`/`gemini-web-music`）：支持纯文本或最多 10 张图/1 段视频上下文（不支持音频参考）；`other` 支持 `duration`（`short` 约 1 分钟/`full` 约 2–3 分钟）、`vocals`（`auto`/`instrumental` 纯音乐/`vocal` 带人声）、`genre`（流派字符串）；输出固定 `mp3`，消耗 Gemini 账号额度。
+   - 专用入口 `node:generateMusic({ prompt, providerId?, modelId?, duration?, vocals?, genre? })` 自动切 `cloud`、选兼容音乐模型、写 prompt 与参数并后台启动；也可 `setConfig` + `setPrompt` 后用 `node:generateAudio({})` 启动。均立即返回 `generating`，用 `node:getGenerationStatus` 核对 `outputs.audio` 与 `task`。
+3. **音频后期 `node:processAudio`**：后台本地处理（FFmpeg/本地 ONNX），不弹窗、不覆盖原文件，输出到 `资产/<画布名>/音频/<nodeId>/tool-.../`。公共参数 `source`（省略用节点当前音频）、`applyToOutput`（默认 false 只返回 `outputs` 路径，true 把首个音频结果设为节点输出）、`pcm`（裸 PCM 用）。支持 `action`：
+   - 剪辑拆分：`audioClip`（`segments:[{start,end}]`）、`audioSplit`（`cuts:[秒]`）、`audioSpeed`（`speed` 0.1–4）、`audioMerge`（`attachments` 后续音频）、`audioLoop`（`count`）、`audioReverse`、`removeSilence`。
+   - 音量配乐：`changeVolume`（`volume` %）、`audioGain`、`audioNormalize`、`audioCompress`、`audioFade`（`fadeIn/fadeOut` 淡入淡出）、`duckMusic`（`source` 旁白 + `attachments:[BGM路径]`，`bed/threshold/release` 说话时压低配乐）。
+   - 人声与字幕：`separateVocals`（分离出人声 `voice.wav` 与伴奏 `music.wav` 两个 WAV）、`denoiseSpeech`、`tightenSpeech`（`pauseMs`）、`transcribe`（`language: auto/zh/en/ja/ko`，返回 srt 与 `text` 字幕全文）。
+   - 音质音色：`replaceDialogue`（补录替换一段）、`audioDenoise`、`audioFilter`、`audioEqualize`、`audioPitch`（变调不变速）、`audioReverb`。
+   - 本地 ONNX 模型（`demucs/deepFilterNet/sileroVad/whisper`）先用 `getLocalModelsStatus`（内置 Agent 可通过对应状态接口或查询确认）核实是否就绪，未下载时告知用户下载。把处理结果送入其他节点时新建/复用音频节点用 `node:setAudio` 挂载返回路径再连线。
+
 ## 自由画布精细控制
 
 操作 `remote-freeCanvasNode` 内部的图片、图层、文字、选区、笔迹或生成时，先读 [自由画布工具与示例](references/freeCanvas.md)，用 `getNodeTools` 核实实际能力。先 `node:getCanvasState` 取构图和 revision，再 `node:editCanvas` 传 expectedRevision 与 operations。只需本地合成用 `node:exportCanvas`，不要发起 AI 生成。自由画布引用标签使用实际的 `图片N`，不是普通图片节点的 `{{ref N}}`。外层移动节点与内部移动图层不可混用。
@@ -184,4 +208,4 @@ metadata:
 - 节点类型未启用、端口不存在、函数未注册：分别用 `getCanvas({ include: ["nodeTypes"] })`、`getCanvasNodes`、`getNodeTools` 查询最新状态并调整操作，不要猜测替代函数。
 - 画布已关闭、用户手动切换项目或画布、本轮上下文失效：停止沿用旧 ID，请用户在目标画布重新发送请求。
 - 超时、取消或保存失败不等于操作已回滚。上下文仍有效时先读取最新画布状态，确认是否已创建节点、连线或画布，再决定是否重试，避免重复创建或重复触发生成。
-- 工具会等待需要保存的操作完成保存；不要另外直接写画布 JSON。当前工具不提供删除画布、任意写入节点数据或任意设置视口参数的通用接口。
+- 工具会等待需要保存的操作完成保存；不要另外直接写画布 JSON。当前工具不提供删除画布或任意写入节点业务 `data` 的通用接口；节点尺寸调整用 `resizeNodes`、视口精确设置用 `setCanvasViewport`，不要直接改画布 JSON。

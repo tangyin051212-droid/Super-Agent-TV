@@ -1,5 +1,5 @@
 import { inject, nextTick, watch, type Ref } from "vue";
-import { useVueFlow, type GraphNode, type XYPosition } from "@vue-flow/core";
+import { useVueFlow, type GraphNode, type Node, type XYPosition } from "@vue-flow/core";
 import { useNodeEvent, useNodeToolsContext, validateConnection } from "@super-agent-tv/nodes-scaffold/runtime";
 import { canvasSchemas, isNodeToolAllowed, type CanvasContext, type CanvasToolCall } from "@super-agent-tv/tool-canvas/runtime";
 import { asrRequestSchema } from "@super-agent-tv/tools-scaffold/runtime";
@@ -12,7 +12,10 @@ import { openPluginUploadKey } from "@/components/settings/panels/pluginMarket/m
 import { useWorkspaceStore } from "@/stores/workspace";
 import { agentNodeToolPermissions } from "@/stores/settings";
 import { arrangeCanvas } from "./arrangeCanvas";
+import { alignSelection } from "./arrangeSelection";
 import { canvasEdgeSummary, canvasNodeSummary, createCanvasQueries, isCanvasRead } from "./canvasQueries";
+import { remapNodeReferences } from "./canvasFiles";
+import { getSelectionRoots, getSelectionTree } from "./selectionNodes";
 
 export function useCanvasTools(options: {
   availableNodes: Ref<{ type: string; label: string }[]>;
@@ -63,7 +66,12 @@ export function useCanvasTools(options: {
 
   function nodeInfo(nodeId: string) {
     const node = findNode(nodeId);
-    return { node: { ...canvasNodeSummary(node), position: { x: node.position.x, y: node.position.y } } };
+    return { node: { ...canvasNodeSummary(node), position: { x: node.position.x, y: node.position.y }, size: { width: node.dimensions?.width ?? 0, height: node.dimensions?.height ?? 0 }, ...(node.parentNode ? { parentNode: node.parentNode } : {}) } };
+  }
+
+  function withNodeSize(node: GraphNode, width: number, height: number) {
+    const style = typeof node.style === "function" ? node.style(node) : node.style;
+    return { ...(style ?? {}), width: `${width}px`, height: `${height}px` };
   }
 
   function nodePosition(position: XYPosition) {
@@ -104,8 +112,9 @@ export function useCanvasTools(options: {
           }
           if (redirected) return await redirected.call(request, signal);
           canvasSignal.throwIfAborted();
-          // ACT: 转写按音频时长运行，复用 ASR 的停滞与收尾超时，不套用画布操作的总时限。
-          callSignal = AbortSignal.any([workspaceSignal, ...(changesCanvas ? [] : [canvasSignal]), ...(request.name === "transcribeAudio" ? [] : [AbortSignal.timeout(request.name === "developPlugin" ? 360000 : 120000)]), ...(signal ? [signal] : [])]);
+          // ACT: 转写按音频时长运行；节点批量/音频后期长任务允许 10 分钟，普通命令 2 分钟。
+          const timeoutMs = request.name === "transcribeAudio" ? undefined : request.name === "nodeTools" || request.name === "batchNodeTools" ? 600000 : request.name === "developPlugin" ? 360000 : 120000;
+          callSignal = AbortSignal.any([workspaceSignal, ...(changesCanvas ? [] : [canvasSignal]), ...(timeoutMs === undefined ? [] : [AbortSignal.timeout(timeoutMs)]), ...(signal ? [signal] : [])]);
           callSignal.throwIfAborted();
           const executionSignal = callSignal;
           const pending = callQueue.then(async () => {
@@ -114,7 +123,7 @@ export function useCanvasTools(options: {
             id = options.getCanvasBinding().id;
             const result = await execute(request, executionSignal, id);
             executionSignal.throwIfAborted();
-            if (!isCanvasRead(request.name) && !["selectNodes", "transcribeAudio", "developPlugin"].includes(request.name)) await options.flushSave();
+            if (!isCanvasRead(request.name) && !["selectNodes", "transcribeAudio", "developPlugin", "setCanvasViewport"].includes(request.name)) await options.flushSave();
             executionSignal.throwIfAborted();
             return result;
           });
@@ -230,8 +239,9 @@ export function useCanvasTools(options: {
         const type = options.availableNodes.value.find(node => node.type === args.type);
         if (!type) throw new Error("节点类型未启用或尚未加载，请先查询 getCanvas");
         const id = crypto.randomUUID();
-        // 新建节点默认 440×272（原 220×136 的 2 倍）。
-        flow.addNodes({ id, type: type.type, position: nodePosition(args.position), style: { width: "440px", height: "272px" }, data: { label: args.label ?? type.label } });
+        // 新建节点默认 440×272，可用 size 自定义初始尺寸。
+        const style = args.size ? { width: `${args.size.width}px`, height: `${args.size.height}px` } : { width: "440px", height: "272px" };
+        flow.addNodes({ id, type: type.type, position: nodePosition(args.position), style, data: { label: args.label ?? type.label } });
         await nextTick();
         signal.throwIfAborted();
         return nodeInfo(id);
@@ -242,9 +252,13 @@ export function useCanvasTools(options: {
         const entries = nodes.map(entry => {
           const type = options.availableNodes.value.find(node => node.type === entry.type);
           if (!type) throw new Error(`节点类型未启用或尚未加载：${entry.type}，请先查询 getCanvas`);
-          return { id: crypto.randomUUID(), type: type.type, position: nodePosition(entry.position), label: entry.label ?? type.label };
+          return { id: crypto.randomUUID(), type: type.type, position: nodePosition(entry.position), label: entry.label ?? type.label, size: entry.size };
         });
-        flow.addNodes(entries.map(entry => ({ id: entry.id, type: entry.type, position: entry.position, style: { width: "440px", height: "272px" }, data: { label: entry.label } })));
+        flow.addNodes(entries.map(entry => ({
+          id: entry.id, type: entry.type, position: entry.position,
+          style: entry.size ? { width: `${entry.size.width}px`, height: `${entry.size.height}px` } : { width: "440px", height: "272px" },
+          data: { label: entry.label },
+        })));
         await nextTick();
         signal.throwIfAborted();
         return { nodes: entries.map(entry => nodeInfo(entry.id)), addedCount: entries.length };
@@ -276,6 +290,20 @@ export function useCanvasTools(options: {
         moves.forEach(move => flow.updateNode(move.nodeId, { position: nodePosition(move.position) }));
         await nextTick();
         return { nodes: moves.map(move => nodeInfo(move.nodeId)) };
+      }
+      case "resizeNodes": {
+        const { resizes } = canvasSchemas.resizeNodes.parse(request.args);
+        const targets = resizes.map(item => {
+          const node = findNode(item.nodeId);
+          if (node.draggable === false || node.resizing) throw new Error(`节点不允许调整尺寸或正在缩放：${item.nodeId}`);
+          return { item, node };
+        });
+        for (const { item, node } of targets) flow.updateNode(item.nodeId, { style: withNodeSize(node, item.width, item.height) });
+        await nextTick();
+        flow.updateNodeInternals(resizes.map(item => item.nodeId));
+        await nextTick();
+        signal.throwIfAborted();
+        return { nodes: resizes.map(item => nodeInfo(item.nodeId)) };
       }
       case "renameNodes": {
         const { renames } = canvasSchemas.renameNodes.parse(request.args);
@@ -327,6 +355,22 @@ export function useCanvasTools(options: {
         await nextTick();
         return { edgeIds, nodes: nodeIds.map(id => nodeInfo(id)) };
       }
+      case "updateEdges": {
+        const { updates } = canvasSchemas.updateEdges.parse(request.args);
+        const targets = updates.map(update => {
+          const edge = flow.findEdge(update.edgeId);
+          if (!edge) throw new Error(`连线不存在：${update.edgeId}`);
+          return { update, edge };
+        });
+        for (const { update, edge } of targets) {
+          if (update.label !== undefined) edge.label = update.label?.trim() || undefined;
+          if (update.animated !== undefined) edge.animated = update.animated;
+          if (update.hidden !== undefined) edge.hidden = update.hidden;
+        }
+        await nextTick();
+        signal.throwIfAborted();
+        return { edges: updates.map(update => canvasEdgeSummary(flow.findEdge(update.edgeId)!)) };
+      }
       case "selectNodes": {
         const { nodeIds } = canvasSchemas.selectNodes.parse(request.args);
         const nodes = nodeIds.map(findNode);
@@ -336,6 +380,156 @@ export function useCanvasTools(options: {
         await nextTick();
         const selected = flow.getSelectedNodes.value;
         return { selectedNodeIds: selected.slice(0, 100).map(node => node.id), selectedCount: selected.length, truncated: selected.length > 100 };
+      }
+      case "setCanvasViewport": {
+        const args = canvasSchemas.setCanvasViewport.parse(request.args);
+        await nextTick();
+        signal.throwIfAborted();
+        if (args.fit) {
+          const targetIds = args.nodeIds ?? options.nodes.value.map(node => node.id);
+          targetIds.forEach(findNode);
+          flow.updateNodeInternals(targetIds);
+          await nextTick();
+          const fitted = await flow.fitView({ nodes: targetIds, padding: args.padding, duration: 0 });
+          signal.throwIfAborted();
+          return { fitted, viewport: { ...flow.viewport.value } };
+        }
+        const current = flow.viewport.value;
+        await flow.setViewport({ x: args.x ?? current.x, y: args.y ?? current.y, zoom: args.zoom ?? current.zoom }, { duration: 0 });
+        signal.throwIfAborted();
+        return { viewport: { ...flow.viewport.value } };
+      }
+      case "alignNodes": {
+        const args = canvasSchemas.alignNodes.parse(request.args);
+        const targets = args.nodeIds.map(findNode);
+        alignSelection(flow, targets, args.mode, args.spacing ?? 80);
+        await nextTick();
+        signal.throwIfAborted();
+        return { mode: args.mode, alignedCount: targets.length, alignedNodeIds: args.nodeIds.slice(0, 100), truncated: args.nodeIds.length > 100, nodes: args.nodeIds.slice(0, 20).map(id => nodeInfo(id)) };
+      }
+      case "groupNodes": {
+        const args = canvasSchemas.groupNodes.parse(request.args);
+        const selected = args.nodeIds.map(findNode);
+        const roots = getSelectionRoots(selected, flow.getNodes.value);
+        if (!roots.length) throw new Error("没有可分组的有效节点");
+        const rootIds = new Set(roots.map(node => node.id));
+        const minX = Math.min(...roots.map(node => node.computedPosition.x));
+        const minY = Math.min(...roots.map(node => node.computedPosition.y));
+        const maxX = Math.max(...roots.map(node => node.computedPosition.x + (node.dimensions.width || 320)));
+        const maxY = Math.max(...roots.map(node => node.computedPosition.y + (node.dimensions.height || 272)));
+        const bounds = { x: minX, y: minY, width: maxX - minX, height: maxY - minY };
+        const parentNode = roots.every(node => node.parentNode === roots[0]!.parentNode) ? roots[0]!.parentNode : undefined;
+        const parentPosition = (parentNode ? flow.findNode(parentNode)?.computedPosition : undefined) ?? { x: 0, y: 0 };
+        const position = { x: bounds.x - 24, y: bounds.y - 40 };
+        const id = crypto.randomUUID();
+        const group: Node = {
+          id,
+          type: "canvasGroup",
+          ...(parentNode ? { parentNode } : {}),
+          position: { x: position.x - parentPosition.x, y: position.y - parentPosition.y },
+          style: {
+            width: `${bounds.width + 48}px`, height: `${bounds.height + 64}px`,
+            "--groupColor": args.color ?? "#3b82f6",
+            "--groupOpacity": `${Math.round((args.opacity ?? 0.25) * 100)}%`,
+          },
+          connectable: false,
+          expandParent: false,
+          data: { label: args.label ?? "分组" },
+        };
+        const nodes: Node[] = flow.getNodes.value.map(node => rootIds.has(node.id) ? {
+          ...node,
+          parentNode: id,
+          position: { x: node.computedPosition.x - position.x, y: node.computedPosition.y - position.y },
+          extent: undefined,
+          expandParent: false,
+        } : node);
+        nodes.splice(nodes.findIndex(node => rootIds.has(node.id)), 0, group);
+        flow.setNodes(nodes);
+        await nextTick();
+        flow.updateNodeInternals([id, ...rootIds]);
+        signal.throwIfAborted();
+        return { groupId: id, nodeIds: [...rootIds] };
+      }
+      case "ungroupNodes": {
+        const { groupIds } = canvasSchemas.ungroupNodes.parse(request.args);
+        const selectedGroups = groupIds.map(findNode);
+        for (const node of selectedGroups) if (node.type !== "canvasGroup") throw new Error(`目标不是分组节点：${node.id}`);
+        const groups = new Map(selectedGroups.map(node => [node.id, node]));
+        const promoted: string[] = [];
+        for (const node of flow.getNodes.value) {
+          if (!node.parentNode || !groups.has(node.parentNode) || groups.has(node.id)) continue;
+          const visited = new Set<string>();
+          let parentNode: string | undefined = node.parentNode;
+          while (parentNode && groups.has(parentNode) && !visited.has(parentNode)) {
+            visited.add(parentNode);
+            parentNode = groups.get(parentNode)!.parentNode;
+          }
+          if (parentNode && visited.has(parentNode)) parentNode = undefined;
+          const parentPosition = (parentNode ? flow.findNode(parentNode)?.computedPosition : undefined) ?? { x: 0, y: 0 };
+          flow.updateNode(node.id, {
+            parentNode,
+            position: { x: node.computedPosition.x - parentPosition.x, y: node.computedPosition.y - parentPosition.y },
+            extent: undefined,
+            expandParent: false,
+          });
+          promoted.push(node.id);
+        }
+        flow.removeNodes([...groups.keys()], true, false);
+        await nextTick();
+        signal.throwIfAborted();
+        return { removedGroupIds: [...groups.keys()], nodeIds: promoted };
+      }
+      case "duplicateNodes": {
+        const { nodeIds, offset, withEdges } = canvasSchemas.duplicateNodes.parse(request.args);
+        const selected = nodeIds.map(findNode);
+        const nodes = getSelectionTree(selected, flow.getNodes.value);
+        const roots = getSelectionRoots(selected, flow.getNodes.value);
+        const ids = new Map(nodes.map(node => [node.id, crypto.randomUUID()]));
+        const delta = offset ?? { x: 40, y: 40 };
+        const snapshot = flow.toObject();
+        const savedNodes = new Map(snapshot.nodes.map(node => [node.id, node]));
+        const copies: Node[] = [];
+        for (const node of nodes) {
+          const patch = await useNodeEvent(node.id, flow).emit("copy");
+          signal.throwIfAborted();
+          const saved = savedNodes.get(node.id)!;
+          const copy = JSON.parse(JSON.stringify({ ...saved, data: { ...saved.data, ...patch } })) as Node;
+          remapNodeReferences(copy, ids);
+          Reflect.deleteProperty(copy, "initialized");
+          copy.id = ids.get(node.id)!;
+          const mappedParent = saved.parentNode ? ids.get(saved.parentNode) : undefined;
+          if (mappedParent) {
+            copy.parentNode = mappedParent;
+            copy.position = { ...saved.position };
+          } else if (saved.parentNode && flow.findNode(saved.parentNode)) {
+            copy.parentNode = saved.parentNode;
+            copy.position = { x: saved.position.x + delta.x, y: saved.position.y + delta.y };
+          } else {
+            Reflect.deleteProperty(copy, "parentNode");
+            copy.position = { x: node.computedPosition.x + delta.x, y: node.computedPosition.y + delta.y };
+          }
+          copy.data = { ...copy.data, label: `${copy.data?.label || "未命名节点"} - 副本` };
+          copies.push(copy);
+        }
+        signal.throwIfAborted();
+        if (nodes.some(node => flow.findNode(node.id) !== node)) throw new Error("节点已变化，请重新创建副本");
+        const edges = withEdges ? snapshot.edges.filter(edge => ids.has(edge.target) && (ids.has(edge.source) || flow.findNode(edge.source))).map(edge => ({
+          ...JSON.parse(JSON.stringify(edge)),
+          id: crypto.randomUUID(),
+          source: ids.get(edge.source) ?? edge.source,
+          target: ids.get(edge.target)!,
+          selected: false,
+        })) : [];
+        flow.addNodes(copies);
+        if (edges.length) flow.addEdges(edges);
+        await nextTick();
+        flow.updateNodeInternals([...ids.values()]);
+        return {
+          nodes: [...ids.values()].slice(0, 100).map(id => nodeInfo(id)),
+          rootNodeIds: roots.map(node => ids.get(node.id)!),
+          idMap: Object.fromEntries(ids),
+          copiedCount: ids.size, addedEdgeCount: edges.length, truncated: ids.size > 100,
+        };
       }
       case "arrangeCanvas": {
         const args = canvasSchemas.arrangeCanvas.parse(request.args);
@@ -367,24 +561,65 @@ export function useCanvasTools(options: {
         return getNodeTools().call(args, signal);
       }
       case "batchNodeTools": {
-        const { calls, stopOnError } = canvasSchemas.batchNodeTools.parse(request.args);
+        const { calls, stopOnError, concurrency } = canvasSchemas.batchNodeTools.parse(request.args);
         // ACT: 权限按整批先行校验，避免执行到中途才发现被禁止的函数。
         for (const call of calls) {
           if (!isNodeToolAllowed(call.name, agentNodeToolPermissions.value)) throw new Error(`Agent 已禁止调用节点函数 ${call.name}，请在顶部节点工具控制中调整权限`);
         }
-        const results: { nodeId: string; name: string; result?: unknown; error?: string }[] = [];
+        type BatchResult = { nodeId: string; name: string; result?: unknown; error?: string };
+        const slots: (BatchResult | undefined)[] = new Array(calls.length);
         let failedCount = 0;
-        for (const call of calls) {
-          signal.throwIfAborted();
+        let stopped = false;
+        const runOne = async (index: number, call: { nodeId: string; name: `node:${string}`; args: Record<string, unknown> }) => {
           try {
-            results.push({ nodeId: call.nodeId, name: call.name, result: await getNodeTools().call(call, signal) });
+            const result = await getNodeTools().call(call, signal);
+            slots[index] = { nodeId: call.nodeId, name: call.name, result };
           } catch (error) {
-            if (stopOnError) throw error;
             failedCount++;
-            results.push({ nodeId: call.nodeId, name: call.name, error: error instanceof Error ? error.message : String(error) });
+            slots[index] = { nodeId: call.nodeId, name: call.name, error: error instanceof Error ? error.message : String(error) };
+            if (stopOnError) stopped = true;
           }
+        };
+        if (concurrency === 1) {
+          for (let index = 0; index < calls.length; index++) {
+            signal.throwIfAborted();
+            if (stopped) break;
+            await runOne(index, calls[index]!);
+          }
+        } else {
+          // ACT: 信号量限流 + 按 nodeId 串行链：不同节点并发执行，同一节点严格保持输入顺序且互不重叠。
+          let activeCount = 0;
+          const waiters: (() => void)[] = [];
+          const acquire = () => activeCount < concurrency ? (activeCount++, Promise.resolve()) : new Promise<void>(resolve => waiters.push(resolve));
+          const release = () => { const next = waiters.shift(); if (next) next(); else activeCount--; };
+          const chains = new Map<string, Promise<void>>();
+          const pending: Promise<void>[] = [];
+          calls.forEach((call, index) => {
+            const previous = chains.get(call.nodeId) ?? Promise.resolve();
+            const next = previous.then(async () => {
+              if (stopped || signal.aborted) return;
+              await acquire();
+              try { if (!stopped && !signal.aborted) await runOne(index, call); }
+              finally { release(); }
+            });
+            chains.set(call.nodeId, next);
+            pending.push(next);
+          });
+          await Promise.all(pending);
+          signal.throwIfAborted();
         }
-        return { results, callCount: calls.length, failedCount };
+        const results = slots.filter((item): item is BatchResult => item !== undefined);
+        const succeededCount = results.filter(item => item.error === undefined).length;
+        if (failedCount > 0 && stopOnError) {
+          const summary = {
+            message: "batchNodeTools 遇错已停止派发新调用（已执行的调用不会自动回滚，请核对 results 后仅补缺失败项，不要整批重放）",
+            callCount: calls.length, succeededCount, failedCount, skippedCount: calls.length - results.length,
+            firstErrorIndex: slots.findIndex(item => item?.error !== undefined),
+            results: results.map(item => item.error !== undefined ? item : { nodeId: item.nodeId, name: item.name, resultPreview: JSON.stringify(item.result ?? null)?.slice(0, 400) }),
+          };
+          throw new Error(JSON.stringify(summary));
+        }
+        return { results, callCount: calls.length, succeededCount, failedCount };
       }
       default: throw new Error(`未知画布操作：${request.name}`);
     }

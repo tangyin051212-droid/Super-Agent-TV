@@ -1,8 +1,8 @@
 import { canvasSchemas, isNodeToolAllowed, type CanvasToolCall, type NodeToolPermissions } from "@super-agent-tv/tool-canvas/runtime";
 import type { NodeToolsContext } from "@super-agent-tv/tools-scaffold/runtime";
 
-type CanvasNode = { id: string; type?: string; label?: unknown; position: { x: number; y: number }; selected?: boolean; data: Record<string, unknown> };
-type CanvasEdge = { id: string; source: string; target: string; sourceHandle?: string | null; targetHandle?: string | null };
+type CanvasNode = { id: string; type?: string; label?: unknown; position: { x: number; y: number }; dimensions?: { width: number; height: number }; parentNode?: string; selected?: boolean; data: Record<string, unknown> };
+type CanvasEdge = { id: string; source: string; target: string; sourceHandle?: string | null; targetHandle?: string | null; label?: unknown; animated?: boolean; hidden?: boolean };
 type ValueOptions = { textOffset: number; textLimit: number; valueOffset: number; valueLimit: number };
 type OmittedValue = { path: string[]; reason: string; total?: number; nextOffset?: number };
 const encoder = new TextEncoder();
@@ -128,7 +128,12 @@ export function canvasNodeSummary(node: CanvasNode) {
 }
 
 export function canvasEdgeSummary(edge: CanvasEdge) {
-  return { id: edge.id, source: edge.source, target: edge.target, sourceHandle: edge.sourceHandle, targetHandle: edge.targetHandle };
+  return {
+    id: edge.id, source: edge.source, target: edge.target, sourceHandle: edge.sourceHandle, targetHandle: edge.targetHandle,
+    ...(typeof edge.label === "string" && edge.label ? { label: edge.label } : {}),
+    ...(edge.animated !== undefined ? { animated: edge.animated } : {}),
+    ...(edge.hidden !== undefined ? { hidden: edge.hidden } : {}),
+  };
 }
 
 export function createCanvasQueries(source: {
@@ -247,6 +252,8 @@ export function createCanvasQueries(source: {
           const fields: Record<string, unknown> = {
             label: typeof node.data.label === "string" ? node.data.label : node.label ?? node.id,
             type: node.type, position: { x: node.position.x, y: node.position.y },
+            size: { width: node.dimensions?.width ?? 0, height: node.dimensions?.height ?? 0 },
+            parent: node.parentNode ?? null,
             ports: node.data.handles ?? [], outputs: node.data.outputs ?? {}, data: node.data,
           };
           let projected: unknown;

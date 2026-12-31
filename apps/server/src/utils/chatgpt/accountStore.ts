@@ -205,6 +205,8 @@ function normalizeRow(input: AccountRowInput): ChatGptAccount {
       plan,
       planKind,
       checkedAt: input.identity.checkedAt || input.checkedAt || now,
+      profileStatus: input.identity.profileStatus,
+      profileNotice: input.identity.profileNotice,
     };
   }
   let quota = input.quota;

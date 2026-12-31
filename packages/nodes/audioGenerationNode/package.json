@@ -1,6 +1,6 @@
 {
   "name": "@super-agent-tv/node-audio-generation",
-  "version": "2.0.0",
+  "version": "2.1.0",
   "private": true,
   "type": "module",
   "scripts": {
@@ -19,6 +19,7 @@
   "devDependencies": {
     "@super-agent-tv/node-shared": "workspace:*",
     "@super-agent-tv/node-audio": "workspace:*",
+    "@super-agent-tv/node-video": "workspace:*",
     "@super-agent-tv/nodes-scaffold": "workspace:*",
     "typescript": "~6.0.3",
     "vite": "^8.2.2",

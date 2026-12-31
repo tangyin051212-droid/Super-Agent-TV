@@ -2,11 +2,15 @@ import type { GraphNode, useVueFlow } from "@vue-flow/core";
 import { fitGroupBounds, getSelectionRoots } from "./selectionNodes";
 
 export type ArrangeSelectionMode = "horizontal" | "vertical" | "grid";
+export type AlignNodesMode = "left" | "centerX" | "right" | "top" | "centerY" | "bottom" | "distributeX" | "distributeY" | "row" | "column" | "grid";
 
-export function arrangeSelection(flow: ReturnType<typeof useVueFlow>, selection: GraphNode[], mode: ArrangeSelectionMode) {
+type FlowInstance = ReturnType<typeof useVueFlow>;
+type Position = { x: number; y: number };
+
+function collectLayoutItems(flow: FlowInstance, selection: GraphNode[]) {
   const nodes = flow.getNodes.value;
   const roots = getSelectionRoots(selection, nodes);
-  if (roots.length < 2) return;
+  if (!roots.length) throw new Error("没有可参与排列的节点");
   const byId = new Map(nodes.map(node => [node.id, node]));
   const affected = new Set<GraphNode>();
   const items = roots.map(node => {
@@ -34,6 +38,12 @@ export function arrangeSelection(flow: ReturnType<typeof useVueFlow>, selection:
     if (!Number.isFinite(position.x) || !Number.isFinite(position.y)) throw new Error(`节点 ${node.id} 的位置无效`);
     return { node, position, parentPosition };
   });
+  return { items, nodes, affected };
+}
+
+export function arrangeSelection(flow: FlowInstance, selection: GraphNode[], mode: ArrangeSelectionMode, spacing = 80) {
+  const { items, nodes, affected } = collectLayoutItems(flow, selection);
+  if (items.length < 2) return;
   items.sort((a, b) => mode === "horizontal"
     ? a.position.x - b.position.x || a.position.y - b.position.y
     : a.position.y - b.position.y || a.position.x - b.position.x);
@@ -50,13 +60,13 @@ export function arrangeSelection(flow: ReturnType<typeof useVueFlow>, selection:
   let x = origin.x;
   const columnPositions = columnWidths.map(width => {
     const position = x;
-    x += width + 80;
+    x += width + spacing;
     return position;
   });
   let y = origin.y;
   const rowPositions = rowHeights.map(height => {
     const position = y;
-    y += height + 80;
+    y += height + spacing;
     return position;
   });
   const positions = items.map(({ node, parentPosition }, index) => {
@@ -71,5 +81,52 @@ export function arrangeSelection(flow: ReturnType<typeof useVueFlow>, selection:
   });
   positions.forEach(({ node, position }) => { node.position = position; });
   // ACT: 整理只贴合原分组边界，不执行拖动结束时按相交关系重新归组。
+  fitGroupBounds(nodes, affected);
+}
+
+/** 精确对齐与等距分布：按当前视觉包围盒计算，保持父子归属与相对分组边界。 */
+export function alignSelection(flow: FlowInstance, selection: GraphNode[], mode: AlignNodesMode, spacing = 80) {
+  if (mode === "row" || mode === "column" || mode === "grid") {
+    arrangeSelection(flow, selection, mode === "row" ? "horizontal" : mode === "column" ? "vertical" : "grid", spacing);
+    return;
+  }
+  const { items, nodes, affected } = collectLayoutItems(flow, selection);
+  if (items.length < 2) throw new Error("对齐或等距分布至少需要 2 个不同顶层节点");
+  const left = Math.min(...items.map(item => item.position.x));
+  const right = Math.max(...items.map(item => item.position.x + item.node.dimensions.width));
+  const top = Math.min(...items.map(item => item.position.y));
+  const bottom = Math.max(...items.map(item => item.position.y + item.node.dimensions.height));
+
+  if (mode === "distributeX" || mode === "distributeY") {
+    const horizontal = mode === "distributeX";
+    const sorted = [...items].sort((a, b) => horizontal
+      ? a.position.x - b.position.x || a.position.y - b.position.y
+      : a.position.y - b.position.y || a.position.x - b.position.x);
+    const span = horizontal ? right - left : bottom - top;
+    const totalSize = sorted.reduce((sum, item) => sum + (horizontal ? item.node.dimensions.width : item.node.dimensions.height), 0);
+    const gap = (span - totalSize) / (sorted.length - 1);
+    let cursor = horizontal ? left : top;
+    for (const item of sorted) {
+      const size = horizontal ? item.node.dimensions.width : item.node.dimensions.height;
+      const target = cursor - (horizontal ? item.parentPosition.x : item.parentPosition.y);
+      item.node.position = horizontal
+        ? { x: target, y: item.node.position.y }
+        : { x: item.node.position.x, y: target };
+      cursor += size + gap;
+    }
+  } else {
+    for (const item of items) {
+      const { width, height } = item.node.dimensions;
+      let x = item.position.x;
+      let y = item.position.y;
+      if (mode === "left") x = left;
+      else if (mode === "centerX") x = (left + right - width) / 2;
+      else if (mode === "right") x = right - width;
+      else if (mode === "top") y = top;
+      else if (mode === "centerY") y = (top + bottom - height) / 2;
+      else if (mode === "bottom") y = bottom - height;
+      item.node.position = { x: x - item.parentPosition.x, y: y - item.parentPosition.y } as Position;
+    }
+  }
   fitGroupBounds(nodes, affected);
 }

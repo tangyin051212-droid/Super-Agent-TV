@@ -10,10 +10,12 @@ export interface NodeToolDefinition<Schema extends z.ZodType = z.ZodType> {
   name: string;
   description: string;
   parameters: Schema;
+  /** 单次执行超时毫秒数，默认 120000；音频分离/字幕转写等长任务可显式调大。 */
+  timeoutMs?: number;
   execute(args: z.output<Schema>, context: { signal?: AbortSignal }): unknown | Promise<unknown>;
 }
 
-type RegisteredNodeTool = NodeToolInfo & Pick<NodeToolDefinition, "execute">;
+type RegisteredNodeTool = NodeToolInfo & Pick<NodeToolDefinition, "execute" | "timeoutMs">;
 type NodeToolsIndex = { nodes: Map<string, Map<string, RegisteredNodeTool>>; version: number };
 
 // 共享 Vue Flow 实例上的注册表供各 UMD 访问，不进入画布 JSON。
@@ -92,6 +94,7 @@ export const nodeTools = {
     const entry: RegisteredNodeTool = {
       nodeId, name, description: definition.description.trim(),
       parameters,
+      timeoutMs: definition.timeoutMs,
       async execute(args, context) {
         const parsed = await definition.parameters.safeParseAsync(args);
         if (!parsed.success) {
@@ -130,12 +133,12 @@ export function useNodeToolsContext(flow = useVueFlow()) {
     get version() { return index.version; },
     list,
     async call({ nodeId, name, args }, signal) {
-      const timeout = AbortSignal.timeout(120000);
-      const callSignal = signal ? AbortSignal.any([signal, timeout]) : timeout;
-      callSignal.throwIfAborted();
       const key = `${nodeId}:${name}`;
       const entry = registry.get(key);
       if (!entry) throw new Error(`节点未注册函数 ${name}，请先通过 getNodeTools 查询可用节点函数`);
+      const timeout = AbortSignal.timeout(entry.timeoutMs ?? 120000);
+      const callSignal = signal ? AbortSignal.any([signal, timeout]) : timeout;
+      callSignal.throwIfAborted();
       if (!flow.findNode(nodeId)) throw new Error("节点函数已卸载或不属于本轮画布");
       let cancel: () => void = () => {};
       try {

@@ -142,8 +142,9 @@ export function callControl(connectionId: string, name: string, args: Record<str
       catch (error) { finish({ error: error instanceof Error ? error.message : "发送取消命令失败" }); return; }
       finish({ error: "控制命令已取消或超时" });
     };
-    // ACT: A2A/MCP 的转写与 Agent 共用浏览器 ASR 超时，避免长音频在两分钟时被截断。
-    const timer = name === "transcribeAudio" ? undefined : setTimeout(abort, name === "developPlugin" ? 360000 : 120000);
+    // ACT: 批量节点函数与本地音频/语音长任务最长允许 10 分钟；转写按音频时长运行。
+    const timeoutMs = name === "transcribeAudio" ? undefined : name === "nodeTools" || name === "batchNodeTools" ? 600000 : name === "developPlugin" ? 360000 : 120000;
+    const timer = timeoutMs === undefined ? undefined : setTimeout(abort, timeoutMs);
     connection.pending.set(callId, { parallel, finish });
     signal.addEventListener("abort", abort, { once: true });
     try { connection.response.write(`data: ${JSON.stringify({ type: "call", callId, name, args, directory, canvasId })}\n\n`); }

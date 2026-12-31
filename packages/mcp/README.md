@@ -85,7 +85,7 @@ Node.js 需要 20 或更新版本，也支持 Bun。源码开发可使用 `bun p
 
 ## Skill
 
-`skills/superAgentTv/SKILL.md` 面向外部 Agent，随包打包到 `build/mcp/skills/superAgentTv/SKILL.md`，也可以从 **设置 → MCP** 导出，或直接使用 **一键安装提示词** 让 Claude Code / Codex 自动完成 MCP 配置、Skill 安装与连通性校验。手动安装时将正文放入客户端的 `superagenttv/SKILL.md`，不要同时保留多个可激活的版本。
+- `packages/skills/canvas/SKILL.md`（`version: "2.6.0"`）面向外部与内置 Agent 的画布操作指南；外部 MCP 手册为 `packages/mcp/skills/superAgentTv/SKILL.md`（`version: "3.2.0"`），随包打包到 `build/mcp/skills/superAgentTv/SKILL.md`，也可以从 **设置 → MCP** 导出，或直接使用 **一键安装提示词** 自动完成 MCP 配置、Skill 安装与连通性校验。手动安装时将正文放入客户端的 `superagenttv/SKILL.md`，不要同时保留多个可激活的版本。
 
 Skill 介绍 Super-Agent-TV 的实时画布、全量内置节点（图片/视频/统一语音与本地 TTS/自由画布/老照片修复/SeedVR2 放大/3D 白模预演）、多渠道模型（豆包/Dola、Muse、ComfyUI、本地模型与云端 API）、规范资产目录（`资产/<画布名>/...`）及 `appOperation` 的操作顺序。连接 MCP 不会自动安装 Skill；不安装 Skill 也能根据工具说明调用。
 
@@ -115,9 +115,11 @@ URI 结构为 `super-agent-tv://skills/<技能名称编码>/<技能内文件路�
 
 `runAgent` 的 `target.canvasId` 指定本轮初始画布；内置 Agent 可在后续画布工具的 `args.canvasId` 中选择其他画布，界面无需跟随。`getAppState` 中的 `canvasIds` 列出页面已加载的画布，包含后台画布；这些画布同样禁止通过原始文件写入或移动覆盖。
 
-画布工具与内置 Agent 共用已有实现。`getCanvas` 默认返回概览，按需附带分页的画布列表或节点类型；`findCanvasNodes` 筛选定位节点，`getCanvasNodes` 按 ID 和字段读取详情，`getCanvasEdges` 分页查询局部连接，`getNodeTools` 查询目标节点完整函数 schema，再通过 `nodeTools` 调用。每次读取限制为 64 KiB，使用 `hasMore/nextCursor` 续读，空结果也可能仍需扫描；大节点字段可通过 `path` 和 `textOffset/textLimit` 或 `valueOffset/valueLimit` 分段读取。全图任务按批推进并保留摘要和游标，不注入全量节点函数。插件禁用、目标不匹配、连接断开时返回明确错误。
+画布工具与内置 Agent 共用已有实现。`getCanvas` 默认返回概览，按需附带分页的画布列表或节点类型；`findCanvasNodes` 筛选定位节点，`getCanvasNodes` 按 ID 和字段（含 `size`、`parent`）读取详情，`getCanvasEdges` 分页查询局部连接，`getNodeTools` 查询目标节点完整函数 schema，再通过 `nodeTools` 或 `batchNodeTools` 调用。每次读取限制为 64 KiB，使用 `hasMore/nextCursor` 续读，空结果也可能仍需扫描；大节点字段可通过 `path` 和 `textOffset/textLimit` 或 `valueOffset/valueLimit` 分段读取。全图任务按批推进并保留摘要和游标，不注入全量节点函数。插件禁用、目标不匹配、连接断开时返回明确错误。
 
-节点/连线查询每页最多扫描 2000 项；`totalNodes/totalEdges` 是画布总量，`selectedOnly` 为现场筛选。名称匹配全文，结果名称预览最多 512 字符。详情和函数查询的节点 ID 不能重复；正偏移要求 `path`，路径最多 64 层、2048 JSON UTF-8 字节，`pathDepthLimit` 表示达到深度限制。整理、适配视口和删除回执中的 ID 最多 100 项，并附实际计数及截断标志；不能因回执缩略重复执行。`nodeTools` 的业务返回值不受五个读取工具的 64 KiB 上限约束。
+批量与并发：`batchNodeTools` 每批 1–64 项，支持 `concurrency`（1–16，默认 1）跨不同 `nodeId` 并行、同一 `nodeId` 保持输入顺序串行；`stopOnError:false` 返回逐项 `result`/`error` 与 `succeededCount/failedCount`，`stopOnError:true`（默认）停止派发并在错误 JSON 摘要中附带已完成项，恢复时先核对再补缺、不重放整批。外层画布精细控制提供 `moveNodes`、`resizeNodes`、`alignNodes`、`arrangeCanvas`、`groupNodes`/`ungroupNodes`、`duplicateNodes`、`setCanvasViewport`（支持精确 `x/y/zoom` 或 `fit`）、`updateEdges`。
+
+节点/连线查询每页最多扫描 2000 项；`totalNodes/totalEdges` 是画布总量，`selectedOnly` 为现场筛选。名称匹配全文，结果名称预览最多 512 字符。详情和函数查询的节点 ID 不能重复；正偏移要求 `path`，路径最多 64 层、2048 JSON UTF-8 字节，`pathDepthLimit` 表示达到深度限制。整理、适配视口和删除回执中的 ID 最多 100 项，并附实际计数及截断标志；不能因回执缩略重复执行。`nodeTools`/`batchNodeTools` 的控制链路与画布队列超时为 10 分钟（普通画布命令 2 分钟），单个节点函数默认超时 120 秒（声明更长超时的工具如 `processAudio` 为 10 分钟）。
 
 | 能力 | 调用方式 |
 | --- | --- |
@@ -138,6 +140,19 @@ URI 结构为 `super-agent-tv://skills/<技能名称编码>/<技能内文件路�
 自由画布使用已有 `getNodeTools`、`nodeTools` 和 `batchNodeTools`，不在 MCP 顶层重复注册编辑器。内置 Agent 与外部客户端使用同一节点实例、相同权限和工作区保存队列。初次接入时读取 `super-agent-tv://operator/SKILL.md`，已启用的画布技能另有 `references/freeCanvas.md`；优先用 `resources/list` 中的地址。
 
 操作顺序：`node:getCanvasState` → `node:editCanvas`（expectedRevision + operations）→ 回读 → `node:exportCanvas` 本地导出或 `node:getConfig` → `node:setConfig` → 获准后 `node:generateImage`。`node:setCanvasView` 切换工具、视角和结果；`node:canvasHistory` 按批次撤销/重做；`node:stopCanvasGeneration` 指定 runId。详细参数见 [操作手册](skills/superAgentTv/SKILL.md#自由画布精细控制)。
+
+## 统一音频节点、音乐生成与音频后期
+
+新建音频、配音、语音克隆或音乐生成统一使用 `remote-audioGenerationNode`（旧 `remote-audioNode`/`remote-voiceGenerationNode` 仅兼容历史画布）。节点函数：
+
+| 函数 | 用途 |
+| --- | --- |
+| `node:getConfig` / `node:setConfig` | 查询/修改 `voiceMode`（`cloud`/`design`/`clone`/`convert`）、模型与 `language/sampleRate/format/other`、`text/instruction/voiceId/refText/reference/source`；`other` 按模型 `rules` 校验字段、选项与数值范围；模型须与当前参考兼容，不静默换模型 |
+| `node:setPrompt` / `node:setAudio` | 写提示词（本地语音模式同步写 `text`）/ 挂载工作区已有音频路径 |
+| `node:generateAudio` | 按当前模式后台非阻塞启动并立即返回 `generating`（含本地 Breeze-TTS-2 语音模式，不再同步阻塞或受 120 秒误杀） |
+| `node:generateMusic` | 音乐生成专用入口：支持豆包 SeedMusic（`doubao`/`doubao-music`，纯文本、扣豆包点数）与 Gemini Lyria（`geminiWeb`/`gemini-web-music`，`other` 参数 `duration` short/full、`vocals` auto/instrumental/vocal、`genre`，可带图片/视频上下文，固定 `mp3`） |
+| `node:processAudio` | 本地音频后期（FFmpeg / 本地 ONNX，独立输出目录不覆盖原文件，`applyToOutput` 可选设为节点输出）：`audioClip`/`audioSplit`/`audioSpeed`/`audioMerge`/`audioFade`/`duckMusic`/`separateVocals`/`transcribe`/`audioDenoise`/`denoiseSpeech`/`audioPitch` 等 23 种 `action`，超时上限 10 分钟 |
+| `node:getGenerationStatus` / `node:cancelGeneration` | 统一查询/取消云端生成、本地语音合成（`activeTaskKind:"voice"`）和音频后期任务（`activeTaskKind:"audioTool"`） |
 
 ## 报价和原任务复查
 

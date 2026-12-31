@@ -5,6 +5,9 @@
   "type": "module",
   "exports": {
     "./vocalChunks": "./src/vocalChunks.ts",
+    "./audioEffects": "./src/audioEffects.ts",
+    "./audioProcessing": "./src/audioProcessing.ts",
+    "./audioSeparation": "./src/audioSeparation.ts",
     "./audioPlayer": "./src/components/audioPlayer.vue",
     "./audioActions": "./src/components/audioActions.vue"
   },

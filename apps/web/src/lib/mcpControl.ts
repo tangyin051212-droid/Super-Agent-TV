@@ -94,8 +94,9 @@ export function useMcpControl() {
         const controller = new AbortController();
         calls.set(request.callId, controller);
         connectionCalls.set(request.callId, controller);
-        // ACT: 长音频转写由 ASR 检测停滞与收尾超时，连接关闭和主动取消仍立即中止。
-        const callSignal = AbortSignal.any([signal, controller.signal, ...(request.name === "transcribeAudio" ? [] : [AbortSignal.timeout(request.name === "developPlugin" ? 360000 : 120000)])]);
+        // ACT: 长音频转写由 ASR 检测停滞与收尾超时；节点批量/音频长任务允许 10 分钟，避免 2 分钟误杀。
+        const timeoutMs = request.name === "transcribeAudio" ? undefined : request.name === "nodeTools" || request.name === "batchNodeTools" ? 600000 : request.name === "developPlugin" ? 360000 : 120000;
+        const callSignal = AbortSignal.any([signal, controller.signal, ...(timeoutMs === undefined ? [] : [AbortSignal.timeout(timeoutMs)])]);
         let result: unknown;
         let error: string | undefined;
         try {

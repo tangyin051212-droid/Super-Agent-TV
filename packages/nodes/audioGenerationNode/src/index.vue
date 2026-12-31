@@ -129,6 +129,13 @@ import { computed, nextTick, onMounted, onScopeDispose, ref, shallowRef, watch }
 import { ElButton, ElCard, ElInput, ElMessage, ElOption, ElOptionGroup, ElSegmented, ElSelect } from "element-plus";
 import { IconArrowUp, IconGauge, IconMusicBolt, IconPlayerStop, IconScissors, IconTransfer, IconTextRecognition, IconMicrophone, IconUpload, IconWand, IconFolder } from "@tabler/icons-vue";
 import { findNodeModel, getNodeModelIdentity, getNodeModelKey, isTypeCompatible, nodeSkeleton, nodeTools, useNode, useNodeInputs, useNodeModelMemory, useNodeModelSelection, z, type NodeAudioRequest, type NodeHandle, type NodeInputValue, type NodeMediaModel } from "@super-agent-tv/nodes-scaffold/runtime";
+import { ensureWorkspaceDirectory } from "@super-agent-tv/nodes-scaffold/workspaceFiles";
+import { audioEffects, renderAudioEffect, speedTool } from "@super-agent-tv/node-audio/audioEffects";
+import { processAudio as runAudioProcess, splitAudio } from "@super-agent-tv/node-audio/audioProcessing";
+import { processSpeechTool, separateAudio, separationTool, speechTools } from "@super-agent-tv/node-audio/audioSeparation";
+import { audioSourceTools, runAudioSourceTool } from "@super-agent-tv/node-video/soundTools";
+import type { MediaToolContext, MediaToolResult } from "@super-agent-tv/node-shared/mediaTools";
+import { getPcmOptions, isPcmMimeType, pcmToWav } from "@super-agent-tv/node-shared/pcmPreview";
 import { groupNodeModels, pickDefaultModel } from "@super-agent-tv/node-shared/groupNodeModels";
 import { compatibleModels, noCompatibleModelText, type ReferenceCounts } from "@super-agent-tv/node-shared/modelCompatibility";
 import modelLabel from "@super-agent-tv/node-shared/modelLabel";
@@ -159,7 +166,7 @@ defineOptions({
     { id: "audio", type: "source", dataType: "AUDIO", label: "音频输出" },
   ] satisfies NodeHandle[],
 });
-const { id, node, nodeProps, nodeEvent, outputs, files, ai, updateNodeInternals } = useNode({ label: "语音生成", onModelsChanged: () => void refreshProviderModels() });
+const { id, node, nodeProps, nodeEvent, outputs, files, ai, model, ffmpeg: loadFfmpeg, updateNodeInternals } = useNode({ label: "语音生成", onModelsChanged: () => void refreshProviderModels() });
 type PromptModel = NonNullable<InstanceType<typeof promptInput>["$props"]["modelValue"]>;
 const data = computed(() => node.data as {
   prompt: string; promptModel: PromptModel; model: string; language: string; sampleRate: number; format: string; other: Record<string, unknown>;
@@ -189,7 +196,12 @@ const voiceModeOptions = [
 const voiceMode = computed({ get: () => data.value.voiceMode ?? "cloud", set: value => { data.value.voiceMode = value as VoiceMode; } });
 const isVoiceMode = computed(() => voiceMode.value !== "cloud");
 const voiceGenerating = ref(false);
-const audioGenerating = computed(() => generating.value || voiceGenerating.value);
+const voiceStatus = ref<"idle" | "succeeded" | "failed">("idle");
+const voiceError = ref("");
+const audioToolRunning = ref(false);
+const audioToolProgress = ref<{ text: string; percent?: number }>();
+let audioToolController: AbortController | undefined;
+const audioGenerating = computed(() => generating.value || voiceGenerating.value || audioToolRunning.value);
 // 语音模式（本地 Breeze-TTS-2）所需状态：音色库、参考/原始音频、生成进度。
 type Voice = { id: string; description?: string; ref_text?: string; saved?: boolean; seconds?: number };
 const voices = ref<Voice[]>([]);
@@ -453,19 +465,24 @@ function stopGeneration() {
   else void generationState.cancel().catch(error => showNodeError(error, "停止生成失败"));
 }
 
-async function generateVoice(throwOnError = false) {
-  if (busy.value || disposed) {
-    if (throwOnError) throw new Error("音频正在处理或节点已关闭，请稍后重试");
-    return;
-  }
+function assertVoiceReady() {
+  if (busy.value || disposed) throw new Error("音频正在处理或节点已关闭，请稍后重试");
   if (!canGenerateVoice.value) {
-    if (throwOnError) {
-      if (voiceMode.value === "design") throw new Error("请先填写待朗读文本或连接文本节点");
-      if (voiceMode.value === "clone") throw new Error("请填写待朗读文本，并选择已保存音色或提供参考音频与参考文本");
-      throw new Error("请先连接或上传原始音频，并选择已保存音色或提供参考音频与参考文本");
-    }
+    if (voiceMode.value === "design") throw new Error("请先填写待朗读文本或连接文本节点");
+    if (voiceMode.value === "clone") throw new Error("请填写待朗读文本，并选择已保存音色或提供参考音频与参考文本");
+    throw new Error("请先连接或上传原始音频，并选择已保存音色或提供参考音频与参考文本");
+  }
+}
+
+async function generateVoice(throwOnError = false) {
+  try {
+    assertVoiceReady();
+  } catch (error) {
+    if (throwOnError) throw error;
     return;
   }
+  voiceStatus.value = "idle";
+  voiceError.value = "";
   voiceProgress.value = { stage: "preparing", text: "正在准备文本与参考音频…" };
   voiceGenerating.value = true;
   const request = new AbortController();
@@ -508,7 +525,16 @@ async function generateVoice(throwOnError = false) {
     await nextTick();
     voiceProgress.value = { stage: "saving", text: "正在保存并加载音频…" };
     await updateNodeInternals();
+    voiceStatus.value = "succeeded";
+    voiceError.value = "";
   } catch (error) {
+    if (request.signal.aborted) {
+      voiceStatus.value = "idle";
+      voiceError.value = "";
+    } else {
+      voiceStatus.value = "failed";
+      voiceError.value = error instanceof Error ? error.message : String(error);
+    }
     if (throwOnError) throw error;
     if (!request.signal.aborted) showNodeError(error, "语音生成失败");
   } finally {
@@ -543,6 +569,12 @@ let modelsRequest: Promise<void> | undefined;
 let modelsRefreshPending = false;
 const selectedModel = useNodeModelSelection(models, computed({ get: () => data.value.model, set: value => { data.value.model = value; } }));
 const isGeminiMusic = computed(() => selectedModel.value?.providerId === "geminiWeb" && selectedModel.value?.modelId === "gemini-web-music");
+function isMusicModel(choice?: Pick<NodeMediaModel, "providerId" | "modelId"> | null) {
+  if (!choice) return false;
+  return (choice.providerId === "doubao" && choice.modelId === "doubao-music")
+    || (choice.providerId === "geminiWeb" && choice.modelId === "gemini-web-music")
+    || /music|song/i.test(choice.modelId);
+}
 watch(isGeminiMusic, value => {
   if (value) data.value.format = "mp3";
 }, { immediate: true });
@@ -582,9 +614,25 @@ const generationInput = computed<Omit<NodeAudioRequest, "directory"> | undefined
   };
 });
 const mediaQuote = useMediaPrice(ai, "audio", () => generationInput.value, () => selectedModel.value?.supportsPrice === true);
-const generationState = useNodeGeneration(outputs, () => generationController?.abort(), { ai, models, quote: mediaQuote });
+const generationState = useNodeGeneration(outputs, () => { generationController?.abort(); audioToolController?.abort(); }, {
+  ai, models, quote: mediaQuote,
+  extraTasks: {
+    getStatus() {
+      if (voiceGenerating.value) return { running: true, kind: "voice", progress: voiceDisplayProgress.value ?? undefined };
+      if (audioToolRunning.value) return { running: true, kind: "audioTool", progress: audioToolProgress.value };
+      if (voiceStatus.value !== "idle") return { running: false, kind: "voice", status: voiceStatus.value, error: voiceError.value || undefined };
+      return undefined;
+    },
+    cancel() {
+      let cancelled = false;
+      if (voiceGenerating.value) { generationController?.abort(); cancelled = true; }
+      if (audioToolController) { audioToolController.abort(); cancelled = true; }
+      return cancelled;
+    },
+  },
+});
 const { generating, running, progress, costBlocked, cancelling } = generationState;
-const busy = computed(() => generating.value || voiceGenerating.value || uploading.value || deleting.value || transcribing.value || !!actions.value?.processing);
+const busy = computed(() => generating.value || voiceGenerating.value || audioToolRunning.value || uploading.value || deleting.value || transcribing.value || !!actions.value?.processing);
 watch(busy, value => { if (!value && modelsRefreshPending) void refreshProviderModels(); });
 const previewUrl = files.useFileUrl(outputFile, error => showNodeError(error, "音频读取失败"));
 
@@ -741,10 +789,12 @@ function getConfig() {
       voiceMode: voiceMode.value,
       providerId: selectedModel.value?.providerId ?? "",
       modelId: selectedModel.value?.modelId ?? "",
+      isMusicModel: isMusicModel(selectedModel.value),
       language: data.value.language,
       sampleRate: data.value.sampleRate,
       format: data.value.format,
       other: { ...data.value.other },
+      prompt: data.value.prompt ?? "",
       text: data.value.text ?? "",
       instruction: data.value.instruction ?? "",
       voiceId: data.value.voiceId ?? "",
@@ -754,11 +804,14 @@ function getConfig() {
     },
     voiceModes: voiceModeOptions,
     voices: voices.value,
-    models: visibleModels.value,
+    models: visibleModels.value.map(item => ({ ...item, isMusicModel: isMusicModel(item) })),
+    allModels: models.value.map(item => ({ ...item, isMusicModel: isMusicModel(item), compatibleWithCurrentReferences: visibleModels.value.some(choice => getNodeModelKey(choice) === getNodeModelKey(item)) })),
+    referenceCounts: { ...referenceCounts.value },
     languages: languageOptions,
     sampleRates: sampleRateOptions,
     formats: formatOptions,
-    inputLimits: { text: "unlimited", imageOrAudio: 1 },
+    inputLimits: { text: "unlimited", visualMax: 10, audioMax: 1, visualAndAudioExclusive: true },
+    audioToolActions: ["audioClip", "audioSplit", "audioSpeed", "audioMerge", "audioLoop", "audioReverse", "changeVolume", "removeSilence", "audioGain", "audioNormalize", "audioCompress", "audioFade", "duckMusic", "replaceDialogue", "audioDenoise", "audioFilter", "separateVocals", "denoiseSpeech", "tightenSpeech", "transcribe", "audioEqualize", "audioPitch", "audioReverb"],
   };
 }
 
@@ -793,7 +846,7 @@ nodeTools.register({
 
 nodeTools.register({
   name: "getConfig",
-  description: "读取此统一语音节点的模式（cloud 云端音频 / design 音色设计 / clone 声音克隆 / convert 声音替换）、云端音频模型与配置、本地 TTS 文本/音色描述/已保存音色列表 voices、语种、采样率、格式与输入数量限制，不含密钥",
+  description: "读取统一音频/语音/音乐节点的配置与可用能力：voiceMode（cloud 云端音频与音乐 / design 音色设计 / clone 声音克隆 / convert 声音替换）、当前 providerId/modelId/isMusicModel/language/sampleRate/format/other/prompt/voiceId 等；models 为当前参考条件下兼容的模型（含 rules 自定义参数定义与 isMusicModel 标记），allModels 为全部音频模型及兼容标记，referenceCounts 为当前已连接参考计数，voices 为本地已保存音色",
   parameters: z.strictObject({}),
   async execute(_args, { signal }) {
     signal?.throwIfAborted();
@@ -804,7 +857,7 @@ nodeTools.register({
 });
 nodeTools.register({
   name: "setConfig",
-  description: "修改此统一语音节点的模式 voiceMode（cloud/design/clone/convert）、云端模型与音频参数（providerId/modelId/language/sampleRate/format/other）或本地 Breeze-TTS-2 参数（text/instruction/voiceId/refText/reference/source）；先用 getConfig 查询模型与音色，不启动生成",
+  description: "修改统一音频/语音/音乐节点配置（不触发生成）：voiceMode 切模式；cloud 模式下 providerId+modelId 成对选模型（须与当前参考兼容，否则明确报错不静默换模型）、language/sampleRate/format 与 other（按模型 rules 校验字段、选项与数值范围）；本地模式用 text/instruction/voiceId/refText/reference/source。音乐模型选 doubao-music（SeedMusic，纯文本）或 gemini-web-music（Lyria，other 支持 duration/vocals/genre，自动 format=mp3）",
   parameters: z.strictObject({
     voiceMode: z.enum(["cloud", "design", "clone", "convert"]).optional(),
     providerId: z.string().min(1).optional(),
@@ -826,24 +879,32 @@ nodeTools.register({
     await Promise.all([loadModels(), loadVoices()]);
     signal?.throwIfAborted();
     if (busy.value || disposed) throw new Error("音频正在处理或节点已关闭，请稍后修改配置");
-    const nextMode = args.voiceMode ?? voiceMode.value;
     const updatingCloud = args.modelId !== undefined || args.language !== undefined || args.sampleRate !== undefined || args.format !== undefined || args.other !== undefined;
+    if (updatingCloud && args.voiceMode !== undefined && args.voiceMode !== "cloud") {
+      throw new Error("voiceMode 非 cloud 时不能同时修改云端模型或音频格式参数，请改用本地语音参数或传 voiceMode:'cloud'");
+    }
+    const nextMode = updatingCloud && args.voiceMode === undefined ? "cloud" : (args.voiceMode ?? voiceMode.value);
     if (updatingCloud) {
       const choice = args.modelId === undefined ? selectedModel.value : findNodeModel(models.value, { providerId: args.providerId ?? "", modelId: args.modelId });
       if (!choice) throw new Error("请选择 getConfig 返回的有效音频模型");
-      if (args.language !== undefined && !languageOptions.some(item => item.value === args.language)) throw new Error("请选择 getConfig 返回的有效语种");
-      if (args.sampleRate !== undefined && !sampleRateOptions.includes(args.sampleRate)) throw new Error("请选择 getConfig 返回的有效采样率");
-      if (args.format !== undefined && !formatOptions.includes(args.format)) throw new Error("请选择 getConfig 返回的有效输出格式");
+      if (!visibleModels.value.some(item => getNodeModelKey(item) === getNodeModelKey(choice))) {
+        throw new Error(`模型「${choice.label}」不支持当前参考组合（图片 ${referenceCounts.value.image}、视频 ${referenceCounts.value.video}、音频 ${referenceCounts.value.audio}），请从 getConfig.models 兼容列表中选择或先断开不兼容参考，不会自动替换为其他模型`);
+      }
+      if (args.language !== undefined && !languageOptions.some(item => item.value === args.language)) throw new Error("请选择 getConfig 返回的有效语种（zh-CN 或 en）");
+      if (args.sampleRate !== undefined && !sampleRateOptions.includes(args.sampleRate)) throw new Error("请选择 getConfig 返回的有效采样率（8000/16000/24000/48000）");
+      if (args.format !== undefined && !formatOptions.includes(args.format)) throw new Error("请选择 getConfig 返回的有效输出格式（wav/mp3/pcm/ogg_opus）");
+      const geminiMusic = choice.providerId === "geminiWeb" && choice.modelId === "gemini-web-music";
+      if (geminiMusic && args.format !== undefined && args.format !== "mp3") throw new Error("Gemini Music（Lyria）仅支持 mp3 输出格式");
       const other = getModelFormValues(choice, choice === selectedModel.value ? data.value.other : {}, args.other);
       data.value.model = getNodeModelKey(choice);
       if (args.language !== undefined) data.value.language = args.language;
       if (args.sampleRate !== undefined) data.value.sampleRate = args.sampleRate;
-      if (args.format !== undefined) data.value.format = args.format;
+      data.value.format = geminiMusic ? "mp3" : (args.format ?? data.value.format);
       data.value.other = other;
     }
     if (args.reference) await validateWorkspaceAudio(args.reference.path, signal);
     if (args.source) await validateWorkspaceAudio(args.source.path, signal);
-    if (args.voiceMode !== undefined) data.value.voiceMode = nextMode;
+    data.value.voiceMode = nextMode;
     if (args.text !== undefined) data.value.text = args.text;
     if (args.instruction !== undefined) data.value.instruction = args.instruction;
     if (args.voiceId !== undefined) data.value.voiceId = args.voiceId;
@@ -867,15 +928,269 @@ nodeTools.register({
 });
 nodeTools.register({
   name: "generateAudio",
-  description: "按当前 voiceMode 启动音频生成：cloud 模式启动云端后台生成并立即返回已开始（用 getGenerationStatus 查询、cancelGeneration 停止）；design/clone/convert 模式调用本地 Breeze-TTS-2 合成并返回输出音频",
+  description: "按当前 voiceMode 后台非阻塞启动音频/音乐/语音生成并立即返回 {status:'generating', voiceMode}（cloud 云端音频/音乐与 design/clone/convert 本地 Breeze-TTS-2 均不阻塞等待）；启动后用 node:getGenerationStatus 查询 status/progress/outputs/error，用 node:cancelGeneration 停止。仅可在用户已授权生成后调用",
   parameters: z.strictObject({}),
   async execute(_args, { signal }) {
     signal?.throwIfAborted();
     if (isVoiceMode.value) {
-      await generateVoice(true);
-      return { status: "succeeded", voiceMode: voiceMode.value, output: outputs.value.audio ?? null };
+      assertVoiceReady();
+      void generateVoice(false);
+      return { status: "generating", voiceMode: voiceMode.value };
     }
     return startGeneration();
+  },
+});
+
+nodeTools.register({
+  name: "generateMusic",
+  description: "音乐生成专用入口（自动切到 cloud 模式、写入音乐提示词、配置音乐模型与参数并后台启动，立即返回 status:'generating'）：默认自动选择当前参考兼容的音乐模型（豆包 doubao-music SeedMusic 或 Gemini gemini-web-music Lyria），也可成对指定 providerId/modelId。SeedMusic 仅纯文本扣豆包点数（曲风/情绪/男女声写进 prompt，不支持 duration/vocals/genre 独立参数）；Gemini Music 支持 duration(short 约1分钟/full 约2-3分钟)、vocals(auto/instrumental/vocal)、genre 与图片/视频参考，固定 mp3。用 getGenerationStatus 核对结果；须先获用户授权",
+  parameters: z.strictObject({
+    prompt: z.string().trim().min(1).max(4000).describe("音乐描述：曲风、情绪、乐器、节奏、人声性别/有无歌词与主题等；SeedMusic 主题字段会截取前约 380 字符，建议精炼核心风格"),
+    providerId: z.string().min(1).optional(),
+    modelId: z.string().min(1).optional(),
+    duration: z.enum(["short", "full"]).optional().describe("仅支持该 rules 的音乐模型（如 Gemini Music）：short 约 1 分钟（默认），full 约 2–3 分钟"),
+    vocals: z.enum(["auto", "instrumental", "vocal"]).optional().describe("仅 Gemini Music 等支持 vocals 的音乐模型：auto 自动、instrumental 纯音乐无人声、vocal 包含人声"),
+    genre: z.string().max(160).optional().describe("仅支持 genre 的音乐模型（如 Gemini Music）：曲风流派，如 lo-fi、电影配乐、爵士、国风"),
+  }).refine(args => (args.providerId === undefined) === (args.modelId === undefined), "providerId 与 modelId 必须同时提供"),
+  async execute(args, { signal }) {
+    signal?.throwIfAborted();
+    if (busy.value || disposed) throw new Error("音频正在处理或节点已关闭，请稍后重试");
+    await loadModels();
+    signal?.throwIfAborted();
+    if (busy.value || disposed) throw new Error("音频正在处理或节点已关闭，请稍后重试");
+    let choice: NodeMediaModel | undefined;
+    if (args.modelId !== undefined) {
+      choice = findNodeModel(models.value, { providerId: args.providerId ?? "", modelId: args.modelId });
+      if (!choice) throw new Error(`未找到音频模型 ${args.providerId}/${args.modelId}，请先查询 getConfig 或 listMediaModels`);
+      if (!isMusicModel(choice)) throw new Error(`模型「${choice.label}」不是音乐模型；音乐生成请用 doubao 的 doubao-music（SeedMusic）或 geminiWeb 的 gemini-web-music（Gemini Lyria）`);
+    } else {
+      const compatibleMusic = compatibleModels(models.value.filter(item => isMusicModel(item)), referenceCounts.value, "audio");
+      choice = (selectedModel.value && compatibleMusic.some(item => getNodeModelKey(item) === getNodeModelKey(selectedModel.value!)) ? selectedModel.value : undefined) ?? compatibleMusic[0];
+      if (!choice) throw new Error("当前参考条件下没有可用音乐模型（SeedMusic 仅纯文本；Gemini Music 支持文本、最多 10 张图或 1 段视频），请检查音频模型配置或参考连线");
+    }
+    if (!visibleModels.value.some(item => getNodeModelKey(item) === getNodeModelKey(choice!))) {
+      throw new Error(`音乐模型「${choice.label}」不兼容当前已连接参考（图片 ${referenceCounts.value.image}、视频 ${referenceCounts.value.video}、音频 ${referenceCounts.value.audio}）：SeedMusic 仅纯文本无参考，Gemini Music 支持文本/图片/视频参考而不支持音频参考；请先断开不兼容参考`);
+    }
+    const ruleFields = new Set<string>();
+    const collectRuleFields = (rules: unknown) => {
+      if (!Array.isArray(rules)) return;
+      for (const rule of rules as { field?: unknown; children?: unknown; control?: { rule?: unknown }[] }[]) {
+        if (!rule || typeof rule !== "object") continue;
+        if (typeof rule.field === "string") ruleFields.add(rule.field);
+        collectRuleFields(rule.children);
+        if (Array.isArray(rule.control)) for (const item of rule.control) collectRuleFields(item?.rule ? [item.rule] : []);
+      }
+    };
+    collectRuleFields(choice.rules ?? []);
+    const musicOther: Record<string, unknown> = {};
+    for (const key of ["duration", "vocals", "genre"] as const) {
+      if (args[key] === undefined) continue;
+      if (!ruleFields.has(key)) throw new Error(`音乐模型「${choice.label}」不支持独立参数 ${key}；SeedMusic 请直接把这些要求写进 prompt（如“女声抒情、悲伤安静、钢琴弦乐”），或改用 gemini-web-music`);
+      musicOther[key] = args[key];
+    }
+    data.value.voiceMode = "cloud";
+    data.value.model = getNodeModelKey(choice);
+    data.value.prompt = args.prompt;
+    data.value.promptModel = args.prompt.split("\n").map(text => [{ type: "Write", text }]);
+    data.value.other = getModelFormValues(choice, {}, musicOther);
+    if (choice.providerId === "geminiWeb" && choice.modelId === "gemini-web-music") data.value.format = "mp3";
+    const started = await startGeneration();
+    return { ...started, voiceMode: "cloud", providerId: choice.providerId, modelId: choice.modelId, isMusicModel: true };
+  },
+});
+
+const audioToolPathSchema = z.string().min(1).max(4096).refine(value => !/[:\\\x00-\x1f]/.test(value) && value.split("/").every(part => part && part !== "." && part !== ".."), "请使用正斜杠分隔的工作区相对路径（不含盘符、反斜杠或 ..）");
+const pcmToolSchema = z.strictObject({
+  sampleRate: z.number().int().min(1).max(384000),
+  channels: z.number().int().min(1).max(32),
+  format: z.enum(["u8", "s16le", "s24le", "s32le", "f32le", "s16be", "s24be", "s32be", "f32be"]),
+});
+const audioToolCommon = {
+  source: audioToolPathSchema.optional().describe("输入音频的工作区相对路径；省略时使用本节点当前音频输出"),
+  applyToOutput: z.boolean().default(false).describe("true 时将首个音频结果设为当前节点输出（不删除原文件）；默认 false 只返回结果路径、不改动节点当前输出"),
+  pcm: pcmToolSchema.optional().describe("仅裸 PCM 输入需要：采样率、声道数与采样格式；普通 wav/mp3 不需要"),
+};
+const attachmentList = (description: string, min = 1, max = 63) => z.array(audioToolPathSchema).min(min).max(max).describe(description);
+
+// 对外暴露标准 object JSON Schema（nodeTools 要求顶层 type 为 object），内部再用判别联合严格校验各 action 必填项与默认值。
+const processAudioParameters = z.strictObject({
+  action: z.enum(["audioClip", "audioSplit", "audioSpeed", "audioMerge", "audioLoop", "audioReverse", "changeVolume", "removeSilence", "audioGain", "audioNormalize", "audioCompress", "audioFade", "duckMusic", "replaceDialogue", "audioDenoise", "audioFilter", "separateVocals", "denoiseSpeech", "tightenSpeech", "transcribe", "audioEqualize", "audioPitch", "audioReverb"])
+    .describe("处理动作：audioClip(segments)剪辑 | audioSplit(cuts)拆分多段 | audioSpeed(speed)变速 | audioMerge(attachments)拼接后续音频 | audioLoop(count)循环 | audioReverse倒放 | changeVolume(volume)百分比音量 | removeSilence(db,seconds)去静音 | audioGain(gain)增益dB | audioNormalize(loudness,peak)响度统一 | audioCompress(threshold,ratio)压缩 | audioFade(fadeIn,fadeOut)淡入淡出 | duckMusic(attachments=[BGM路径],bed,threshold,release)人声压低配乐 | replaceDialogue(attachments=[补录路径],start,end)替换对白 | audioDenoise(reduction)降噪 | audioFilter(low,high)滤波 | separateVocals分离人声伴奏 | denoiseSpeech AI人声降噪 | tightenSpeech(pauseMs)缩短停顿 | transcribe(language)转SRT字幕 | audioEqualize(bass,mid,treble)均衡 | audioPitch(pitch)变调 | audioReverb(room,wet)混响"),
+  ...audioToolCommon,
+  segments: z.array(z.strictObject({ start: z.number().min(0), end: z.number().positive() })).min(1).max(64).optional().describe("audioClip 必填：保留片段列表 {start,end}（秒，0≤start<end≤时长）"),
+  cuts: z.array(z.number().positive()).min(1).max(63).optional().describe("audioSplit 必填：递增切点秒数（1–63 个）"),
+  speed: z.number().min(0.1).max(4).optional().describe("audioSpeed 用：速度倍率 0.1–4，默认 1.25"),
+  attachments: z.array(audioToolPathSchema).min(1).max(63).optional().describe("audioMerge 必填（1–63 个后续音频路径）；duckMusic 填 1 个背景音乐路径；replaceDialogue 填 1 个补录音频路径"),
+  count: z.number().int().min(2).max(20).optional().describe("audioLoop 用：总播放次数 2–20，默认 2"),
+  volume: z.number().int().min(0).max(500).optional().describe("changeVolume 用：音量百分比 0–500，默认 120"),
+  db: z.number().int().min(-90).max(-5).optional().describe("removeSilence 用：静音阈值 dB，默认 -36"),
+  seconds: z.number().min(0.05).max(60).optional().describe("removeSilence 用：最短静音秒数，默认 0.5"),
+  gain: z.number().min(-36).max(18).optional().describe("audioGain 用：增益 dB（-36 至 18），默认 3"),
+  loudness: z.number().min(-30).max(-9).optional().describe("audioNormalize 用：目标响度 LUFS，默认 -16"),
+  peak: z.number().min(-6).max(0).optional().describe("audioNormalize 用：真峰值上限 dBTP，默认 -1.5"),
+  threshold: z.number().min(-48).max(-3).optional().describe("audioCompress 用：压缩阈值 dB（整数，默认 -18）；duckMusic 用：人声触发阈值 dB（整数 -48 至 -6，默认 -25）"),
+  ratio: z.number().min(1).max(12).optional().describe("audioCompress 用：压缩比 1–12，默认 3"),
+  fadeIn: z.number().min(0).max(15).optional().describe("audioFade 用：淡入秒数，默认 0.2"),
+  fadeOut: z.number().min(0).max(15).optional().describe("audioFade 用：淡出秒数（与淡入之和不超过音频时长），默认 0.5"),
+  bed: z.number().int().min(-36).max(0).optional().describe("duckMusic 用：背景音乐基准音量 dB，默认 -10"),
+  release: z.number().min(100).max(2000).optional().describe("duckMusic 用：停顿后恢复毫秒，默认 500"),
+  start: z.number().min(0).max(86400).optional().describe("replaceDialogue 用：替换起点秒，默认 0"),
+  end: z.number().positive().max(86400).optional().describe("replaceDialogue 用：替换终点秒，默认 1"),
+  reduction: z.number().int().min(1).max(40).optional().describe("audioDenoise 用：降噪强度 dB，默认 12"),
+  low: z.number().min(20).max(1000).optional().describe("audioFilter 用：高通频率 Hz，默认 120"),
+  high: z.number().min(1500).max(20000).optional().describe("audioFilter 用：低通频率 Hz，默认 6500"),
+  pauseMs: z.number().int().min(200).max(2500).optional().describe("tightenSpeech 用：停顿阈值毫秒（常用 300/600/1200），默认 600"),
+  language: z.enum(["auto", "zh", "en", "ja", "ko"]).optional().describe("transcribe 用：对白语言 auto/zh/en/ja/ko，默认 auto"),
+  bass: z.number().min(-12).max(12).optional().describe("audioEqualize 用：低音 dB，默认 0"),
+  mid: z.number().min(-12).max(12).optional().describe("audioEqualize 用：中音 dB，默认 2"),
+  treble: z.number().min(-12).max(12).optional().describe("audioEqualize 用：高音 dB，默认 0"),
+  pitch: z.number().int().min(-12).max(12).optional().describe("audioPitch 用：音高变化半音 -12 至 12，默认 2"),
+  room: z.number().int().min(10).max(100).optional().describe("audioReverb 用：房间延时毫秒，默认 35"),
+  wet: z.number().int().min(0).max(70).optional().describe("audioReverb 用：混响量百分比 0–70，默认 25"),
+});
+
+const processAudioActionSchema = z.discriminatedUnion("action", [
+    z.strictObject({ action: z.literal("audioClip"), ...audioToolCommon, segments: z.array(z.strictObject({ start: z.number().min(0), end: z.number().positive() })).min(1).max(64).describe("要保留的片段列表（秒，满足 0≤start<end≤时长），按顺序拼接输出 mp3") }),
+    z.strictObject({ action: z.literal("audioSplit"), ...audioToolCommon, cuts: z.array(z.number().positive()).min(1).max(63).describe("递增切点秒数，按音频时长切分为 N+1 个 WAV 片段并逐个返回") }),
+    z.strictObject({ action: z.literal("audioSpeed"), ...audioToolCommon, speed: z.number().min(0.1).max(4).default(1.25).describe("播放速度倍率 0.1–4（不变调）") }),
+    z.strictObject({ action: z.literal("audioMerge"), ...audioToolCommon, attachments: attachmentList("要接在源音频后面的工作区音频路径（按数组顺序拼接，源音频排第一）") }),
+    z.strictObject({ action: z.literal("audioLoop"), ...audioToolCommon, count: z.number().int().min(2).max(20).default(2).describe("总播放次数 2–20") }),
+    z.strictObject({ action: z.literal("audioReverse"), ...audioToolCommon }),
+    z.strictObject({ action: z.literal("changeVolume"), ...audioToolCommon, volume: z.number().int().min(0).max(500).default(120).describe("音量百分比 0–500（0 为静音，100 为原音量）") }),
+    z.strictObject({ action: z.literal("removeSilence"), ...audioToolCommon, db: z.number().int().min(-90).max(-5).default(-36).describe("静音阈值 dB"), seconds: z.number().min(0.05).max(60).default(0.5).describe("最短静音时长秒") }),
+    z.strictObject({ action: z.literal("audioGain"), ...audioToolCommon, gain: z.number().min(-36).max(18).default(3).describe("音量增益 dB（-36 至 18）") }),
+    z.strictObject({ action: z.literal("audioNormalize"), ...audioToolCommon, loudness: z.number().min(-30).max(-9).default(-16).describe("目标响度 LUFS"), peak: z.number().min(-6).max(0).default(-1.5).describe("真峰值上限 dBTP") }),
+    z.strictObject({ action: z.literal("audioCompress"), ...audioToolCommon, threshold: z.number().int().min(-48).max(-3).default(-18).describe("压缩阈值 dB"), ratio: z.number().min(1).max(12).default(3).describe("压缩比") }),
+    z.strictObject({ action: z.literal("audioFade"), ...audioToolCommon, fadeIn: z.number().min(0).max(15).default(0.2).describe("淡入秒数"), fadeOut: z.number().min(0).max(15).default(0.5).describe("淡出秒数（与淡入之和不超过音频时长）") }),
+    z.strictObject({ action: z.literal("duckMusic"), ...audioToolCommon, attachments: attachmentList("第 1 项为要压低铺底的工作区背景音乐/配乐路径", 1, 1), bed: z.number().int().min(-36).max(0).default(-10).describe("背景音乐基准音量 dB"), threshold: z.number().int().min(-48).max(-6).default(-25).describe("人声触发阈值 dB"), release: z.number().min(100).max(2000).default(500).describe("停顿后恢复毫秒") }),
+    z.strictObject({ action: z.literal("replaceDialogue"), ...audioToolCommon, attachments: attachmentList("第 1 项为补录替换音频路径", 1, 1), start: z.number().min(0).max(86400).default(0).describe("替换起点秒"), end: z.number().positive().max(86400).default(1).describe("替换终点秒（补录时长与区间相差须在 0.5–2 倍内）") }),
+    z.strictObject({ action: z.literal("audioDenoise"), ...audioToolCommon, reduction: z.number().int().min(1).max(40).default(12).describe("降噪强度 dB") }),
+    z.strictObject({ action: z.literal("audioFilter"), ...audioToolCommon, low: z.number().min(20).max(1000).default(120).describe("高通频率 Hz（低于此衰减）"), high: z.number().min(1500).max(20000).default(6500).describe("低通频率 Hz（高于此衰减）") }),
+    z.strictObject({ action: z.literal("separateVocals"), ...audioToolCommon }),
+    z.strictObject({ action: z.literal("denoiseSpeech"), ...audioToolCommon }),
+    z.strictObject({ action: z.literal("tightenSpeech"), ...audioToolCommon, pauseMs: z.number().int().min(200).max(2500).default(600).describe("要缩短的长停顿阈值毫秒（常用 300/600/1200）") }),
+    z.strictObject({ action: z.literal("transcribe"), ...audioToolCommon, language: z.enum(["auto", "zh", "en", "ja", "ko"]).default("auto").describe("对白语言：auto 自动识别，或 zh/en/ja/ko") }),
+    z.strictObject({ action: z.literal("audioEqualize"), ...audioToolCommon, bass: z.number().min(-12).max(12).default(0), mid: z.number().min(-12).max(12).default(2), treble: z.number().min(-12).max(12).default(0) }),
+    z.strictObject({ action: z.literal("audioPitch"), ...audioToolCommon, pitch: z.number().int().min(-12).max(12).default(2).describe("音高变化半音 -12 至 12（不改变速度）") }),
+    z.strictObject({ action: z.literal("audioReverb"), ...audioToolCommon, room: z.number().int().min(10).max(100).default(35).describe("房间反射延时毫秒"), wet: z.number().int().min(0).max(70).default(25).describe("混响量百分比 0–70") }),
+]);
+nodeTools.register({
+  name: "processAudio",
+  description: "统一音频节点的本地后期处理工具（无需打开弹窗，后台用 FFmpeg 与本地 ONNX 模型处理，不覆盖原文件；默认只返回生成文件路径 outputs，传 applyToOutput:true 可把首个音频结果设为当前节点输出）。支持剪辑 audioClip、按切点拆分 audioSplit（多段 WAV）、变速 audioSpeed、拼接 audioMerge、循环 audioLoop、倒放 audioReverse、百分比音量 changeVolume、去静音 removeSilence、音量增益 audioGain、响度归一 audioNormalize、压缩 audioCompress、淡入淡出 audioFade（适合配乐首尾）、人声闪避配乐 duckMusic、局部替换对白 replaceDialogue、FFT 降噪 audioDenoise、高低切滤波 audioFilter、人声伴奏分离 separateVocals（Demucs，返回 voice.wav 人声与 music.wav 纯音乐伴奏）、AI 人声降噪 denoiseSpeech、缩短停顿 tightenSpeech、Whisper 字幕转写 transcribe（返回 srt 路径与 text 字幕全文）、均衡器 audioEqualize、升降调 audioPitch、混响 audioReverb。各 action 的必填参数见 action 字段描述，内部严格按动作校验必填项",
+  timeoutMs: 10 * 60_000,
+  parameters: processAudioParameters,
+  async execute(rawArgs, { signal }) {
+    const args = processAudioActionSchema.parse(rawArgs);
+    signal?.throwIfAborted();
+    if (busy.value || disposed) throw new Error("音频正在处理或节点已关闭，请稍后重试");
+    const currentOutput = outputFile.value;
+    const sourcePath = args.source ?? currentOutput?.url;
+    if (!sourcePath) throw new Error("当前节点暂无音频输出，请先生成音频、用 node:setAudio 导入，或传 source 指定工作区音频路径");
+    await validateWorkspaceAudio(sourcePath, signal);
+    const sourceMime = currentOutput && currentOutput.url === sourcePath ? currentOutput.mimeType : getMediaMimeType({ name: sourcePath, type: "" });
+    if (!sourceMime || !sourceMime.startsWith("audio/")) throw new Error("输入文件必须是音频格式");
+    const pcm: PcmOptions | undefined = args.pcm ?? (isPcmMimeType(sourceMime) ? getPcmOptions(pcmOptions.value) : undefined);
+    if (isPcmMimeType(sourceMime) && !pcm) throw new Error("裸 PCM 输入必须通过 pcm 参数提供有效的 sampleRate、channels、format");
+
+    const values: Record<string, string | number> = {};
+    for (const [key, value] of Object.entries(args)) {
+      if (["action", "source", "applyToOutput", "pcm", "attachments", "segments", "cuts"].includes(key)) continue;
+      if (typeof value === "string" || typeof value === "number") values[key] = value;
+    }
+    if (args.action === "audioClip") values.segments = JSON.stringify(args.segments);
+    if (args.action === "audioSplit") values.cuts = JSON.stringify(args.cuts);
+    const attachments = "attachments" in args ? (args.attachments as string[]) : [];
+
+    const workspace = files.getWorkspaceFiles();
+    const outputDirectory = `${files.nodeMediaOutputDirectory(id, "audio")}/tool-${Date.now()}-${crypto.randomUUID().slice(0, 8)}`;
+    await ensureWorkspaceDirectory(workspace, outputDirectory);
+    signal?.throwIfAborted();
+
+    const controller = new AbortController();
+    audioToolController = controller;
+    const runSignal = AbortSignal.any([controller.signal, ...(signal ? [signal] : [])]);
+    audioToolRunning.value = true;
+    audioToolProgress.value = { text: "正在准备音频处理…", percent: 0 };
+    try {
+      const ffmpeg = await loadFfmpeg(runSignal);
+      runSignal.throwIfAborted();
+      const context: MediaToolContext = {
+        directory: (await workspace.list("")).directory,
+        source: { url: sourcePath, mimeType: sourceMime },
+        model,
+        workspace,
+        ffmpeg: async () => ffmpeg,
+        values,
+        attachments,
+        outputDirectory,
+        signal: runSignal,
+        reportProgress: (completed, total) => {
+          if (!runSignal.aborted && Number.isFinite(completed) && Number.isFinite(total) && total > 0) {
+            audioToolProgress.value = { text: `正在处理音频（${args.action}）`, percent: Math.min(99, Math.max(0, Math.floor(completed / total * 100))) };
+          }
+        },
+      };
+      let results: MediaToolResult[];
+      const action = args.action as string;
+      if (action === "separateVocals") {
+        results = await separateAudio(context, pcm);
+      } else if (speechTools.some(tool => tool.id === action)) {
+        results = await processSpeechTool(action, context, pcm);
+      } else if (action === "removeSilence" || action === "changeVolume") {
+        const sourceToolId = action === "removeSilence" ? "remove-silence" : "change-volume";
+        if (!pcm) {
+          results = await runAudioSourceTool(sourceToolId, context);
+        } else {
+          const wavUrl = `${outputDirectory}/source.wav`;
+          await workspace.write(wavUrl, pcmToWav(await workspace.read(sourcePath), pcm), true);
+          results = await runAudioSourceTool(sourceToolId, { ...context, source: { url: wavUrl, mimeType: "audio/wav" } });
+        }
+      } else if (action === "audioSplit") {
+        results = await splitAudio(ffmpeg, context, pcm);
+      } else if (args.action === "audioClip") {
+        const outputPath = `${outputDirectory}/audio.mp3`;
+        await runAudioProcess(ffmpeg, sourcePath, { action: "audioClip", segments: args.segments, outputPath, pcm }, runSignal);
+        results = [{ path: outputPath, mimeType: "audio/mpeg", label: "剪辑音频" }];
+      } else if (args.action === "audioSpeed") {
+        const outputPath = `${outputDirectory}/audio.mp3`;
+        await runAudioProcess(ffmpeg, sourcePath, { action: "audioSpeed", speed: args.speed, outputPath, pcm }, runSignal);
+        results = [{ path: outputPath, mimeType: "audio/mpeg", label: `${speedTool.label} · ${args.speed}×` }];
+      } else {
+        const tool = audioEffects.find(item => item.id === action);
+        if (!tool) throw new Error(`未知的音频处理动作：${action}`);
+        const target = `${outputDirectory}/audio.wav`;
+        await renderAudioEffect(ffmpeg, { tool, source: sourcePath, values, target, pcm, attachments, reportProgress: context.reportProgress, signal: runSignal });
+        results = [{ path: target, mimeType: "audio/wav", label: tool.label }];
+      }
+      runSignal.throwIfAborted();
+      if (!results.length) throw new Error("音频处理未生成结果文件");
+      let text: string | undefined;
+      const outputsWithText = [] as (MediaToolResult & { text?: string })[];
+      for (const item of results) {
+        const cleanMime = item.mimeType.split(";")[0]!.trim().toLowerCase();
+        if (cleanMime === "text/srt" || cleanMime === "text/vtt") {
+          const content = await workspace.readText(item.path).catch(() => undefined);
+          text ??= content;
+          outputsWithText.push({ ...item, ...(content !== undefined ? { text: content } : {}) });
+        } else outputsWithText.push(item);
+      }
+      const firstAudio = results.find(item => item.mimeType.split(";")[0]!.trim().toLowerCase().startsWith("audio/"));
+      let applied = false;
+      if (args.applyToOutput && firstAudio) {
+        const cleanMime = firstAudio.mimeType.split(";")[0]!.trim().toLowerCase();
+        outputs.value.audio = { dataType: "AUDIO", value: { url: firstAudio.path, mimeType: cleanMime } };
+        applied = true;
+        await nextTick();
+      }
+      return { action, status: "succeeded", applyToOutput: applied, outputDirectory, outputs: outputsWithText, ...(text !== undefined ? { text } : {}) };
+    } catch (error) {
+      if (runSignal.aborted) throw new Error(`音频处理已取消（${args.action}）；原音频与已生成文件保留`);
+      throw error;
+    } finally {
+      if (audioToolController === controller) audioToolController = undefined;
+      audioToolRunning.value = false;
+      audioToolProgress.value = undefined;
+    }
   },
 });
 </script>

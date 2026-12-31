@@ -1,8 +1,8 @@
 import crypto from "node:crypto";
-import { spawn, type ChildProcess } from "node:child_process";
+import { spawn, spawnSync, type ChildProcess } from "node:child_process";
 import { join } from "node:path";
 import readline from "node:readline";
-import { ensureProfile, normalizeProfileId, saveAccount, type ChatGptAccount } from "./accountStore";
+import { accounts, ensureProfile, normalizeProfileId, saveAccount, type ChatGptAccount } from "./accountStore";
 import { resolveLiveProxy } from "./apiClient";
 import { ensureWebView2Runtime } from "./webviewHost";
 
@@ -129,8 +129,8 @@ export class WebView2Session {
     });
   }
 
-  async eval<T = unknown>(script: string): Promise<T> {
-    const raw = await this.rpc("eval", script);
+  async eval<T = unknown>(script: string, timeoutMs = 60000): Promise<T> {
+    const raw = await this.rpc("eval", script, "", timeoutMs);
     const parsed = JSON.parse(raw || "{}") as {
       result?: { value?: unknown };
       exceptionDetails?: { text?: string; exception?: { description?: string } };
@@ -197,21 +197,41 @@ export class WebView2Session {
     await this.rpc("minimize").catch(() => undefined);
   }
 
+  private waitExit(proc: ChildProcess, timeoutMs: number): Promise<boolean> {
+    if (proc.exitCode !== null) return Promise.resolve(true);
+    return Promise.race([
+      new Promise<boolean>(resolve => proc.once("exit", () => resolve(true))),
+      Bun.sleep(timeoutMs).then(() => proc.exitCode !== null),
+    ]);
+  }
+
   async close() {
-    if (!this.alive) return;
-    this.closed = true;
     const proc = this.proc;
+    if (this.closed) {
+      if (proc.exitCode === null && !proc.killed) await this.waitExit(proc, 800);
+      return;
+    }
+    const wasAlive = proc.exitCode === null && !proc.killed;
+    // 先发送原生 quit 指令，让 C# 宿主在 UI 线程关闭 WebView2 并退出进程，再标记 closed。
+    if (wasAlive) {
+      await this.rpc("quit", "", "", 1800).catch(() => undefined);
+    }
+    this.closed = true;
     try {
-      this.proc.stdin?.end();
+      proc.stdin?.end();
     } catch {
       // 忽略关闭管道异常。
     }
-    const exited = await Promise.race([
-      new Promise<boolean>(resolve => proc.once("exit", () => resolve(true))),
-      Bun.sleep(3000).then(() => false),
-    ]);
+    const exited = wasAlive ? await this.waitExit(proc, 1800) : true;
     if (!exited && proc.exitCode === null) {
+      // Windows 下按进程树强制清理，防止宿主被杀后残留 msedgewebview2 子进程或窗口。
+      if (process.platform === "win32" && proc.pid) {
+        try {
+          spawnSync("taskkill", ["/PID", String(proc.pid), "/T", "/F"], { stdio: "ignore", windowsHide: true, timeout: 5000 });
+        } catch { /* 忽略 */ }
+      }
       try { proc.kill(); } catch { /* 忽略 */ }
+      await this.waitExit(proc, 1500);
     }
   }
 }
@@ -221,9 +241,17 @@ type SessionEntry = { session: WebView2Session; profileId: string; proxyUrl: str
 const sessions = new Map<string, SessionEntry>();
 const accountLocks = new Map<string, Promise<void>>();
 
-function keyOf(rowOrProfile: ChatGptAccount | string) {
-  const raw = typeof rowOrProfile === "string" ? rowOrProfile : rowOrProfile.profile;
-  return normalizeProfileId(raw) || (typeof rowOrProfile === "string" ? rowOrProfile : rowOrProfile.id);
+function keyOf(rowOrProfile: ChatGptAccount | string): string {
+  if (typeof rowOrProfile !== "string") {
+    return normalizeProfileId(rowOrProfile.profile) || rowOrProfile.id;
+  }
+  // sessions 统一以 profile 归一化 ID（32 位 hex）为键；允许传入 profileId、profile 目录路径或账号 UUID。
+  const direct = normalizeProfileId(rowOrProfile);
+  if (direct && sessions.has(direct)) return direct;
+  const byAccountId = accounts().find(item => item.id === rowOrProfile);
+  const profileByAccountId = normalizeProfileId(byAccountId?.profile);
+  if (profileByAccountId) return profileByAccountId;
+  return direct || rowOrProfile;
 }
 
 export function getOpenSession(rowOrProfile: ChatGptAccount | string): WebView2Session | undefined {

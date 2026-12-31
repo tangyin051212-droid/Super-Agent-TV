@@ -170,6 +170,13 @@ class Program {
         string arg1 = parts.Length > 2 ? B64Decode(parts[2]) : "";
         string arg2 = parts.Length > 3 ? B64Decode(parts[3]) : "";
 
+        if (cmd == "quit") {
+            WriteLine("OK|" + id);
+            try { if (controller != null) { controller.Close(); controller = null; } } catch {}
+            Environment.Exit(0);
+            return;
+        }
+
         await EnsureInitAsync();
         var core = controller.CoreWebView2;
         var ser = new System.Web.Script.Serialization.JavaScriptSerializer { MaxJsonLength = 100 * 1024 * 1024 };
@@ -237,10 +244,6 @@ class Program {
         } else if (cmd == "minimize") {
             if (!hiddenMode) form.WindowState = FormWindowState.Minimized;
             WriteLine("OK|" + id);
-        } else if (cmd == "quit") {
-            WriteLine("OK|" + id);
-            try { if (controller != null) controller.Close(); } catch {}
-            Environment.Exit(0);
         } else {
             WriteLine("ERR|" + id + "|" + B64Encode("未知命令: " + cmd));
         }

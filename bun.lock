@@ -531,13 +531,14 @@
     },
     "packages/nodes/audioGenerationNode": {
       "name": "@super-agent-tv/node-audio-generation",
-      "version": "2.0.0",
+      "version": "2.1.0",
       "dependencies": {
         "@tabler/icons-vue": "^3.46.0",
       },
       "devDependencies": {
         "@super-agent-tv/node-audio": "workspace:*",
         "@super-agent-tv/node-shared": "workspace:*",
+        "@super-agent-tv/node-video": "workspace:*",
         "@super-agent-tv/nodes-scaffold": "workspace:*",
         "typescript": "~6.0.3",
         "vite": "^8.2.2",
@@ -596,7 +597,7 @@
     },
     "packages/nodes/freeCanvasNode": {
       "name": "@super-agent-tv/node-freeCanvas",
-      "version": "2.0.0",
+      "version": "2.5.0",
       "dependencies": {
         "@tabler/icons-vue": "^3.46.0",
       },
@@ -615,7 +616,7 @@
     },
     "packages/nodes/imageGenerationNode": {
       "name": "@super-agent-tv/node-image-generation",
-      "version": "2.0.0",
+      "version": "2.0.1",
       "dependencies": {
         "@tabler/icons-vue": "^3.46.0",
       },
@@ -992,7 +993,7 @@
     },
     "packages/tools/canvas": {
       "name": "@super-agent-tv/tool-canvas",
-      "version": "3.0.1",
+      "version": "3.1.0",
       "dependencies": {
         "@tabler/icons-vue": "^3.46.0",
         "zod": "^4.6.2",

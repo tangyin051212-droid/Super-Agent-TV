@@ -8,7 +8,7 @@
 
 <p align="center">
   <a href="https://github.com/tangyin051212-droid/Super-Agent-TV/releases/latest">
-    <img src="https://img.shields.io/badge/Windows_%E4%B8%80%E9%94%AE%E5%AE%89%E8%A3%85%E5%8C%85-v1.0.0.3_%E7%AB%8B%E5%8D%B3%E4%B8%8B%E8%BD%BD-da7756?style=for-the-badge&logo=windows&logoColor=white" alt="下载 Windows 安装包" />
+    <img src="https://img.shields.io/badge/Windows_%E4%B8%80%E9%94%AE%E5%AE%89%E8%A3%85%E5%8C%85-v1.0.0.5_%E6%AD%A3%E5%BC%8F%E7%89%88-da7756?style=for-the-badge&logo=windows&logoColor=white" alt="下载 Windows 安装包" />
   </a>
   &nbsp;
   <a href="https://github.com/tangyin051212-droid/Super-Agent-TV/releases">
@@ -35,13 +35,14 @@
 
 <p align="center">
   <a href="#-核心能力一览">核心能力</a> ·
-  <a href="#-自由画布节点free-canvas">自由画布</a> ·
-  <a href="#-豆包dola--muse-原生工作台">豆包/Dola & Muse</a> ·
+  <a href="#chatgpt-gemini">ChatGPT 与 Gemini</a> ·
+  <a href="#doubao-dola-muse">豆包/Dola 与 Muse</a> ·
+  <a href="#free-canvas">自由画布</a> ·
   <a href="#-comfyui-本地工作流与专用增强节点">ComfyUI</a> ·
   <a href="#-mcp--agent-skill">MCP & Skill</a> ·
   <a href="#-下载与部署">下载安装</a> ·
   <a href="#-加入交流群">交流群</a> ·
-  <a href="#-开源参考与致谢">开源致谢</a>
+  <a href="#-开源许可">开源许可</a>
 </p>
 
 </div>
@@ -60,7 +61,24 @@
   <img src="./docs/images/architectureMotion.svg" alt="Super-Agent-TV 全链路动态节点架构图" width="100%" />
 </div>
 
+<br />
+
+### 五大账号登录平台与云端/本地模型双轨并行
+
+| 平台 / 渠道 | 接入方式 | 支持能力 | 账号资料与额度识别 |
+| --- | --- | --- | --- |
+| **ChatGPT 网页版** | 本机独立 WebView2 登录窗口 / 导入会话 JSON、Cookie | 文生图、参考图改图，接入图片节点与自由画布 | 头像、昵称、邮箱、套餐（Free / Plus / Pro / Team 等）、5 小时/周窗口及免费版 24 小时额度 |
+| **Gemini 网页版** | 前台独立可见 Chrome 登录窗口 / 导入 Cookie | 网页生图、**Veo 视频生成**（真实任务跟踪与原片 MP4 取回） | 头像、名称、邮箱、订阅套餐（如 Pro）、5 小时与每周额度使用情况 |
+| **豆包 / Dola** | 本机独立浏览器登录 / 导入 Cookie | Seedream 系列生图、Seedance 图生视频、多参考图与画幅同步 | 头像、昵称、手机号或邮箱、订阅套餐、**统一点数池余额**与最近消耗 |
+| **Muse** | 本机独立浏览器登录 / 导入 Cookie | 图像生成、视频生成、高清原片取回 | 头像、名称、邮箱、套餐、**词元（Token）额度** |
+| **API 供应商 & 本地 ComfyUI** | 在「媒体模型」配置 API Key 或本地 ComfyUI 地址 | 文本、图像、视频、TTS 语音、音乐音效、透明底 RGBA、超分放大等 | 模型选择管理统一置顶排序，API 模型与账号登录平台分页面清晰管理 |
+
+> [!TIP]
+> **生成稳定性保障**：所有节点的图片、视频、音乐生成与成片取回均已**取消固定超时上限**，并内置**自动重试与自动切换可用账号**机制。遇到限流、额度耗尽、网络抖动、平台只回文字未出片或临时异常时自动重试/换号，持续工作直至成功取回结果（仅你主动取消时才终止任务）。
+
 ---
+
+<a id="free-canvas"></a>
 
 ## 🎨 自由画布节点（Free Canvas）
 
@@ -77,23 +95,65 @@
 | 📐 **多选区坐标框控** | 连续拖出 `选区 1`、`选区 2`……每个区域独立填写局部提示词，支持精确坐标微调与「角色框」锁定。 |
 | 🧩 **底图与多图参考拼板** | 支持上传底图或接入画布上多个图片节点，将角色、服装、场景素材自由摆入目标位置后统一融合生成。 |
 | 🖌️ **画笔涂鸦 & 文字图层** | 内置软/硬边画笔、橡皮擦、选区像素填充/擦除、可调字号/字体/间距的文字框以及多图层管理。 |
-| 🔀 **多生图引擎一键切换** | 右侧直接切换 **ComfyUI 本地模型**（Qwen Image 2.1 改图 / MOSS-Image 布局 / **MJ 风格 Krea2 双采**）、**豆包（Dola）**、**Muse** 或云端模型。 |
+| 🔀 **多生图引擎一键切换** | 右侧直接切换 **ComfyUI 本地模型**（Qwen Image 2.1 改图 / MOSS-Image 布局 / **MJ 风格 Krea2 双采**）、**ChatGPT**、**Gemini**、**豆包（Dola）**、**Muse** 或云端 API 模型。 |
 | 🔗 **工作流原生串联** | 作为画布节点运行，生成结果自动保存至项目资产目录，并可无缝连向下游视频生成或高清放大节点。 |
 
 ---
 
-## 🫘 豆包（Dola）& ✨ Muse 原生工作台
+<a id="chatgpt-gemini"></a>
+
+## 💬 ChatGPT 与 Gemini 原生工作台
+
+除豆包、Dola 与 Muse 外，Super-Agent-TV 同样原生集成了 **ChatGPT 网页账号** 与 **Gemini 网页账号**，登录一次即可在画布节点中直接调用网页版额度生图、生视频，无需额外申请 API Key。
+
+<table>
+  <tr>
+    <td width="50%" valign="top">
+      <h3>💬 ChatGPT 网页账号（内置开箱即用）</h3>
+      <ul>
+        <li><strong>网页生图直连画布</strong>：使用 Windows 原生 WebView2 组件运行 <code>chatgpt.com</code>，支持文生图与参考图改图，结果自动归档到项目资产并接入下游图生视频或超分节点。</li>
+        <li><strong>登录后自动关窗 + 自动识别</strong>：点击「打开登录窗口」弹出独立可见窗口，在窗口内完成登录（含人机验证）后，系统捕获凭据<strong>立即自动关闭登录窗口</strong>，不再把登录后的页面留在桌面。</li>
+        <li><strong>后台自动补齐整套资料</strong>：关窗后自动识别头像、昵称、邮箱、订阅套餐（Free / Plus / Pro / Team 等）与额度（5 小时窗口、周窗口、免费版 24 小时额度），网络短暂抖动会自动重试，无需手动点「重新识别」。</li>
+        <li><strong>多种凭据导入方式</strong>：支持直接粘贴会话 JSON（含 <code>accessToken</code>）、完整 Cookie 或 <code>__Secure-next-auth.session-token</code> 导入，自动合并同一邮箱的重复卡片。</li>
+        <li><strong>会话与隐私隔离</strong>：每个账号使用独立的本地 WebView2 用户目录，不读取或污染你日常使用的个人浏览器配置。</li>
+      </ul>
+    </td>
+    <td width="50%" valign="top">
+      <h3>✨ Gemini 网页账号（生图 + Veo 视频）</h3>
+      <ul>
+        <li><strong>独立可见登录窗口</strong>：点击「打开登录窗口」直接在前台弹出独立可见的 Chrome 窗口并置顶，登录稳定后自动关闭窗口并识别账号。</li>
+        <li><strong>生图与 Veo 视频生成</strong>：支持 Gemini 网页图片生成与 <strong>Veo 视频生成</strong>，自动创建真实持久会话任务，生成完成后通过官方「下载视频」通道稳定取回高清 MP4，不会把纯文字回复误判为视频。</li>
+        <li><strong>套餐与额度实时读取</strong>：自动识别头像、名称、邮箱、订阅套餐（如 Pro）以及 5 小时窗口、每周额度的使用比例与重置时间。</li>
+        <li><strong>会话持久不掉线</strong>：登录状态保存在账号原生配置目录中，并使用匹配的 Chrome 客户端标识维持会话，避免无头标识或跨目录复制 Cookie 导致 Google 退出登录。</li>
+        <li><strong>支持导入 Cookie</strong>：也可通过导入 Cookie 快速添加账号，导入后立即执行整套资料与额度识别。</li>
+      </ul>
+    </td>
+  </tr>
+</table>
+
+五个登录平台（ChatGPT / Gemini / 豆包 / Dola / Muse）共用同一套简洁的账号管理体验：
+
+- **顶部仅保留三个入口**：`打开登录窗口`、`导入 Cookie`、`刷新`。
+- **账号卡片信息一致**：头像、名称、邮箱或手机号、套餐标签、状态与额度一目了然。
+- **统一五个操作**：`重新识别`（一次性刷新整套资料与额度）、`打开账号`（直达对应平台真实页面，而非泛泛首页）、`重新登录`、`删除账号`、`启用 / 停用`。
+- **状态准确不误导**：明确区分 `正常可用`、`额度冷却中`、`网络连接异常`（保留已识别资料并显示提示）与 `登录已过期`（提供重新登录入口），额度读取失败不会清空已识别成功的账号资料。
+
+---
+
+<a id="doubao-dola-muse"></a>
+
+## 🫘 豆包（Dola）与 Muse 原生工作台
 
 > [!IMPORTANT]
 > **实现原理与账号安全说明**
 >
 > **豆包、Dola 与 Muse** 使用本机浏览器打开平台官网，输入提示词、上传参考素材并取回生成结果。
 >
-> - 在「设置 → 豆包 / Dola 账号」添加或重新登录。请在独立的系统 Chrome 或 Edge 中完成登录。Windows 版会等待官网个人入口稳定出现，自动关闭本次登录窗口，然后在后台恢复会话并识别账号。核验通过后才保存关联。超时或取消会保留原账号。
-> - Google 授权、人工验证、多个窗口或标签页都会暂停自动关窗。若系统没有提供识别所需的控件，进入个人主页后可手动关闭本次登录窗口。通过「打开页面」查看的官网始终由你关闭。
-> - 浏览器在各账号独立的本地目录中保存 Cookie。请勿分享会话目录。日常生成在后台进行，点击「打开页面」可在系统浏览器中检查账号，关闭后自动重新识别。
-> - 「已登录」表示能打开个人主页。遇到平台拒绝或要求验证，请到官网查看原对话。已点击发送的任务不会自动换账号重发，避免重复消耗额度。
-> - 平台返回 `710022002` 或 `710022004` 时，项目会保留错误码并暂停该账号的新任务。若官网已退出登录，请重新登录。若仍能进入主页，请在账号列表点「打开页面」核对官网提示，完成后关闭窗口。会话核实通过后才恢复分配。只点「重新识别」不会解除这类暂停。
+> - 在「设置 → 豆包 / Dola 账号」或「设置 → Muse 账号」点击「打开登录窗口」。登录完成后自动关闭本次登录窗口并自动识别头像、昵称、联系方式、套餐与剩余额度；也可点击「导入 Cookie」粘贴凭据快速添加。
+> - Google 授权、人工验证或平台安全校验需要在打开的登录窗口内由本人完成。通过「打开账号」打开的官网页面由你自行查看和关闭。
+> - 浏览器在各账号独立的本地目录中保存会话与 Cookie，请勿分享或外泄会话目录。日常生成在后台进行。
+> - **自动重试与换号**：遇到额度耗尽、限流、网络异常、登录失效或平台只返回文字而未生成媒体时，系统会自动重试并切换到其他可用账号继续任务，直至成功取回（仅用户主动取消才终止）。请合理控制并发频率并遵守各平台官方使用条款。
+> - 豆包 / Dola 遇到平台风控或明确要求验证时，会在卡片上标明原因；完成官网验证并重新识别或重新登录后即可恢复。
 > - Dola 的 Google 登录在单独的系统浏览器窗口完成，请等页面返回 Dola 后再关闭。Google 可能限制嵌入式或由软件控制的浏览器，详见[使用支持的浏览器登录](https://support.google.com/accounts/answer/7675428?hl=zh-Hans)。
 > - 💡 *请遵守各平台官方使用条款，合理控制并发频率与合规内容。*
 
@@ -102,26 +162,27 @@
     <td width="50%" valign="top">
       <h3>🫘 豆包 / Dola（内置开箱即用）</h3>
       <ul>
-        <li>支持 <strong>Seedream 系列生图</strong> 与 <strong>图生视频</strong> 全流程，兼容多参考图与画幅比例同步。</li>
-        <li>同时兼容国内 <code>doubao.com</code> 与国际版 <code>dola.com</code> 账号。</li>
-        <li>点击「全部重新识别」逐个检查已关联账号。豆包会读取官网提供的昵称、头像、脱敏手机号、套餐、额度及模型菜单，无法读取的项目保留为未知或标明读取时间。</li>
-        <li>按账号状态、模型权限、历史消耗与权重分配任务。跳过当天已标为升级或禁用的模型，上传前重新核对。额度用完后当天暂停该账号，次日重新核实可用次数或余额。全部耗尽时提示「目前暂无可用额度」。</li>
-        <li>页面加载失败时可点「重新识别」，上次识别余额不代表当前可用。官网明确要求登录或验证时，请使用对应账号的「重新登录」或「打开页面」。Dola 的 Google 授权需要在系统浏览器中由本人完成。</li>
-        <li>使用官网允许的下载入口，按画布设置归档本地资产。需要确认费用、订阅或授权时，请先在官网自行核实。</li>
+        <li>支持 <strong>Seedream 系列生图</strong> 与 <strong>Seedance 图生视频</strong> 全流程，兼容多参考图与画幅比例同步。</li>
+        <li>同时兼容国内 <code>doubao.com</code> 与国际版 <code>dola.com</code> 账号，各自独立调度互不串号。</li>
+        <li>登录或导入后自动识别昵称、头像、脱敏手机号/邮箱、订阅套餐与<strong>统一点数余额</strong>。</li>
+        <li><strong>统一点数池展示</strong>：前端只显示剩余点数、更新状态与最近点数消耗记录，不展示内部调度分级细节；积分用完后自动切换其他有点数的账号。</li>
+        <li><strong>真实消耗记录</strong>：按「生成前后官方余额差值 → 同模型同参数历史均值 → 默认估算」的优先级记录图片与视频的点数消耗。</li>
       </ul>
     </td>
     <td width="50%" valign="top">
       <h3>✨ Muse（内置开箱即用）</h3>
       <ul>
-        <li>原生接入 Muse 图像生成工作台，支持画布节点与自由画布直接调用。</li>
-        <li>在「设置 → Muse 账号」管理登录账号、查询词元额度与调整代理设置。平台未提供的数值显示为未知。</li>
-        <li>本地目录完全隔离存储，不经过任何外部中转服务器。</li>
+        <li>原生接入 Muse <strong>图像生成与视频生成</strong>，支持画布节点与自由画布直接调用。</li>
+        <li>自动识别头像、名称、邮箱、订阅套餐与<strong>词元（Token）余额</strong>；「重新识别」一次性刷新全部身份资料与额度。</li>
+        <li>支持按账号设置网络代理；本地目录完全隔离存储，不经过任何外部中转服务器。</li>
+        <li>遇到 Muse 只返回文字说明而未真正开始生成视频时，自动识别并切换账号重试，不再卡在「正在取回」。</li>
+        <li>成片生成后通过官方原片通道分块下载高码率 MP4 并自动校验分辨率与时长。</li>
       </ul>
     </td>
   </tr>
 </table>
 
-豆包每日赠送次数在次日重置，项目按北京时间记录当天耗尽状态。付费账号优先使用赠送次数，再使用套餐额度，套餐按各自的订阅周期更新。页面可能延迟入账。账号列表将官网账单和生成前后余额变化分开展示。分配时会优先参考同一模型、比例、分辨率、时长和参考素材数量等参数下的实际记录，参数缺失的账单只作展示。最终扣费以账号的「订阅与额度管理」页面、[豆包额度说明](https://lf9-cdn-tos.draftstatic.com/obj/ies-hotsoon-draft/grace_legal/doubao_member_copywrite_for_ai.html)和[付费服务协议](https://www.doubao.com/legal/ey01)为准。
+豆包 / Dola 现在图片与视频共用账号积分点数池，积分耗尽即无法继续生图或生视频。点数实际扣减以各账号官网「订阅与额度管理」页面、<a href="https://lf9-cdn-tos.draftstatic.com/obj/ies-hotsoon-draft/grace_legal/doubao_member_copywrite_for_ai.html">豆包额度说明</a>和<a href="https://www.doubao.com/legal/ey01">付费服务协议</a>为准。
 
 ---
 
@@ -137,7 +198,7 @@
 | 🕰️ **老照片修复节点** | `oldPhotoRestoreNode` | 独立节点，融合 Qwen 扩散与超分管线，支持 **跟随原图 / 1K / 2K / 3K / 4K** 输出尺寸。 |
 | 🔍 **图片超分放大节点** | `seedvr2ImageUpscaleNode` | 基于 **SeedVR2 3B**，针对分镜静帧做细节纹理重建与高清放大。 |
 | 🎬 **视频超分放大节点** | `seedvr2VideoUpscaleNode` | 基于 **SeedVR2 3B**，将低清预览片段直接放大为高清成片素材。 |
-| 🎙️ **视听辅助节点** | `voiceGenerationNode` · `audioGenerationNode` · `frameAnalysisNode` | 内置 TTS 语音生成、音效/音乐生成与视频智能抽帧分析。 |
+| 🎙️ **统一音频与视听辅助节点** | `audioGenerationNode` · `voiceGenerationNode` · `frameAnalysisNode` | 统一音频节点支持云端配音与音乐生成（SeedMusic、Gemini Music / Lyria）、本地 Breeze-TTS-2 音色设计与声音克隆/替换，以及人声伴奏分离、降噪、剪辑、混响等后期处理与 MCP 函数调用；另配视频智能抽帧分析。 |
 
 ---
 
@@ -155,6 +216,7 @@
 
 ## ✨ 更多内置能力
 
+- **🧠 模型选择管理**：统一维护文本、图片、视频、音频模型的显示隐藏与置顶顺序，即时同步到画布节点选择器、媒体模型下拉框与默认模型；「媒体模型」设置页仅管理 API 供应商，ChatGPT / Gemini / 豆包 / Dola / Muse 等登录型平台统一在各自账号页管理。
 - **☕ 「暖暖的很贴心」默认主题**：全新安装默认启用暖纸底色（`#f5f3ee`）× 陶土暖橘（`#da7756`）× 思源宋体视觉风格，支持随时切换浅色 / 深色 / 跟随系统。
 - **🗺️ 3D 白模预演（TrumanMap）**：粘贴剧本即可在 3D 场景中自动搭景、调机位、排角色走位并输出构图参考图回传画布。
 - **🔒 纯本地隐私架构 & GitHub 手动检查更新**：零第三方统计与官方云端服务器依赖，项目与密钥 100% 保存在本地；在 **设置 → 关于** 中可随时联网检测本 GitHub 仓库最新版本。
@@ -182,15 +244,15 @@
 
 ### 1. Windows 一键安装包（推荐 · 开箱即用）
 
-包含内置节点、技能、媒体渠道与 MCP 服务端。安装时按需下载 Bun 运行时。
+**当前正式版：`v1.0.0.5`**（正式版安装包，可直接覆盖此前的同名预览构建）。包含内置节点、技能、媒体渠道与 MCP 服务端，内置 WebView2 运行依赖，安装时按需下载 Bun 运行时。
 
-👉 **[下载最新版 `Super-Agent-TV-1.0.0.5-Setup.exe`（Windows x64）](https://github.com/tangyin051212-droid/Super-Agent-TV/releases/latest/download/Super-Agent-TV-1.0.0.5-Setup.exe)**
+👉 **[下载正式版 `Super-Agent-TV-1.0.0.5-Setup.exe`（Windows x64）](https://github.com/tangyin051212-droid/Super-Agent-TV/releases/latest/download/Super-Agent-TV-1.0.0.5-Setup.exe)**
 
-请使用 EXE 手动升级。[最新发布页](https://github.com/tangyin051212-droid/Super-Agent-TV/releases/latest) 集中提供各版本 Windows 安装包和最新版源码压缩包。
+请退出正在运行的 Super-Agent-TV 后运行 EXE 手动覆盖安装（本地 `data/` 中的账号与画布数据会保留）。[最新发布页](https://github.com/tangyin051212-droid/Super-Agent-TV/releases/latest) 提供最新正式版安装包、历史版本与对应源码。
 
 ### 2. 本地源码运行（Windows / macOS / Linux）
 
-前置环境：[Git](https://git-scm.com/)、[Bun 1.4.5](https://bun.sh/docs/installation)、[FFmpeg](https://ffmpeg.org/)。
+前置环境：[Git](https://git-scm.com/)、[Bun 1.4.5](https://bun.sh/docs/installation)、[FFmpeg](https://ffmpeg.org/)（Windows 下使用 ChatGPT 网页账号需系统已安装 Microsoft Edge WebView2 Runtime，Windows 10/11 一般已内置）。
 
 ```bash
 git clone https://github.com/tangyin051212-droid/Super-Agent-TV.git
@@ -204,7 +266,7 @@ bun run build:server
 bun run start:server
 ```
 
-开发模式热重载：`bun run dev`；打包 Windows 安装包：`$env:appVersion = '2.0.13'; bun run package:desktop`。
+开发模式热重载：`bun run dev`；打包 Windows 安装包（PowerShell）：`$env:appVersion = '1.0.0.5'; $env:NODE_ENV = 'production'; bun run package:desktop`。
 
 ### 3. Docker Compose 部署
 

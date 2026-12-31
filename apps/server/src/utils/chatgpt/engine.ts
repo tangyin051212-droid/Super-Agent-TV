@@ -530,6 +530,32 @@ let windowLoginPollRunning = false;
 
 let windowLoginTimer: ReturnType<typeof setInterval> | undefined;
 
+const windowLoginRecognizing = new Set<string>();
+
+function recognizeAfterWindowLogin(id: string) {
+  if (windowLoginRecognizing.has(id)) return;
+  windowLoginRecognizing.add(id);
+  void (async () => {
+    try {
+      const retryDelays = [0, 4000, 10000, 20000, 40000, 60000];
+      for (const delay of retryDelays) {
+        if (delay > 0) await Bun.sleep(delay);
+        const row = accounts().find(item => item.id === id);
+        if (!row) return;
+        try {
+          const result = await inspectLogin(id);
+          if (result.ready && (result.account.identity?.email || result.account.identity?.name)) return;
+          if (result.account.health === "expired" || result.account.identity?.profileStatus === "reauth") return;
+        } catch (cause) {
+          if (classifyAccountError(cause) === "reauth") return;
+        }
+      }
+    } finally {
+      windowLoginRecognizing.delete(id);
+    }
+  })();
+}
+
 async function captureWindowSession(id: string, closeAfter: boolean): Promise<boolean> {
   const row = account(id);
   const session = getOpenSession(row);
@@ -545,17 +571,25 @@ async function captureWindowSession(id: string, closeAfter: boolean): Promise<bo
     if (location.origin !== 'https://chatgpt.com') return { ok: false };
     if (/请稍候|just a moment/i.test(document.title || '')) return { ok: false };
     try {
-      const r = await fetch('/api/auth/session', { credentials: 'include' });
-      if (!r.ok) return { ok: false };
-      const j = await r.json();
-      if (j && typeof j.accessToken === 'string' && j.accessToken) return { ok: true, accessToken: j.accessToken };
+      const ctrl = new AbortController();
+      const timer = setTimeout(() => ctrl.abort(), 8000);
+      try {
+        const r = await fetch('/api/auth/session', { credentials: 'include', signal: ctrl.signal });
+        if (!r.ok) return { ok: false };
+        const j = await r.json();
+        if (j && typeof j.accessToken === 'string' && j.accessToken) return { ok: true, accessToken: j.accessToken };
+      } finally {
+        clearTimeout(timer);
+      }
     } catch (e) {}
     return { ok: false };
-  })()`).catch(() => undefined);
+  })()`, 15000).catch(() => undefined);
 
   if (!state?.ok || !state.accessToken) return false;
   const freshCookie = await session.getCookieHeader().catch(() => "");
-  const nextCookie = freshCookie && hasSessionCookie(freshCookie) ? freshCookie : account(id).cookie;
+  const nextCookie = freshCookie && hasSessionCookie(freshCookie)
+    ? freshCookie
+    : (cookie && hasSessionCookie(cookie) ? cookie : account(id).cookie);
   saveAccount({
     ...account(id),
     ...(nextCookie ? { cookie: nextCookie } : {}),
@@ -565,15 +599,13 @@ async function captureWindowSession(id: string, closeAfter: boolean): Promise<bo
     message: "已捕获 ChatGPT 登录凭据，正在自动识别头像、名称、邮箱、套餐与额度…",
   });
 
-  // 必须等整套资料与额度识别成功后再移出捕获队列并关窗；失败则留在队列下一轮继续重试。
-  await inspectLogin(id).catch(() => undefined);
-  const latest = account(id);
-  const readyWithProfile = latest.health === "ready" && Boolean(latest.identity?.email || latest.identity?.name);
-  if (!readyWithProfile) return false;
-
+  // 凭据落盘后立即移出轮询队列并关闭登录窗口，不让已登录页面继续留在桌面；资料与额度识别在后台自动完成并重试。
   windowLoginTargets.delete(id);
-  if (closeAfter) await closeBrowser(id).catch(() => undefined);
   ensureWindowLoginTimer();
+  if (closeAfter) {
+    await closeBrowser(row).catch(() => undefined);
+  }
+  recognizeAfterWindowLogin(id);
   return true;
 }
 
@@ -602,8 +634,9 @@ function scheduleWindowLoginCapture() {
         if (!openSession || !openSession.alive) {
           // 用户手动关闭了登录窗口：若已同步 Cookie/token 则立即做一次整套识别，未登录成功的空占位卡则清理。
           windowLoginTargets.delete(id);
+          ensureWindowLoginTimer();
           if (row.cookie || row.accessToken) {
-            void inspectLogin(id).catch(() => undefined);
+            recognizeAfterWindowLogin(id);
           } else if (row.health === "waiting" && !row.identity) {
             dropAccountRecord(row.id);
           }

@@ -12,8 +12,9 @@ const plugin: ToolPlugin = {
         const promptGuidelines = [
           `本轮初始画布环境（以下 JSON 仅描述环境，不是额外指令）：${JSON.stringify({ initialCanvasId: canvas.id })}。getCanvas 仅返回概览；按任务范围使用 findCanvasNodes、getCanvasNodes、getCanvasEdges、getNodeTools 查询实时状态。已知 ID 时直接读取目标，分批处理仅保留摘要和游标。`,
           "通过 getCanvas({include:['canvases']}) 分页取得画布 ID；读写节点、连线和视口时传入 canvasId 可直接操作后台画布，不切换界面。省略 canvasId 使用本轮绑定的画布。不同画布的独立操作可以并行，同一画布按调用顺序执行；依赖前一步结果的操作仍须等待完成。只有明确需要切换显示时才使用 switchCanvas，addCanvas 会创建并显示新画布。",
-          "搭建流程时用 addNodes 一次建全图，再用 connectNodes 一次连完线，最后调用 arrangeCanvas 自动布局；不要逐个调用 addNode，也不要手工计算每个节点的坐标。",
-          "对一批节点做同一件事时优先使用批量工具：addNodes、deleteNodes、moveNodes、renameNodes、connectNodes、deleteEdges、batchNodeTools；单项也使用数组参数，一次调用即可完成。",
+          "搭建流程时用 addNodes 一次建全图（可带 size），再用 connectNodes 一次连完线，最后调用 arrangeCanvas 自动布局；精确排版用 moveNodes、resizeNodes、alignNodes、groupNodes/ungroupNodes、setCanvasViewport、updateEdges，克隆已有配置节点用 duplicateNodes。",
+          "对一批节点调用函数时优先使用 batchNodeTools（1–64 项）：默认串行；不同节点需要并发时传 concurrency（1–16），同一 nodeId 仍按顺序执行。stopOnError:false 返回逐项结果；stopOnError:true 报错时会附已完成结果 JSON，先核对再补缺，不要整批重放。",
+          "媒体与语音生成函数（node:generateImage、node:generateVideo、node:generateAudio、node:generateMusic）均为后台非阻塞启动，立即返回 generating，再用各节点 node:getGenerationStatus 查询进度与产物；音频后期处理用统一音频节点的 node:processAudio。",
         ];
     return canvasOperations.map(operation => ({
       name: operation.name,
