@@ -335,8 +335,10 @@ export async function runComfyWorkflow(
   // 所有百分比都随执行单调前进：进入采样、切换节点都不会回退。
   let executingNode: string | undefined;
   let reportedPercent = 12;
+  let executionStarted = false;
   let lastWsEventAt = Date.now();
   const reportGenerating = (percent: number, message: string, exact: boolean) => {
+    executionStarted = true;
     reportedPercent = Math.max(reportedPercent, Math.min(88, Math.round(percent)));
     onProgress?.({ stage: "generating", percent: reportedPercent, exact, message });
   };
@@ -355,7 +357,9 @@ export async function runComfyWorkflow(
       const msg = JSON.parse(event.data) as { type?: string; data?: Record<string, unknown> };
       if (msg.data?.prompt_id && msg.data.prompt_id !== promptId) return;
       lastWsEventAt = Date.now();
-      if (msg.type === "execution_cached" && Array.isArray(msg.data?.nodes)) {
+      if (msg.type === "execution_start" && msg.data?.prompt_id === promptId) {
+        reportGenerating(reportedPercent, "ComfyUI 正在执行工作流…", false);
+      } else if (msg.type === "execution_cached" && Array.isArray(msg.data?.nodes)) {
         if (msg.data.nodes.length) reportGenerating(reportedPercent, "ComfyUI 复用缓存节点…", false);
       } else if (msg.type === "progress") {
         const val = Number(msg.data?.value);
@@ -428,7 +432,8 @@ export async function runComfyWorkflow(
     // 提交成功立刻通知宿主落盘 promptId：断线、重启后都能按 ID 只读恢复，绝不重复提交。
     try { await onSubmitted?.(promptId); }
     catch (error) { console.warn("ComfyUI promptId 落盘失败，断线后将无法自动恢复：", error); }
-    onProgress?.({ stage: "queued", percent: 12, exact: true, message: "已提交到 ComfyUI，正在排队…" });
+    // WebSocket 的执行事件可能先于提交回执到达。
+    if (!executionStarted) onProgress?.({ stage: "queued", percent: 12, exact: true, message: "已提交到 ComfyUI，正在排队…" });
     // 等待执行完成：轮询 history（临时网络错误重试，不中断任务）。
     let historyFailures = 0;
     for (let attempt = 0; attempt < 3600; attempt++) {
@@ -442,7 +447,7 @@ export async function runComfyWorkflow(
         // 断线重试：ComfyUI 重启或网络抖动时继续等待，只在任务被取消时退出。
         if (++historyFailures % 30 === 1) {
           const reason = error instanceof Error ? error.message : String(error);
-          onProgress?.({ stage: "generating", percent: reportedPercent, exact: false, message: `ComfyUI 连接中断，正在重试…` });
+          onProgress?.({ stage: executionStarted ? "generating" : "queued", percent: reportedPercent, exact: false, message: "ComfyUI 连接中断，正在重试…" });
           console.warn(`ComfyUI history 查询失败（第 ${historyFailures} 次），继续重试：${reason}`);
         }
         continue;
@@ -498,9 +503,12 @@ export async function checkComfyPrompt(
   try {
     const queueResponse = await fetch(`${baseUrl}/queue`, { signal, headers: { Accept: "application/json" } });
     if (queueResponse.ok) {
-      const queue = await queueResponse.json() as { queue_running?: { prompt_id?: string }[]; queue_pending?: { prompt_id?: string }[] };
-      const running = (queue.queue_running ?? []).some(item => item.prompt_id === promptId);
-      const pending = (queue.queue_pending ?? []).some(item => item.prompt_id === promptId);
+      // ComfyUI 原生队列是 [序号, promptId, ...]，部分代理返回对象。
+      type QueueEntry = unknown[] | { prompt_id?: string };
+      const queue = await queueResponse.json() as { queue_running?: QueueEntry[]; queue_pending?: QueueEntry[] };
+      const isCurrent = (item: QueueEntry) => (Array.isArray(item) ? item[1] : item.prompt_id) === promptId;
+      const running = queue.queue_running?.some(isCurrent);
+      const pending = queue.queue_pending?.some(isCurrent);
       if (running) {
         onProgress?.({ stage: "generating", percent: 20, exact: false, message: "ComfyUI 正在执行工作流（重连后继续）…" });
         return { state: "running" };

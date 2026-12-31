@@ -3,16 +3,16 @@
     <template #reference>
       <el-button class="settingsButton" text size="small" :disabled="disabled" :aria-expanded="settingsVisible" aria-label="音频生成设置">
         <icon-adjustments-horizontal :size="15" aria-hidden="true" />
-        <span>{{ languageLabel }} · {{ sampleRate / 1000 }}k · {{ format }}</span>
+        <span>{{ isGeminiMusic ? "音乐" : `${languageLabel} · ${sampleRate / 1000}k · ${format}` }}</span>
         <component :is="settingsVisible ? IconChevronDown : IconChevronUp" :size="14" aria-hidden="true" />
       </el-button>
     </template>
     <div class="generationSettings nodrag nopan nowheel" @pointerdown.stop @mousedown.stop @dblclick.stop @keydown.stop @wheel.stop>
       <div class="settingsHeader">
         <icon-adjustments-horizontal :size="17" aria-hidden="true" />
-        <span>音频参数</span>
+        <span>{{ isGeminiMusic ? "音乐参数" : "音频参数" }}</span>
       </div>
-      <div class="settingsFields">
+      <div v-if="!isGeminiMusic" class="settingsFields">
         <div class="settingField">
           <span class="fieldLabel">语种</span>
           <el-segmented v-model="language" :options="languageOptions" :disabled="disabled" block aria-label="音频语种" />
@@ -26,7 +26,7 @@
           <el-segmented v-model="format" :options="formats" :disabled="disabled" block aria-label="音频输出格式" />
         </div>
       </div>
-      <div class="settingsSummary">{{ languageLabel }} · {{ sampleRate / 1000 }} kHz · {{ formatLabels[format] ?? format }}</div>
+      <div v-if="!isGeminiMusic" class="settingsSummary">{{ languageLabel }} · {{ sampleRate / 1000 }} kHz · {{ formatLabels[format] ?? format }}</div>
       <modelForm v-model="other" :rules="model?.rules" :disabled="disabled" />
     </div>
   </el-popover>
@@ -40,7 +40,7 @@ import type { NodeMediaModel } from "@super-agent-tv/nodes-scaffold/runtime";
 import modelForm from "@super-agent-tv/node-shared/modelForm";
 import { languageOptions, sampleRateOptions, formatOptions } from "../audioSettings";
 
-defineProps<{ model?: NodeMediaModel; disabled?: boolean }>();
+const props = defineProps<{ model?: NodeMediaModel; disabled?: boolean }>();
 const settingsVisible = ref(false);
 const language = defineModel<string>("language", { required: true });
 const sampleRate = defineModel<number>("sampleRate", { required: true });
@@ -50,6 +50,7 @@ const formatLabels: Record<string, string> = { wav: "WAV", mp3: "MP3", pcm: "PCM
 const sampleRates = sampleRateOptions.map(value => ({ label: `${value / 1000}k`, value }));
 const formats = formatOptions.map(value => ({ label: value === "ogg_opus" ? "Opus" : formatLabels[value], value }));
 const languageLabel = computed(() => languageOptions.find(item => item.value === language.value)?.label ?? language.value);
+const isGeminiMusic = computed(() => props.model?.providerId === "geminiWeb" && props.model?.modelId === "gemini-web-music");
 </script>
 
 <style scoped lang="scss">

@@ -19,6 +19,8 @@
     "./browser": "./src/utils/browser/index.ts",
     "./muse": "./src/utils/muse/index.ts",
     "./doubao": "./src/utils/doubao/index.ts",
+    "./gemini": "./src/utils/gemini/index.ts",
+    "./chatgpt": "./src/utils/chatgpt/index.ts",
     "./crashGuard": "./src/utils/crashGuard.ts",
     "./agent/types": "./src/agent/runtime/types.ts",
     "./agent/automations": "./src/agent/runtime/automations.ts",
@@ -69,6 +71,7 @@
     "fast-glob": "^3.3.3",
     "fflate": "^0.8.3",
     "morgan": "^1.12.1",
+    "puppeteer-core": "25.12.0",
     "undici": "8.9.0",
     "wavefile": "^11.0.0",
     "zod": "^4.6.2"

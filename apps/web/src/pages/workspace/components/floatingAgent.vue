@@ -1,13 +1,15 @@
 <template>
   <teleport to="body">
     <aside
+      ref="panel"
       v-bind="$attrs"
-      v-show="visible"
+      v-show="visible || animating"
       id="agentPanel"
       class="floatingAgent"
-      :class="{ docked, dragging: interaction?.mode === 'move' }"
+      :class="{ docked, animating, dragging: interaction?.mode === 'move' }"
       :style="panelStyle"
       aria-label="AI 对话"
+      tabindex="-1"
       @pointerdown="startMenuMove"
       @pointermove="moveInteraction"
       @pointerup="stopInteraction"
@@ -49,7 +51,10 @@ import { computed, onBeforeUnmount, reactive, ref, shallowRef, watch } from "vue
 import { IconLayoutSidebarRight, IconAppWindowBottomRight } from "@tabler/icons-vue";
 import agent from "@/components/agent/index.vue";
 
+const props = defineProps<{ animating: boolean }>();
 const visible = defineModel<boolean>({ default: false });
+const panel = ref<HTMLElement>();
+defineExpose({ panel });
 const emit = defineEmits<{ resize: [width: number] }>();
 // 画布 Agent 默认吸附在右侧屏幕边缘，可从左侧拖出成为悬浮窗口。
 const docked = ref(true);
@@ -124,6 +129,7 @@ function resizePanel(edge: ResizeEdge, value: number, anchor = resizeAnchor(edge
 }
 
 function resizeWithKeyboard(event: KeyboardEvent, edge: ResizeEdge) {
+  if (props.animating) return;
   const keys = edge === "bottom" ? ["ArrowUp", "ArrowDown"] : ["ArrowLeft", "ArrowRight"];
   const direction = keys.indexOf(event.key);
   if (direction < 0) return;
@@ -133,13 +139,14 @@ function resizeWithKeyboard(event: KeyboardEvent, edge: ResizeEdge) {
 }
 
 function startMenuMove(event: PointerEvent) {
+  if (props.animating) return;
   const target = event.target as HTMLElement;
   if (!target.closest(".agentMenu") || target.closest("button, input, textarea, select, a, [contenteditable], .el-input, .conversationTitle")) return;
   startInteraction(event, "move");
 }
 
 function startInteraction(event: PointerEvent, mode: "move" | ResizeEdge) {
-  if (event.button !== 0 || interaction.value || (docked.value && mode !== "left")) return;
+  if (props.animating || event.button !== 0 || interaction.value || (docked.value && mode !== "left")) return;
   event.preventDefault();
   const element = event.currentTarget as HTMLElement;
   element.setPointerCapture(event.pointerId);
@@ -225,6 +232,14 @@ onBeforeUnmount(() => {
   &:not(.docked) :deep(.agentMenu) {
     cursor: grab;
     touch-action: none;
+  }
+
+  &.animating {
+    background: var(--el-bg-color-overlay);
+    backdrop-filter: none;
+    pointer-events: none;
+    will-change: transform, opacity, filter, clip-path;
+    contain: paint;
   }
 
   &.dragging {

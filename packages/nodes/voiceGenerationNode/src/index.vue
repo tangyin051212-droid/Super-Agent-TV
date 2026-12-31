@@ -134,10 +134,9 @@ const { progress: estimatedProgress } = useEstimatedProgress(generating, "正在
 const displayProgress = computed(() => {
   if (!generating.value) return null;
   const base = estimatedProgress.value;
-  if (!base) return null;
-  // 阶段文案跟随实际步骤（准备/合成/保存），百分比沿用只前进的平滑估算。
-  const text = progress.value?.text ?? "正在合成语音";
-  return { ...base, text: `${text} ${base.percent}%` };
+  if (!base || !progress.value) return null;
+  const { stage, text } = progress.value;
+  return { ...base, stage, text: `${text} ${base.percent}%` };
 });
 const { refList } = useNodeReferences();
 const incomingAudio = computed(() => {
@@ -151,7 +150,7 @@ const incomingText = computed(() => refList.value
 const uploading = ref(false);
 const savingVoice = ref(false);
 const saveVoiceName = ref("");
-const progress = ref<{ text: string }>();
+const progress = ref<{ stage: "preparing" | "generating" | "saving"; text: string }>();
 const fileInput = ref<HTMLInputElement>();
 const sourceInput = ref<HTMLInputElement>();
 const referenceInput = ref<HTMLInputElement>();
@@ -307,12 +306,14 @@ async function saveVoicePreset() {
 async function generate() {
   if (generating.value || !canGenerate.value) return;
   generating.value = true;
-  progress.value = { text: data.value.mode === "convert" ? "正在转换音色" : data.value.mode === "clone" ? "正在克隆音色" : "正在合成语音" };
+  progress.value = { stage: "preparing", text: "正在准备文本与参考音频…" };
   const request = new AbortController();
   controller = request;
   try {
     const { directory } = await files.getWorkspaceFiles().list();
+    request.signal.throwIfAborted();
     const output = `${files.nodeMediaOutputDirectory(id, "audio")}/voice-${Date.now()}.wav`;
+    progress.value = { stage: "generating", text: data.value.mode === "convert" ? "正在转换音色" : data.value.mode === "clone" ? "正在克隆音色" : "正在合成语音" };
     if (data.value.mode === "convert") {
       const source = effectiveSource.value;
       if (!source) throw new Error("请先连接或上传原始音频");
@@ -338,7 +339,7 @@ async function generate() {
       }, request.signal);
       outputs.value.audio = { dataType: "AUDIO", value: { url: result.path, mimeType: result.mimeType } };
     }
-    progress.value = { text: "正在保存并加载音频…" };
+    progress.value = { stage: "saving", text: "正在保存并加载音频…" };
   } catch (error) {
     if (!request.signal.aborted) showNodeError(error, "语音生成失败");
   } finally {

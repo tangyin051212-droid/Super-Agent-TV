@@ -37,10 +37,103 @@ const ttsSamplingFields = {
   maxNewTokens: z.int().min(0).max(100000).optional(),
 };
 const audioMimeType = z.string().regex(/^audio\/[a-zA-Z0-9.+-]+$/);
+
+type LooseRecord = Record<string, unknown>;
+
+function asRecord(value: unknown): LooseRecord | undefined {
+  return value && typeof value === "object" && !Array.isArray(value) ? (value as LooseRecord) : undefined;
+}
+
+// 字段名必须跟 accountStore.toPublic 的真实输出对齐：核验时间是 lastCheckedAt，
+// 不是早已废弃的 checkedAt/imageCount/videoCount，否则 strict parse 会直接抛错。
+const doubaoPoolSchema = z.object({
+  tier: z.string().optional(),
+  usedPoints: z.number().optional(),
+  usedCount: z.number().optional(),
+});
+
+const doubaoAccountSchema = z.object({
+  id: z.string(),
+  platform: z.string().optional(),
+  health: z.string().optional(),
+  enabled: z.boolean().optional(),
+  busy: z.boolean().optional(),
+  available: z.boolean().optional(),
+  label: z.string().optional(),
+  nickname: z.string().optional(),
+  loginAccount: z.string().optional(),
+  lastCheckedAt: z.number().optional(),
+  totalCalls: z.number().optional(),
+  consecutiveFailures: z.number().optional(),
+  lastError: z.string().optional(),
+  subscriptionTier: z.string().optional(),
+  subscriptionLabel: z.string().optional(),
+  officialQuotaRemaining: z.number().nullable().optional(),
+  officialQuotaTotal: z.number().nullable().optional(),
+  imagePool: doubaoPoolSchema.optional(),
+  videoPool: doubaoPoolSchema.optional(),
+  profileStatus: z.string().optional(),
+});
+
+/**
+ * ACT: 豆包 / Dola 账号摘要。
+ * 1) 同时兼容 /api/doubao/status 的 {accounts:[...]} 与 /api/doubao/accounts/test 的
+ *    {ok,message,account}，否则 testDoubaoAccount 的裁剪必然报错。
+ * 2) 对外只暴露统一点数池（pointsRemaining / pointsExhausted），A/B/C 分级留在后端不外泄。
+ * 3) 单个账号形状不符只跳过该账号，绝不整调用失败；余额未知保持 null，不当成 0。
+ */
+function summarizeDoubaoAccounts(data: unknown) {
+  const record = asRecord(data);
+  const accountRecord = asRecord(record?.account);
+  const list: unknown[] = Array.isArray(data)
+    ? data
+    : Array.isArray(record?.accounts)
+      ? (record!.accounts as unknown[])
+      : accountRecord
+        ? [accountRecord]
+        : [];
+  const accounts: LooseRecord[] = [];
+  for (const item of list) {
+    const parsed = doubaoAccountSchema.safeParse(item);
+    if (!parsed.success) continue;
+    const account = parsed.data;
+    const enabled = account.enabled ?? true;
+    const busy = account.busy ?? false;
+    const health = account.health ?? "unknown";
+    const remaining = account.officialQuotaRemaining ?? null;
+    accounts.push({
+      id: account.id,
+      platform: account.platform ?? "doubao",
+      health,
+      enabled,
+      busy,
+      // 统一点数池耗尽时图片与视频一起不可用，这里必须体现给 Agent。
+      available: account.available ?? (enabled && !busy && (health === "healthy" || health === "unknown") && remaining !== 0),
+      label: account.label,
+      nickname: account.nickname,
+      loginAccount: account.loginAccount,
+      subscription: account.subscriptionLabel || account.subscriptionTier,
+      pointsRemaining: remaining,
+      pointsTotal: account.officialQuotaTotal ?? null,
+      pointsExhausted: remaining === 0,
+      lastCheckedAt: account.lastCheckedAt,
+      totalCalls: account.totalCalls,
+      consecutiveFailures: account.consecutiveFailures,
+      lastError: account.lastError || undefined,
+      profileStatus: account.profileStatus,
+    });
+  }
+  return {
+    accountCount: accounts.length,
+    accounts,
+    ...(typeof record?.ok === "boolean" ? { ok: record.ok } : {}),
+    ...(typeof record?.message === "string" ? { message: record.message } : {}),
+  };
+}
+
 const accountId = z.string().min(1).max(120);
 const perAccount = z.int().min(1).max(4).optional();
 const quoteFields = { directory, prompt: z.string().trim().max(100000), fresh: z.boolean().optional() };
-const reviewFields = { directory, canvasPath: path, nodeId: z.string().min(1).max(512), mediaType: z.enum(["image", "video"]) };
 
 function summarizeComfyStatus(data: unknown) {
   if (!data || typeof data !== "object" || Array.isArray(data)) return data;
@@ -211,14 +304,6 @@ export const appOperations: {
     transformResult: data => Array.isArray(data) ? data.map(({ providerData: _providerData, ...task }) => task) : data,
   },
   {
-    name: "listReviewableMediaTasks", description: "按画布相对路径、节点和媒体类型列出可复查的豆包/Dola、Muse 原任务回执，不启动复查。",
-    method: "POST", path: "/api/ai/media/tasks/review", injectDirectory: true, parameters: z.strictObject(reviewFields),
-  },
-  {
-    name: "reviewMediaTask", description: "按指定原回执复查并取回作品，可能重新访问本地登录的渠道。可复查已取消任务，不重新提交生成，不替换节点当前输出。用返回的 taskId 查询 getMediaTaskStatus。",
-    method: "POST", path: "/api/ai/media/tasks/review", injectDirectory: true, parameters: z.strictObject({ ...reviewFields, taskId: z.uuid() }),
-  },
-  {
     name: "listWorkspaceDirectories", description: "浏览默认工作区或本机绝对路径下的子文件夹，返回目录列表、workspaceRoot 与快捷位置。", method: "GET", path: "/api/workspaces/list",
     parameters: z.strictObject({ path: z.string().max(4096).optional(), absolutePath: z.string().max(4096).optional() }),
   },
@@ -246,25 +331,13 @@ export const appOperations: {
     refresh: { type: "provider" },
   },
   {
-    name: "getDoubaoStatus", description: "查询豆包 / Dola 账号池、点数、会员与可用模型、冷却状态、总并发及单账号并发配置。未知额度不能当作零。", method: "GET", path: "/api/doubao/status", parameters: z.strictObject({}),
+    name: "getDoubaoStatus", description: "查询豆包 / Dola 账号上次验证状态及占用情况。提交次数不是余额，unknown 不代表需要登录。", method: "GET", path: "/api/doubao/status", parameters: z.strictObject({}),
+    transformResult: summarizeDoubaoAccounts,
   },
   {
-    name: "saveDoubaoConfig", description: "更新内置豆包 / Dola 渠道的并发数、浏览器路径或首选平台（auto/doubao/dola）。", method: "PUT", path: "/api/doubao/config/save",
-    parameters: z.strictObject({
-      chromiumPath: z.string().max(1024).optional(),
-      concurrency: z.number().int().min(1).max(16).optional(),
-      perAccount: perAccount.describe("豆包单账号并发"),
-      dolaConcurrency: perAccount.describe("Dola 单账号并发"),
-      preferPlatform: z.enum(["auto", "doubao", "dola"]).optional(),
-    }),
-  },
-  {
-    name: "testDoubaoAccount", description: "检测指定豆包 / Dola 账号的连通性及 VIP 视频模型（Seedance 2.5/2.5 Flash/2.0）可用性。", method: "POST", path: "/api/doubao/accounts/test",
-    parameters: z.strictObject({ id: accountId }),
-  },
-  {
-    name: "clearDoubaoCooldown", description: "重置指定豆包 / Dola 账号的冷却与异常状态。", method: "POST", path: "/api/doubao/accounts/clearCooldown",
-    parameters: z.strictObject({ id: accountId }),
+    name: "testDoubaoAccount", description: "用对应浏览器会话重新核对豆包 / Dola 登录状态，不提交作品。", method: "POST", path: "/api/doubao/accounts/test",
+    parameters: z.strictObject({ id: z.string().regex(/^[a-zA-Z0-9_.-]{1,128}$/) }),
+    transformResult: summarizeDoubaoAccounts,
   },
   {
     name: "getMuseStatus", description: "查询内置 Muse 渠道的账号池状态（脱敏）、额度统计与运行配置。", method: "GET", path: "/api/muse/status", parameters: z.strictObject({}),
@@ -420,5 +493,11 @@ export async function runAppOperation(name: string, parameters: Record<string, u
   const result = await response.json() as { code?: number; data?: unknown; message?: string };
   if (!response.ok || result.code !== 200) throw new Error(result.message || t`应用操作失败（${response.status}）`);
   const data = result.data ?? null;
-  return operation.transformResult ? operation.transformResult(data) : data;
+  if (!operation.transformResult) return data;
+  // ACT: 裁剪只是给 Agent 省上下文的优化，接口形状变化时不能反过来把整个调用打成失败。
+  try {
+    return operation.transformResult(data);
+  } catch {
+    return data;
+  }
 }

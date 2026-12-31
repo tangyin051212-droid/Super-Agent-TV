@@ -28,7 +28,7 @@
       </template>
     </el-dropdown>
     <div
-      v-if="interactive && (documentTarget || (topVisible && slotsVisible))"
+      v-if="interactive && (documentTarget || (topVisible && slotsVisible && !pickingImageReference))"
       class="floatingSlot topSlot nodrag nopan nowheel"
       :style="{ width: typeof topWidth === 'number' ? `${topWidth}px` : topWidth }"
       @pointerdown.stop
@@ -74,6 +74,7 @@
     </div>
     <div
       v-if="interactive && $slots.bottom && (documentTarget || (bottomVisible && slotsVisible))"
+      v-show="documentTarget || !pickingImageReference"
       class="floatingSlot bottomSlot nodrag nopan nowheel"
       :style="{ width: typeof bottomWidth === 'number' ? `${bottomWidth}px` : bottomWidth }"
       @pointerdown.stop
@@ -135,7 +136,7 @@
         v-loading="loadingOptions"
         class="contentCard"
         :class="{ selected: node.selected || connectionTarget, processingCard: !!processingTask }"
-        :aria-busy="processing ? true : undefined"
+        :aria-busy="processing || generationStage ? true : undefined"
         :aria-label="processingTask?.text"
         shadow="never"
         :bodyStyle="{ padding: '8px' }"
@@ -148,7 +149,13 @@
           <div v-if="processingTask" class="processingContent" inert><slot /></div>
           <slot v-else />
         </template>
-        <div v-if="progress && !loading" class="generationProgressOverlay" role="status" aria-live="polite">
+        <generationHalftone v-if="!progress && generationStage === 'generating'" class="streamingDots" />
+        <div v-if="inlineErrorMessage && !progress" class="nodeInlineErrorBanner nodrag nopan nowheel" role="alert" @pointerdown.stop @mousedown.stop @dblclick.stop>
+          <span class="inlineErrorText">{{ inlineErrorMessage }}</span>
+          <button type="button" class="inlineErrorClose" aria-label="关闭错误提示" @click.stop="dismissInlineError">×</button>
+        </div>
+        <div v-if="progress && !loading" class="generationProgressOverlay" :class="{ generating: generationStage === 'generating' }" role="status" aria-live="polite">
+          <generationHalftone v-if="generationStage === 'generating'" />
           <div class="progressCard">
             <div class="circularProgress" :class="{ indeterminate: progress.indeterminate }" role="img" :aria-label="progress.text">
               <svg viewBox="0 0 48 48" aria-hidden="true">
@@ -218,7 +225,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, inject, nextTick, onScopeDispose, ref, shallowRef, watch, watchEffect, type Component, type ShallowRef } from "vue";
+import { computed, inject, nextTick, onScopeDispose, onMounted, ref, shallowRef, watch, watchEffect, type Component, type ShallowRef } from "vue";
 import { Handle, Position, getTransformForBounds, pointToRendererPoint, useNode, useVueFlow, wheelDelta } from "@vue-flow/core";
 import {
   IconRefresh,
@@ -238,6 +245,7 @@ import {
 } from "@tabler/icons-vue";
 import { ElCard, ElButton, ElDivider, ElDropdown, ElDropdownMenu, ElDropdownItem, ElLoading, ElMessage } from "element-plus";
 import type { DropdownInstance } from "element-plus";
+import generationHalftone from "./generationHalftone.vue";
 import { getAssetOutputs, validateConnection } from "./connection";
 import { useNodeEvent } from "./nodeEvent";
 import type { NodeConnectionFeedback, NodeData, NodeHandle } from "./connection";
@@ -260,6 +268,7 @@ const props = withDefaults(
       loading?: boolean;
       processing?: boolean | { text: string; cancelling?: boolean; cancel?: () => void };
       taskActive?: boolean;
+      streaming?: "submitting" | "generating";
       progress?: NodeGenerationProgress | null;
       readOnly?: boolean;
       previewReady?: boolean;
@@ -307,15 +316,54 @@ const cardHeight = computed(() =>
   ),
 );
 const { id: nodeId, node } = useNode();
-const activeTaskNodes = inject<Set<string> | undefined>("activeTaskNodes", undefined);
-if (activeTaskNodes) {
-  // 只在任务开始和结束时通知入边，进度数值变化不刷新连线。卸载时同步清理。
-  watch(() => !props.readOnly && !props.loading && !!(props.taskActive || props.processing || props.progress), (active, _, onCleanup) => {
-    if (!active) return;
-    activeTaskNodes.add(nodeId);
-    onCleanup(() => activeTaskNodes.delete(nodeId));
+
+// 节点内联错误：与 nodeShared/showNodeError.ts 通过 Symbol.for 共享全局 Map（跨 UMD 包通用），绝不弹 ElNotification。
+const inlineErrorState = shallowRef<{ message: string; at: number } | null>(null);
+function readInlineErrorMap(): Map<string, { message: string; title: string; at: number }> | undefined {
+  return (globalThis as typeof globalThis & { [k: symbol]: Map<string, { message: string; title: string; at: number }> })[Symbol.for("superAgentTv.nodeInlineErrors.v1")];
+}
+function syncInlineError() {
+  if (props.readOnly) { inlineErrorState.value = null; return; }
+  const map = readInlineErrorMap();
+  const entry = map?.get(nodeId);
+  inlineErrorState.value = entry && Date.now() - entry.at < 15 * 60 * 1000 ? { message: entry.message, at: entry.at } : null;
+}
+let inlinePollTimer: ReturnType<typeof setInterval> | undefined;
+onMounted(() => {
+  syncInlineError();
+  inlinePollTimer = setInterval(syncInlineError, 800);
+  (inlinePollTimer as unknown as { unref?: () => void }).unref?.();
+});
+onScopeDispose(() => { if (inlinePollTimer !== undefined) clearInterval(inlinePollTimer); });
+watch(() => [props.progress, props.processing], () => {
+  if (props.progress || props.processing) {
+    const map = readInlineErrorMap();
+    if (map?.delete(nodeId)) {
+      inlineErrorState.value = null;
+    }
+  }
+});
+const inlineErrorMessage = computed(() => (props.progress || props.loading || documentTarget.value ? "" : inlineErrorState.value?.message || ""));
+function dismissInlineError() {
+  readInlineErrorMap()?.delete(nodeId);
+  inlineErrorState.value = null;
+}
+const generationStage = computed(() => {
+  if (props.readOnly || props.loading || processingTask.value?.cancelling) return undefined;
+  return props.progress?.stage ?? props.streaming;
+});
+// 画布保活和入边动效独立更新，百分比变化不触发连线重绘。
+function trackNode(key: string, active: () => boolean) {
+  const nodes = inject<Set<string> | undefined>(key, undefined);
+  if (!nodes) return;
+  watch(active, (enabled, _, onCleanup) => {
+    if (!enabled) return;
+    nodes.add(nodeId);
+    onCleanup(() => nodes.delete(nodeId));
   }, { immediate: true });
 }
+trackNode("activeTaskNodes", () => !props.readOnly && !props.loading && !!(props.taskActive || props.processing || props.progress || props.streaming));
+trackNode("submittingNodes", () => generationStage.value === "preparing" || generationStage.value === "submitting");
 const documentContext = inject<NodeDocumentContext | undefined>("nodeDocument", undefined);
 const documentTarget = computed(() => interactive.value ? documentContext?.targets.get(nodeId) : undefined);
 const skeletonElement = ref<HTMLElement>();
@@ -540,10 +588,11 @@ function zoomCanvas(event: WheelEvent) {
   d3Zoom.value.scaleBy(d3Selection.value, 2 ** wheelDelta(event), [event.clientX - bounds.left, event.clientY - bounds.top]);
 }
 
-const pickingImageReference = inject<{ value: boolean }>("canvasImageReferencePicking", { value: false });
+// 选图监听器位于底部编辑器，拾取期间只隐藏，不卸载，否则刚点「添加」就会退出拾取。
+const pickingImageReference = inject("canvasImageReferencePicking", ref(false));
 const slotsHiddenByInteraction = ref(false);
 // ACT: 多选只操作节点；未选中的节点仍可通过 v-model 主动打开槽位。
-const slotsVisible = computed(() => !slotsHiddenByInteraction.value && !pickingImageReference.value && (!node.selected || getSelectedNodes.value.length <= 1));
+const slotsVisible = computed(() => !slotsHiddenByInteraction.value && (!node.selected || getSelectedNodes.value.length <= 1));
 onSelectionStart(() => {
   slotsHiddenByInteraction.value = true;
 });
@@ -1011,11 +1060,19 @@ watch(
       position: relative;
     }
 
+    /* 文本按流显示，在边缘保留点阵，不遮挡已经写出的内容。 */
+    .streamingDots {
+      z-index: 1;
+      opacity: 0.45;
+      mask-image: linear-gradient(to top, black, transparent 32%), linear-gradient(to left, black, transparent 12%);
+    }
+
     .generationProgressOverlay {
       position: absolute;
       inset: 0;
       z-index: 6;
       display: flex;
+      overflow: hidden;
       align-items: center;
       justify-content: center;
       padding: 12px;
@@ -1024,8 +1081,22 @@ watch(
       backdrop-filter: blur(6px);
       pointer-events: none;
 
+      &.generating {
+        background: var(--el-bg-color-overlay);
+        backdrop-filter: none;
+
+        .generationHalftone {
+          mask-image: radial-gradient(ellipse 148px 116px at center, transparent 14%, rgb(0 0 0 / 10%) 45%, black 100%);
+        }
+
+        .circularProgress { color: var(--nodeGenerationColor, var(--el-color-primary)); }
+        .progressMeta { color: var(--el-text-color-regular); }
+      }
+
       /* 删除额外矩形卡片：仅保留圆环、百分比与必要阶段说明，直接浮在遮罩上。 */
       .progressCard {
+        position: relative;
+        z-index: 1;
         display: flex;
         flex-direction: column;
         align-items: center;
@@ -1043,7 +1114,7 @@ watch(
 
         svg { width: 100%; height: 100%; transform: rotate(-90deg); overflow: visible; }
         circle { fill: none; stroke-width: 3; }
-        .progressRingTrack { stroke: color-mix(in srgb, var(--el-color-primary) 16%, var(--el-fill-color-darker)); }
+        .progressRingTrack { stroke: color-mix(in srgb, currentColor 16%, var(--el-fill-color-darker)); }
         .progressRingValue {
           stroke: currentColor;
           stroke-linecap: round;
@@ -1057,6 +1128,10 @@ watch(
         .progressPercent { position: absolute; font-size: 15px; font-weight: 600; font-variant-numeric: tabular-nums; }
         .progressPercent small { font-size: 10px; font-weight: 400; }
         .progressRingIcon { position: absolute; animation: nodeLoading 1s linear infinite; }
+        @media (prefers-reduced-motion: reduce) {
+          .progressRingValue { transition: none; }
+          &.indeterminate .progressRingValue, .progressRingIcon { animation: none; }
+        }
       }
 
       .progressHeader {

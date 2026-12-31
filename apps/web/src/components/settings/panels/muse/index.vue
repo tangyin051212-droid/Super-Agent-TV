@@ -1,65 +1,67 @@
 <template>
   <div class="accountPanel">
-    <loginAccountHeader
-      :count="status?.accounts.length"
-      :active="loginActive"
-      :starting="startingLogin"
-      :loading="loading"
-      :loadError="loadError"
-      @login="loginActive ? openDirectLoginDialog() : handleQuickLogin()"
-      @importAccounts="openImportDialog"
-      @refresh="refreshStatus" />
+    <section class="introCard">
+      <loginAccountHeader
+        :count="status?.accounts.length"
+        :active="loginActive"
+        :starting="startingLogin"
+        :loading="loading"
+        :loadError="loadError"
+        @login="loginActive ? openDirectLoginDialog() : handleQuickLogin()"
+        @importAccounts="openImportDialog"
+        @refresh="refreshStatus"
+      />
+      <p class="compactHint">登录后自动识别头像、名称、邮箱或手机号、订阅和词元额度。</p>
+    </section>
 
     <div v-if="loginState && (loginState.active || loginNoticeVisible)" class="loginBanner" role="status">
       <span>{{ directLoginTitle }}</span>
       <el-tag size="small" :type="loginTagType" effect="plain">{{ loginStatusLabel }}</el-tag>
-      <div class="bannerActions">
-        <el-button v-if="loginActive && desktopVisible" plain size="small" @click="handleFocusChrome">显示窗口</el-button>
-        <el-button v-if="loginActive" size="small" :loading="captureBusy" @click="handleCaptureNow">
-          {{ loginState.mode === "session" ? "完成并关闭" : "确认登录" }}
-        </el-button>
-        <el-button v-if="loginActive" size="small" @click="handleCancelLogin">
-          {{ loginState.mode === "session" ? "关闭窗口" : "取消登录" }}
-        </el-button>
-        <el-button v-else text size="small" @click="loginNoticeVisible = false">关闭</el-button>
-      </div>
+      <span class="bannerMsg">{{ loginState.message }}</span>
     </div>
 
     <div v-if="accounts.length" class="accountList">
-      <loginAccountRow
-        v-for="(account, index) in accounts"
+      <loginAccountCard
+        v-for="account in accounts"
         :key="account.id"
-        :account="account"
-        :index="index"
+        :avatar="account.avatar || ''"
+        :name="account.nickname || 'Muse 账号'"
+        :login="museLoginLabel(account)"
+        :plan="account.subscriptionLabel || account.quota?.plan || ''"
+        :state="accountState(account)"
+        :notice="museStateNotice(account)"
+        :enabled="account.enabled"
+        :busy="isAccountBusy(account.id)"
         :busyAction="accountBusyMap[account.id]"
-        :subtitle="account.quota?.plan"
-        unit="词元"
-        :remaining="account.tokenRemaining ?? account.quota?.tokenRemaining"
-        :total="account.tokenTotal ?? account.quota?.tokenTotal"
-        :weeklyUsedPct="account.quota?.weeklyUsedPct"
+        :switchBusy="isAccountBusy(account.id, 'toggle')"
+        :recheckBusy="isAccountBusy(account.id, 'quota')"
         @toggle="handleToggleEnabled(account, $event)"
-        @edit="openEditDialog(account, $event)"
-        @proxy="openProxyDialog(account)"
-        @remove="handleDeleteAccount(account, $event)">
-        <template #status>
-          <el-tag size="small" :type="accountStatusType(account)" effect="plain">{{ accountStatusText(account) }}</el-tag>
-          <span v-if="accountStatusDetail(account)" class="healthReason" :title="accountStatusDetail(account)">{{ accountStatusDetail(account) }}</span>
-        </template>
-        <template #action>
-          <el-button
-            size="small"
-            :disabled="isAccountBusy(account.id)"
-            :loading="isAccountBusy(account.id, 'quota')"
-            @click="handleQueryQuota(account)">
-            查额度
-          </el-button>
+        @recheck="handleQueryQuota(account)"
+        @open="handleOpenAccountSession(account)"
+        @relogin="handleOpenAccountChrome(account)"
+        @remove="handleDeleteAccount(account)"
+      >
+        <template #quota>
+          <div class="quotaGrid">
+            <div class="quotaItem">
+              <span class="quotaLabel">词元余额</span>
+              <strong>{{ tokenBalanceText(account) }}</strong>
+              <small>{{ account.tokenTotal || account.quota?.tokenTotal ? `总计 ${formatTokenTotal(account.tokenTotal ?? account.quota?.tokenTotal)}` : "平台词元余额" }}</small>
+            </div>
+            <div class="quotaItem">
+              <span class="quotaLabel">本周用量</span>
+              <strong>{{ account.quota?.weeklyUsedPct != null ? `已用 ${account.quota.weeklyUsedPct}%` : "未知" }}</strong>
+              <small>{{ account.quota?.weeklyReset ? `重置时间 ${account.quota.weeklyReset}` : (museLimitHint(account) || "周限额使用情况") }}</small>
+            </div>
+          </div>
         </template>
         <template #more>
-          <el-dropdown-item :disabled="loginActive" @click="handleOpenAccountSession(account)">打开账号</el-dropdown-item>
-          <el-dropdown-item :disabled="loginActive" @click="handleOpenAccountChrome(account)">重新登录</el-dropdown-item>
+          <el-dropdown-item @click="openEditDialog(account, true)">更新 Cookie</el-dropdown-item>
+          <el-dropdown-item @click="openEditDialog(account, false)">编辑备注</el-dropdown-item>
         </template>
-      </loginAccountRow>
+      </loginAccountCard>
     </div>
+    <el-empty v-if="!accounts.length && !loading" description="尚未添加 Muse 账号" :image-size="60" />
 
     <section aria-labelledby="museConfigTitle">
       <el-collapse v-model="configExpanded">
@@ -68,6 +70,16 @@
             <span id="museConfigTitle" class="collapseTitle">运行设置</span>
           </template>
           <div class="configForm">
+            <div class="configRow">
+              <label for="museChromiumPath">Chrome / Edge 路径（留空自动探测）</label>
+              <el-input
+                id="museChromiumPath"
+                v-model="configDraft.chromiumPath"
+                dir="ltr"
+                clearable
+                :placeholder="status?.chromium.path || '自动探测本机 Chrome / Edge 路径'" />
+            </div>
+
             <div class="configGrid">
               <div class="configRow">
                 <label for="museConcurrency">Muse 总并发</label>
@@ -149,53 +161,9 @@
           </div>
         </template>
 
-        <el-collapse v-model="loginOptionExpanded" class="directOptionCollapse">
-          <el-collapse-item name="options">
-            <template #title>
-              <span class="directOptionTitle">代理设置</span>
-            </template>
-            <div class="dialogForm">
-              <div class="fieldGroup">
-                <label>登录代理（可选）</label>
-                <el-input
-                  v-model="loginForm.proxyServer"
-                  dir="ltr"
-                  placeholder="留空使用直连"
-                  clearable />
-              </div>
-              <div v-if="loginForm.proxyServer.trim()" class="fieldGrid">
-                <div class="fieldGroup">
-                  <label>代理用户名（可选）</label>
-                  <el-input v-model="loginForm.proxyUsername" dir="ltr" clearable />
-                </div>
-                <div class="fieldGroup">
-                  <label>代理密码（可选）</label>
-                  <el-input v-model="loginForm.proxyPassword" type="password" showPassword dir="ltr" clearable />
-                </div>
-              </div>
-              <div class="directOptionActions">
-                <el-button size="small" type="primary" plain :loading="startingLogin" @click="handleStartLogin">
-                  应用并重新加载
-                </el-button>
-              </div>
-            </div>
-          </el-collapse-item>
-        </el-collapse>
       </div>
       <template #footer>
-        <div class="proxyDialogFooter">
-          <div>
-            <el-button v-if="desktopVisible && loginActive" plain size="small" :icon="IconBrowser" @click="handleFocusChrome">
-              显示窗口
-            </el-button>
-          </div>
-          <div class="proxyDialogRight">
-            <el-button v-if="loginActive" size="small" :loading="captureBusy" @click="handleCaptureNow">
-              确认登录
-            </el-button>
-            <el-button size="small" @click="handleCancelLogin">取消登录</el-button>
-          </div>
-        </div>
+        <el-button @click="handleCancelLogin">取消</el-button>
       </template>
     </el-dialog>
 
@@ -222,15 +190,6 @@
             dir="ltr"
             :rows="6"
             :placeholder="importForm.batch ? '每行一条 Cookie' : '粘贴 Cookie 字符串或 JSON'" />
-        </div>
-
-        <div class="fieldGroup">
-          <label>代理地址（可选）</label>
-          <el-input
-            v-model="importForm.proxyServer"
-            dir="ltr"
-            placeholder="留空使用直连"
-            clearable />
         </div>
 
         <div v-if="!importForm.batch" class="fieldGroup">
@@ -280,68 +239,20 @@
       </template>
     </el-dialog>
 
-    <!-- 单账号代理配置弹窗 -->
-    <el-dialog
-      v-model="proxyDialogVisible"
-      title="代理设置"
-      width="min(540px, calc(100vw - 32px))"
-      alignCenter
-      appendToBody>
-      <div class="dialogForm">
-        <div class="fieldGroup">
-          <label>代理地址</label>
-          <el-input
-            v-model="proxyForm.server"
-            dir="ltr"
-            placeholder="留空使用直连"
-            clearable />
-        </div>
-        <div class="fieldGrid">
-          <div class="fieldGroup">
-            <label>用户名（可选）</label>
-            <el-input v-model="proxyForm.username" dir="ltr" clearable />
-          </div>
-          <div class="fieldGroup">
-            <label>密码（可选）</label>
-            <el-input
-              v-model="proxyForm.password"
-              type="password"
-              showPassword
-              dir="ltr"
-              :placeholder="proxyForm.hasSavedPassword ? '留空保留已保存的密码' : '无密码可留空'"
-              clearable />
-          </div>
-        </div>
-      </div>
-      <template #footer>
-        <div class="proxyDialogFooter">
-          <div class="proxyDialogRight">
-            <el-button v-if="proxyTarget?.proxy" type="warning" plain :loading="savingProxy" @click="handleClearProxy">
-              清除代理
-            </el-button>
-            <el-button @click="proxyDialogVisible = false">取消</el-button>
-            <el-button type="primary" :loading="savingProxy" @click="handleSaveProxy">保存代理</el-button>
-          </div>
-        </div>
-      </template>
-    </el-dialog>
   </div>
 </template>
 
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from "vue";
 import { ElMessage, ElMessageBox } from "element-plus";
-import { IconBrowser } from "@tabler/icons-vue";
 import errorNotice from "@super-agent-tv/node-shared/errorNotice";
 import { maskedLogin, useLoginDisplay } from "@/lib/loginAccount";
 import loginAccountHeader from "../loginAccountHeader.vue";
-import loginAccountRow from "../loginAccountRow.vue";
+import loginAccountCard from "../loginAccountCard.vue";
 import {
   addMuseAccounts,
   cancelMuseLogin,
-  captureMuseLoginNow,
   deleteMuseAccount,
-  focusMuseLogin,
   getMuseLoginStatus,
   getMuseStatus,
   queryMuseAccountQuota,
@@ -355,6 +266,13 @@ import {
   type MusePublicAccount,
   type MuseStatusResponse,
 } from "@/api/muse";
+import {
+  accountFailureNotice,
+  accountStateOf,
+  hasAccountProfile,
+  shortenStateDetail,
+  type AccountSessionState,
+} from "@/lib/accountState";
 
 const props = withDefaults(defineProps<{ visible?: boolean }>(), { visible: true });
 
@@ -364,12 +282,12 @@ const status = ref<MuseStatusResponse | null>(null);
 const loginDisplay = useLoginDisplay();
 const loginState = ref<MuseInteractiveLoginState | null>(null);
 const loginNoticeVisible = ref(false);
-const captureBusy = ref(false);
 const savingConfig = ref(false);
 const configExpanded = ref<string[]>([]);
 const accountBusyMap = reactive<Record<string, string>>({});
 
 const configDraft = reactive({
+  chromiumPath: "",
   concurrency: 2,
   perAccount: 2,
 });
@@ -380,7 +298,6 @@ const loginDialogTarget = ref<MusePublicAccount | null>(null);
 const startingLogin = ref(false);
 const stepSubmitting = ref(false);
 const submittingActionId = ref("");
-const loginOptionExpanded = ref<string[]>([]);
 const stepValues = reactive<Record<string, string>>({});
 const stepChecks = reactive<Record<string, boolean>>({});
 let lastPromptSignature = "";
@@ -411,17 +328,6 @@ const editForm = reactive({
   id: "",
   notes: "",
   rawCookies: "",
-});
-
-// 代理配置弹窗
-const proxyDialogVisible = ref(false);
-const proxyTarget = ref<MusePublicAccount | null>(null);
-const savingProxy = ref(false);
-const proxyForm = reactive({
-  server: "",
-  username: "",
-  password: "",
-  hasSavedPassword: false,
 });
 
 let loginPollTimer: ReturnType<typeof setInterval> | null = null;
@@ -463,33 +369,63 @@ function isAccountBusy(id: string, action?: string) {
   return action ? current === action : Boolean(current);
 }
 
-function isExpired(account: MusePublicAccount) {
-  return account.expiresSource === "real" && !!account.expiresAt && account.expiresAt <= Date.now() / 1000;
-}
+/** 后端会话状态 → 统一账号状态口径的会话档位。 */
+const MUSE_SESSION_BY_STATUS: Record<string, AccountSessionState> = {
+  ok: "ready",
+  expired: "expired",
+  error: "failed",
+  unknown: "unknown",
+};
 
-function hasRecentError(account: MusePublicAccount) {
-  return Boolean(account.lastError?.trim());
+/** 五平台统一的账号状态判定：最近一次整套识别结果优先于会话健康度。 */
+function accountState(account: MusePublicAccount) {
+  return accountStateOf({
+    enabled: account.enabled,
+    session: MUSE_SESSION_BY_STATUS[account.status] ?? "unknown",
+    hasProfile: hasAccountProfile(account, account.quota ?? account),
+    profileStatus: account.profileStatus,
+    profileNotice: account.profileNotice,
+    lastError: account.lastError,
+  });
 }
 
 function accountStatusType(account: MusePublicAccount) {
-  if (isExpired(account)) return "danger";
-  if (account.status === "error") return "danger";
-  if (hasRecentError(account)) return "warning";
-  if (account.status === "ok") return "success";
-  return "info";
+  return accountState(account).tone;
 }
 
 function accountStatusText(account: MusePublicAccount) {
-  if (isExpired(account)) return "登录已过期";
-  if (account.status === "error") return "异常";
-  if (hasRecentError(account)) return "最近异常";
-  if (account.status === "ok") return "正常";
-  return "未检测";
+  return accountState(account).text;
 }
 
-function cleanStatusReason(value?: string | null, maxLength = 160) {
-  const text = (value ?? "").replace(/\s+/g, " ").trim();
-  return text.length > maxLength ? `${text.slice(0, maxLength)}…` : text;
+function museLoginLabel(account: MusePublicAccount) {
+  const masked = maskedLogin(account.loginAccount || "") || (account.loginAccount?.includes("@") ? account.loginAccount : "");
+  if (masked) return masked;
+  const key = accountState(account).key;
+  if (key === "reauth") return "登录已过期，请重新登录";
+  if (key === "network") return "暂时读不到账号页面";
+  return "暂未识别邮箱或手机号";
+}
+
+function museStateNotice(account: MusePublicAccount) {
+  const state = accountState(account);
+  if (state.key === "ok" || state.key === "disabled") return "";
+  return shortenStateDetail(state.detail || state.text, 88);
+}
+
+function formatTokenTotal(value?: number) {
+  return typeof value === "number" && Number.isFinite(value) ? value.toLocaleString("zh-CN") : "";
+}
+
+function tokenBalanceText(account: MusePublicAccount) {
+  const v = account.tokenRemaining ?? account.quota?.tokenRemaining;
+  return typeof v === "number" && Number.isFinite(v) ? `${v.toLocaleString("zh-CN")} 词元` : "未读取";
+}
+
+function museLimitHint(account: MusePublicAccount) {
+  if (account.videoLimit === "weekly") return "本周视频次数已用尽";
+  if (account.videoLimit === "quota") return "视频额度不足";
+  if (account.imageLimited) return "图片额度不足";
+  return "";
 }
 
 function formatExpireAt(seconds: number) {
@@ -499,17 +435,14 @@ function formatExpireAt(seconds: number) {
 }
 
 function accountStatusDetail(account: MusePublicAccount) {
-  const lastError = cleanStatusReason(account.lastError);
-  if (isExpired(account)) {
-    const expiredAt = account.expiresAt ? `（${formatExpireAt(account.expiresAt)} 到期）` : "";
-    return lastError ? `登录凭证已过期${expiredAt}；最近异常：${lastError}` : `登录凭证已过期${expiredAt}，请重新登录或更新 Cookie`;
-  }
-  if (account.status === "error") return lastError || "账号检测异常，请重新校验";
-  if (lastError) return `最近异常：${lastError}`;
-  return "";
+  const state = accountState(account);
+  if (state.key === "reauth" && account.expiresAt && account.expiresAt <= Date.now() / 1000)
+    return `登录凭证已于 ${formatExpireAt(account.expiresAt)} 到期，请重新登录或导入新的 Cookie`;
+  return state.detail;
 }
 
 function syncConfigDraft(config: MuseConfig) {
+  configDraft.chromiumPath = config.chromiumPath ?? "";
   configDraft.concurrency = config.concurrency;
   configDraft.perAccount = config.perAccount ?? 2;
 }
@@ -627,14 +560,13 @@ async function handleQuickLogin(target?: MusePublicAccount) {
   loginForm.proxyServer = target?.proxy?.server ?? "";
   loginForm.proxyUsername = target?.proxy?.username ?? "";
   loginForm.proxyPassword = "";
-  loginOptionExpanded.value = [];
   resetStepDraft();
   directLoginVisible.value = true;
   await handleStartLogin();
 }
 
 async function handleOpenAccountSession(account: MusePublicAccount) {
-  accountBusyMap[account.id] = "session";
+  accountBusyMap[account.id] = "open";
   loginDialogTarget.value = account;
   resetStepDraft();
   try {
@@ -658,7 +590,7 @@ async function handleOpenAccountSession(account: MusePublicAccount) {
 }
 
 async function handleOpenAccountChrome(account: MusePublicAccount) {
-  accountBusyMap[account.id] = "open";
+  accountBusyMap[account.id] = "relogin";
   try {
     await handleQuickLogin(account);
   } finally {
@@ -666,29 +598,13 @@ async function handleOpenAccountChrome(account: MusePublicAccount) {
   }
 }
 
-async function handleFocusChrome() {
-  try {
-    await focusMuseLogin();
-  } catch {
-    ElMessage.warning("无法显示窗口，请稍后重试");
-  }
-}
-
 async function handleStartLogin() {
   startingLogin.value = true;
   resetStepDraft();
   try {
-    const proxy = loginForm.proxyServer.trim()
-      ? {
-          server: loginForm.proxyServer.trim(),
-          username: loginForm.proxyUsername.trim() || undefined,
-          password: loginForm.proxyPassword.trim() || undefined,
-        }
-      : undefined;
     const state = await startMuseLogin({
       label: loginDialogTarget.value?.label,
       accountId: loginDialogTarget.value?.id,
-      proxy,
     });
     loginState.value = state;
     syncPromptInputs(state);
@@ -754,27 +670,6 @@ function handleSubmitPrimaryStep() {
   void handleSubmitStep(primary);
 }
 
-async function handleCaptureNow() {
-  captureBusy.value = true;
-  try {
-    const state = await captureMuseLoginNow();
-    loginState.value = state;
-    if (state.status === "success") {
-      stopLoginPolling();
-      directLoginVisible.value = false;
-      resetStepDraft();
-      ElMessage.success("账号状态已更新");
-      await refreshLoginAccount(state);
-    } else {
-      ElMessage.warning("登录尚未完成");
-    }
-  } catch {
-    ElMessage.error("确认失败，请稍后重试");
-  } finally {
-    captureBusy.value = false;
-  }
-}
-
 async function handleCancelLogin() {
   try {
     const state = await cancelMuseLogin();
@@ -807,7 +702,6 @@ async function handleImportSubmit() {
     const result = await addMuseAccounts({
       rawCookies: importForm.rawCookies,
       notes: importForm.notes.trim() || undefined,
-      proxy: importForm.proxyServer.trim() || undefined,
       batch: importForm.batch,
       loginAccount: importForm.batch ? undefined : importForm.loginAccount.trim() || undefined,
     });
@@ -870,75 +764,42 @@ async function handleToggleEnabled(account: MusePublicAccount, enabled: boolean)
 }
 
 async function handleQueryQuota(account: MusePublicAccount) {
+  if (isAccountBusy(account.id)) return;
   accountBusyMap[account.id] = "quota";
   try {
     const quota = await queryMuseAccountQuota(account.id);
-    if (quota.tokenRemaining != null || quota.tokenTotal != null) ElMessage.success("已更新词元额度");
-    else ElMessage.info(quota.weeklyUsedPct != null ? "仅查询到本周使用比例" : "平台暂未提供词元数值");
-  } catch {
-    ElMessage.error("词元额度查询失败，请稍后重试");
+    if (quota.tokenRemaining != null || quota.tokenTotal != null) ElMessage.success("已重新识别账号资料与词元额度");
+    else if (quota.weeklyUsedPct != null) ElMessage.success("账号资料已重新识别（平台暂未提供词元余额数值）");
+    else ElMessage.success("账号资料已重新识别");
+  } catch (error) {
+    const failure = accountFailureNotice(error);
+    if (failure.key === "reauth") {
+      ElMessage.error("登录已过期，请重新登录");
+      try {
+        await ElMessageBox.confirm("重新登录后，系统会自动识别账号资料与词元额度。", "登录已过期", {
+          type: "warning",
+          confirmButtonText: "重新登录",
+          cancelButtonText: "稍后",
+        });
+        void handleOpenAccountChrome(account);
+      } catch {
+        // 用户选择稍后处理，卡片上保留「重新登录」入口。
+      }
+    } else if (failure.key === "network") {
+      ElMessage.warning("网络连接异常：页面暂时读不到，已保留上次识别资料");
+    } else {
+      ElMessage.warning(failure.detail || failure.title);
+    }
   } finally {
     await refreshStatus();
     delete accountBusyMap[account.id];
   }
 }
 
-function openProxyDialog(account: MusePublicAccount) {
-  proxyTarget.value = account;
-  proxyForm.server = account.proxy?.server ?? "";
-  proxyForm.username = account.proxy?.username ?? "";
-  proxyForm.password = "";
-  proxyForm.hasSavedPassword = account.proxy?.hasPassword ?? false;
-  proxyDialogVisible.value = true;
-}
-
-async function handleSaveProxy() {
-  if (!proxyTarget.value) return;
-  savingProxy.value = true;
+async function handleDeleteAccount(account: MusePublicAccount, displayAccount?: string) {
+  const labelText = displayAccount || account.nickname || account.loginAccount || account.label;
   try {
-    const server = proxyForm.server.trim();
-    if (!server) {
-      await updateMuseAccount({ id: proxyTarget.value.id, clearProxy: true });
-      ElMessage.success("已清除代理，恢复直连");
-    } else {
-      await updateMuseAccount({
-        id: proxyTarget.value.id,
-        proxy: {
-          server,
-          username: proxyForm.username.trim() || undefined,
-          password: proxyForm.password.trim() || undefined,
-        },
-        keepProxyPassword: proxyForm.hasSavedPassword && !proxyForm.password.trim(),
-      });
-      ElMessage.success("账号代理已保存");
-    }
-    proxyDialogVisible.value = false;
-    await refreshStatus();
-  } catch {
-    ElMessage.error("代理保存失败，请检查设置后重试");
-  } finally {
-    savingProxy.value = false;
-  }
-}
-
-async function handleClearProxy() {
-  if (!proxyTarget.value) return;
-  savingProxy.value = true;
-  try {
-    await updateMuseAccount({ id: proxyTarget.value.id, clearProxy: true });
-    proxyDialogVisible.value = false;
-    ElMessage.success("已清除该账号代理");
-    await refreshStatus();
-  } catch {
-    ElMessage.error("清除代理失败，请重试");
-  } finally {
-    savingProxy.value = false;
-  }
-}
-
-async function handleDeleteAccount(account: MusePublicAccount, displayAccount: string) {
-  try {
-    await ElMessageBox.confirm(`确定删除登录账号「${displayAccount}」吗？删除后需要重新登录或导入。`, "删除确认", {
+    await ElMessageBox.confirm(`确定删除登录账号「${labelText}」吗？删除后需要重新登录或导入。`, "删除确认", {
       type: "warning",
       confirmButtonText: "删除",
       cancelButtonText: "取消",
@@ -997,25 +858,74 @@ onBeforeUnmount(() => {
 
 <style lang="scss" scoped src="../loginAccountPanel.scss"></style>
 <style lang="scss" scoped>
-.healthReason {
-  max-width: 280px;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+.introCard {
+  padding: 16px;
+  border: 1px solid var(--el-border-color-light);
+  border-radius: 12px;
+  background: var(--el-bg-color-overlay);
+}
+
+.compactHint {
+  margin: 6px 0 0;
   color: var(--el-text-color-secondary);
   font-size: 12px;
+  line-height: 1.6;
 }
-.directOptionCollapse {
-  margin-top: 4px;
 
-  .directOptionTitle {
-    font-size: 12px;
+.accountList {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.loginBanner {
+  font-size: 12px;
+
+  .bannerMsg {
+    min-width: 0;
+    flex: 1;
+    overflow: hidden;
     color: var(--el-text-color-secondary);
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+}
+
+.quotaGrid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.quotaItem {
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+  gap: 6px;
+  padding: 10px 12px;
+  border-radius: 8px;
+  background: var(--el-fill-color-light);
+
+  .quotaLabel {
+    color: var(--el-text-color-secondary);
+    font-size: 12px;
   }
 
-  .directOptionActions {
-    display: flex;
-    justify-content: flex-end;
+  strong {
+    color: var(--el-text-color-primary);
+    font-size: 15px;
   }
+
+  small {
+    overflow: hidden;
+    color: var(--el-text-color-secondary);
+    font-size: 11px;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+}
+
+@media (max-width: 680px) {
+  .quotaGrid { grid-template-columns: 1fr; }
 }
 </style>

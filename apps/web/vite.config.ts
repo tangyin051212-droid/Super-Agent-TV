@@ -9,6 +9,11 @@ import postcssConfig from "../../postcss.config.ts";
 import { i18nPlugin } from "@super-agent-tv/i18n/vite";
 
 const serverOrigin = `http://127.0.0.1:${process.env.SUPER_AGENT_TV_SERVER_PORT || 3000}`;
+const webPort = Number(process.env.SUPER_AGENT_TV_WEB_PORT || 5173);
+
+if (!Number.isInteger(webPort) || webPort < 1 || webPort > 65535) {
+  throw new Error("SUPER_AGENT_TV_WEB_PORT 必须是 1–65535 之间的整数");
+}
 
 export default defineConfig(({ command }) => ({
   css: { postcss: postcssConfig },
@@ -16,14 +21,25 @@ export default defineConfig(({ command }) => ({
     "import.meta.env.appVersion": JSON.stringify(desktopConfig.app.version),
   },
   server: {
+    port: webPort,
+    strictPort: true,
     proxy: {
       "/mcp": { target: serverOrigin, changeOrigin: false },
       "/a2a": { target: serverOrigin, changeOrigin: false },
       "/api": {
         target: serverOrigin,
         changeOrigin: false,
+        timeout: 0,
+        proxyTimeout: 0,
         configure(proxy) {
           proxy.on("proxyReq", (request, incoming) => {
+            // In split-port development the browser origin is :3000 while
+            // the source server listens on :3001. Forward the local origin
+            // to the target so the server's same-host desktop request guard
+            // treats proxied account-management calls as local app calls.
+            request.setHeader("origin", serverOrigin);
+            request.setHeader("referer", `${serverOrigin}/`);
+            request.setHeader("host", `127.0.0.1:${process.env.SUPER_AGENT_TV_SERVER_PORT || 3000}`);
             request.setHeader("x-super-agent-tv-local-client", ["127.0.0.1", "::1", "::ffff:127.0.0.1"].includes(incoming.socket.remoteAddress ?? "") ? "1" : "0");
           });
         },

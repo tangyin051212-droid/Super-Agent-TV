@@ -1,90 +1,102 @@
 <template>
   <div class="mcpPanel">
-    <section class="settingSection" aria-labelledby="mcpEnabledTitle">
-      <div class="settingHeader">
-        <h3 id="mcpEnabledTitle">开启 MCP</h3>
-        <el-switch :modelValue="mcpSettings.enabled" :loading="saving" aria-label="开启 MCP" @change="(value) => setEnabled(value === true)" />
-      </div>
-      <p class="description">允许外部 Coding 工具和 Agent 操作 Super-Agent-TV。开启后，将客户端配置添加到对应工具中。</p>
-    </section>
-
-    <section class="settingSection" aria-labelledby="mcpConnectionTitle">
-      <div class="settingHeader">
-        <h3 id="mcpConnectionTitle">连接状态</h3>
-        <el-button text :icon="IconRefresh" :loading="loading" :disabled="saving" @click="refreshStatus">刷新</el-button>
-      </div>
-      <el-alert v-if="statusError" type="error" :closable="false" showIcon><template #title><errorNotice :message="statusError" /></template></el-alert>
-      <template v-else-if="status">
-        <div class="connectionState">
-          <el-tag :type="status.enabled ? 'success' : 'info'" effect="plain">{{ status.enabled ? "已开启" : "已关闭" }}</el-tag>
-          <span v-if="status.enabled">{{ status.connections.length }} 个界面已连接</span>
+    <section class="switchBar" :class="{ enabled: mcpSettings.enabled }" aria-labelledby="mcpEnabledTitle">
+      <div class="switchCopy">
+        <div class="heading">
+          <h3 id="mcpEnabledTitle">开启 MCP</h3>
+          <span class="switchState" role="status">{{ mcpSettings.enabled ? "已开启" : "已关闭" }}</span>
         </div>
-        <ul v-if="status.enabled && status.connections.length" class="connectionList">
-          <li v-for="connection in status.connections" :key="connection.id">
-            <span>{{ connection.state.directory || "首页" }}</span>
-            <small v-if="connection.state.directory">{{ connection.state.panel === "document" ? "文档" : "画布" }}</small>
-          </li>
-        </ul>
-      </template>
-      <p class="description">画布与节点操作需要 Super-Agent-TV 界面保持打开。</p>
+        <p id="mcpDescription">允许外部 Coding 工具和 Agent 操作 Super-Agent-TV。开启后，将客户端配置添加到对应工具中。</p>
+      </div>
+      <dawnSwitch :modelValue="mcpSettings.enabled" :busy="saving" aria-describedby="mcpDescription" @change="setEnabled" />
     </section>
 
-    <section class="settingSection" aria-labelledby="mcpEndpointTitle">
-      <h3 id="mcpEndpointTitle">服务地址</h3>
-      <div class="portSetting">
-        <label for="mcpPort">首选本地端口</label>
-        <el-input-number id="mcpPort" v-model="portDraft" :min="1" :max="65535" :precision="0" controlsPosition="right" size="small" :disabled="saving" />
-        <el-button size="small" :loading="saving" :disabled="portDraft === undefined || portDraft === (status?.preferredPort ?? mcpSettings.port)" @click="savePort">保存</el-button>
-      </div>
-      <p class="description">默认 10588，占用时自动顺延。保存后自动切换 MCP 端口，地址变化后请重新复制客户端配置。</p>
-      <el-input :modelValue="status?.endpoint ?? ''" dir="ltr" readonly aria-label="MCP 服务地址" />
-      <p v-if="status?.port" class="description">当前本地监听端口：{{ status.port }}</p>
-      <p v-if="status?.port && status.port !== status.preferredPort && !status.error" class="description">首选端口 {{ status.preferredPort }} 已被占用，已顺延至 {{ status.port }}。</p>
-      <el-alert v-if="status?.error" class="listenerError" type="error" :closable="false" showIcon><template #title><errorNotice :message="status.error" /></template></el-alert>
-      <div class="actions">
-        <el-button :icon="IconCopy" :disabled="!mcpSettings.enabled || !status?.httpAvailable || installBusy" @click="copyConfig('http')">复制 HTTP 配置</el-button>
-        <el-button v-if="status?.stdio" :icon="IconTerminal2" :disabled="!mcpSettings.enabled || installBusy" @click="copyConfig('stdio')">复制 stdio 配置</el-button>
-      </div>
-      <p class="description">HTTP 配置包含访问凭证，请仅提供给可信的客户端。</p>
-    </section>
+    <div class="settingsGrid">
+      <div class="column">
+        <section aria-labelledby="mcpConnectionTitle">
+          <div class="heading">
+            <h3 id="mcpConnectionTitle"><icon-activity :size="18" aria-hidden="true" />连接状态</h3>
+            <span v-if="status?.enabled" class="connectionCount" role="status">{{ status.connections.length }} 个界面已连接</span>
+            <el-button class="refresh" text size="small" :icon="IconRefresh" :loading="loading" :disabled="saving" @click="refreshStatus">刷新</el-button>
+          </div>
+          <el-alert v-if="statusError" type="error" :closable="false" showIcon><template #title><errorNotice :message="statusError" /></template></el-alert>
+          <ul v-else-if="status?.enabled && status.connections.length" class="connectionList">
+            <li v-for="connection in status.connections" :key="connection.id">
+              <icon-folder v-if="connection.state.directory" :size="16" aria-hidden="true" />
+              <icon-home v-else :size="16" aria-hidden="true" />
+              <bdi>{{ connection.state.directory || "首页" }}</bdi>
+              <small v-if="connection.state.directory">{{ connection.state.panel === "document" ? "文档" : "画布" }}</small>
+            </li>
+          </ul>
+          <p>画布与节点操作需要 Super-Agent-TV 界面保持打开。</p>
+        </section>
 
-    <section class="settingSection" aria-labelledby="mcpSkillTitle">
-      <h3 id="mcpSkillTitle">Super-Agent-TV Skill</h3>
-      <p class="description">教外部 Agent 组合使用 Super-Agent-TV 工具。将 SKILL.md 安装到对应 Coding 工具的技能目录。</p>
-      <div class="actions">
-        <el-button :icon="IconFileText" :loading="skillAction === 'view'" :disabled="!!skillAction" @click="handleSkill('view')">查看 Skill</el-button>
-        <el-button :icon="IconCopy" :loading="skillAction === 'copy'" :disabled="!!skillAction" @click="handleSkill('copy')">复制</el-button>
-        <el-button :icon="IconDownload" :loading="skillAction === 'download'" :disabled="!!skillAction" @click="handleSkill('download')">导出 Skill</el-button>
+        <section aria-labelledby="mcpEndpointTitle">
+          <div class="heading">
+            <h3 id="mcpEndpointTitle"><icon-server :size="18" aria-hidden="true" />服务地址</h3>
+            <span v-if="status?.port" class="listenerPort">当前本地监听端口：{{ status.port }}</span>
+          </div>
+          <el-input v-if="status?.endpoint" class="endpoint" :modelValue="status.endpoint" dir="ltr" readonly aria-label="MCP 服务地址" />
+          <el-alert v-if="status?.error" type="error" :closable="false" showIcon><template #title><errorNotice :message="status.error" /></template></el-alert>
+          <p v-else-if="status?.port && status.port !== status.preferredPort" class="portWarning">首选端口 {{ status.preferredPort }} 已被占用，已顺延至 {{ status.port }}。</p>
+          <div class="actions">
+            <el-button :icon="IconCopy" :disabled="!mcpSettings.enabled || !status?.httpAvailable || installBusy" @click="copyConfig('http')">复制 HTTP 配置</el-button>
+            <el-button v-if="status?.stdio" :icon="IconTerminal2" :disabled="!mcpSettings.enabled || installBusy" @click="copyConfig('stdio')">复制 stdio 配置</el-button>
+          </div>
+          <p class="notice"><icon-shield-lock :size="15" aria-hidden="true" />HTTP 配置包含访问凭证，请仅提供给可信的客户端。</p>
+          <div class="portSetting">
+            <label for="mcpPort">首选本地端口</label>
+            <el-input-number id="mcpPort" v-model="portDraft" :min="1" :max="65535" :precision="0" controlsPosition="right" size="small" :disabled="saving" />
+            <el-button size="small" :loading="savingPort" :disabled="saving || portDraft == null || portDraft === (status?.preferredPort ?? mcpSettings.port)" @click="savePort">保存</el-button>
+          </div>
+          <p>默认 10588，占用时自动顺延。保存后自动切换 MCP 端口，地址变化后请重新复制客户端配置。</p>
+        </section>
       </div>
-    </section>
 
-    <section class="settingSection" aria-labelledby="mcpInstallTitle">
-      <h3 id="mcpInstallTitle">一键安装提示词</h3>
-      <p class="description">粘贴到目标客户端，安装或更新 MCP 与 Skill。重连后可核对手册版本和画布工具。</p>
-      <template v-if="mcpSettings.enabled && (status?.stdio || status?.httpAvailable)">
-        <div class="actions">
-          <el-radio-group v-model="installClient" aria-label="目标客户端" size="small" :disabled="!!promptAction">
-            <el-radio-button value="auto">自动识别</el-radio-button>
-            <el-radio-button value="claude">Claude Code</el-radio-button>
-            <el-radio-button value="codex">Codex</el-radio-button>
-          </el-radio-group>
-          <el-radio-group v-if="status?.stdio" v-model="installTransport" aria-label="连接方式" size="small" :disabled="!!promptAction">
-            <el-radio-button value="stdio">本机 stdio</el-radio-button>
-            <el-radio-button value="http" :disabled="!status.httpAvailable">HTTP</el-radio-button>
-          </el-radio-group>
-        </div>
-        <p v-if="transport === 'stdio'" class="description">仅限同机使用。提示词包含本机路径，不含访问凭证。</p>
-        <p v-else class="description">HTTP 提示词和导出文件包含访问凭证，请仅提供给可信的客户端。</p>
-        <div class="actions">
-          <el-button type="primary" :icon="IconCopy" :loading="promptAction === 'copy'" :disabled="installBusy" @click="handlePrompt('copy')">复制安装提示词</el-button>
-          <el-button :icon="IconFileText" :loading="promptAction === 'view'" :disabled="installBusy" @click="handlePrompt('view')">查看全文</el-button>
-          <el-button :icon="IconDownload" :loading="promptAction === 'download'" :disabled="installBusy" @click="handlePrompt('download')">导出为文本</el-button>
-        </div>
-      </template>
-      <p v-else-if="status?.enabled && status.endpoint" class="description">请使用本机地址或 HTTPS 访问，并确认凭证有效。</p>
-      <p v-else class="description">开启 MCP 并确认服务地址可用后，即可复制安装提示词。</p>
-      <el-alert v-if="installError" type="error" :closable="false" showIcon><template #title><errorNotice :message="installError" /></template></el-alert>
-    </section>
+      <div class="column">
+        <section aria-labelledby="mcpInstallTitle">
+          <h3 id="mcpInstallTitle"><icon-terminal-2 :size="18" aria-hidden="true" />一键安装提示词</h3>
+          <p>粘贴到目标客户端，安装或更新 MCP 与 Skill。重连后可核对手册版本和画布工具。</p>
+          <template v-if="mcpSettings.enabled && (status?.stdio || status?.httpAvailable)">
+            <div class="optionRow">
+              <span id="mcpClientLabel">目标客户端</span>
+              <el-radio-group v-model="installClient" aria-labelledby="mcpClientLabel" size="small" :disabled="!!promptAction">
+                <el-radio-button value="auto">自动识别</el-radio-button>
+                <el-radio-button value="claude">Claude Code</el-radio-button>
+                <el-radio-button value="codex">Codex</el-radio-button>
+              </el-radio-group>
+            </div>
+            <div v-if="status?.stdio" class="optionRow">
+              <span id="mcpTransportLabel">连接方式</span>
+              <el-radio-group v-model="installTransport" aria-labelledby="mcpTransportLabel" size="small" :disabled="!!promptAction">
+                <el-radio-button value="stdio">本机 stdio</el-radio-button>
+                <el-radio-button value="http" :disabled="!status.httpAvailable">HTTP</el-radio-button>
+              </el-radio-group>
+            </div>
+            <p v-if="transport === 'stdio'" class="notice"><icon-device-desktop :size="15" aria-hidden="true" />仅限同机使用。提示词包含本机路径，不含访问凭证。</p>
+            <p v-else class="notice"><icon-shield-lock :size="15" aria-hidden="true" />HTTP 提示词和导出文件包含访问凭证，请仅提供给可信的客户端。</p>
+            <div class="actions">
+              <el-button type="primary" :icon="IconCopy" :loading="promptAction === 'copy'" :disabled="installBusy" @click="handlePrompt('copy')">复制安装提示词</el-button>
+              <el-button :icon="IconFileText" :loading="promptAction === 'view'" :disabled="installBusy" @click="handlePrompt('view')">查看全文</el-button>
+              <el-button :icon="IconDownload" :loading="promptAction === 'download'" :disabled="installBusy" @click="handlePrompt('download')">导出为文本</el-button>
+            </div>
+          </template>
+          <p v-else-if="status?.enabled && status.endpoint" class="notice"><icon-shield-lock :size="15" aria-hidden="true" />请使用本机地址或 HTTPS 访问，并确认凭证有效。</p>
+          <p v-else class="notice"><icon-plug-connected :size="15" aria-hidden="true" />开启 MCP 并确认服务地址可用后，即可复制安装提示词。</p>
+          <el-alert v-if="installError" type="error" :closable="false" showIcon><template #title><errorNotice :message="installError" /></template></el-alert>
+        </section>
+
+        <section aria-labelledby="mcpSkillTitle">
+          <h3 id="mcpSkillTitle"><icon-book-2 :size="18" aria-hidden="true" />Super-Agent-TV Skill</h3>
+          <p>教外部 Agent 组合使用 Super-Agent-TV 工具。将 SKILL.md 安装到对应 Coding 工具的技能目录。</p>
+          <div class="actions">
+            <el-button :icon="IconFileText" :loading="skillAction === 'view'" :disabled="!!skillAction" @click="handleSkill('view')">查看 Skill</el-button>
+            <el-button :icon="IconCopy" :loading="skillAction === 'copy'" :disabled="!!skillAction" @click="handleSkill('copy')">复制</el-button>
+            <el-button :icon="IconDownload" :loading="skillAction === 'download'" :disabled="!!skillAction" @click="handleSkill('download')">导出 Skill</el-button>
+          </div>
+        </section>
+      </div>
+    </div>
 
     <el-dialog v-model="skillVisible" title="Super-Agent-TV Skill" width="min(760px, calc(100vw - 32px))" alignCenter appendToBody>
       <div class="skillContent"><messageMarkdown :content="skillContent" /></div>
@@ -106,11 +118,12 @@ import { translate } from "@super-agent-tv/i18n/vue";
 import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import axios from "axios";
 import { ElMessage, type InputInstance } from "element-plus";
-import { IconCopy, IconDownload, IconFileText, IconRefresh, IconTerminal2 } from "@tabler/icons-vue";
+import { IconActivity, IconBook2, IconCopy, IconDeviceDesktop, IconDownload, IconFileText, IconFolder, IconHome, IconPlugConnected, IconRefresh, IconServer, IconShieldLock, IconTerminal2 } from "@tabler/icons-vue";
 import { saveSettings, settings } from "@/stores/settings";
 import saveFile from "@/lib/saveFile";
 import { writeClipboardText } from "@/lib/clipboard";
 import messageMarkdown from "@/components/messageMarkdown.vue";
+import dawnSwitch from "./dawnSwitch.vue";
 
 type McpStatus = {
   enabled: boolean;
@@ -138,7 +151,9 @@ watch(() => mcpSettings.value.port, port => { portDraft.value = port; });
 const status = ref<McpStatus>();
 const statusError = ref("");
 const loading = ref(false);
-const saving = ref(false);
+const savingPort = ref(false);
+const switching = ref(false);
+const saving = computed(() => switching.value || savingPort.value);
 const skillContent = ref("");
 const skillVisible = ref(false);
 const skillAction = ref<"view" | "copy" | "download" | "">("");
@@ -185,7 +200,9 @@ async function refreshStatus() {
 }
 
 async function setEnabled(enabled: boolean) {
-  saving.value = true;
+  if (saving.value || enabled === mcpSettings.value.enabled) return;
+  clearTimeout(statusSyncTimer);
+  switching.value = true;
   try {
     await saveSettings(current => {
       const raw = current.mcp;
@@ -196,14 +213,13 @@ async function setEnabled(enabled: boolean) {
     });
     await refreshStatus();
     if (enabled && !status.value?.connections.length) {
-      clearTimeout(statusSyncTimer);
       // ACT: 开启 MCP 后页面 SSE 握手存在短暂延迟，补刷一次使连接状态立即呈现。
       statusSyncTimer = setTimeout(() => { void refreshStatus(); }, 500);
     }
   } catch (error) {
     ElMessage.error(errorMessage(error));
   } finally {
-    saving.value = false;
+    switching.value = false;
   }
 }
 
@@ -213,7 +229,7 @@ async function savePort() {
     ElMessage.error("端口必须是 1 到 65535 的整数");
     return;
   }
-  saving.value = true;
+  savingPort.value = true;
   try {
     await saveSettings(current => {
       const raw = current.mcp;
@@ -224,7 +240,7 @@ async function savePort() {
   } catch (error) {
     ElMessage.error(errorMessage(error));
   } finally {
-    saving.value = false;
+    savingPort.value = false;
   }
 }
 
@@ -306,79 +322,205 @@ onBeforeUnmount(() => {
 
 <style lang="scss" scoped>
 .mcpPanel {
-  display: flex;
-  flex-direction: column;
-  gap: 24px;
+  container-type: inline-size;
   padding: 0 4px 8px;
+  color: var(--el-text-color-regular);
+  font-size: 13px;
+  line-height: 1.55;
+  overflow-wrap: anywhere;
 
-  .settingSection {
-    min-width: 0;
+  .heading, h3, .actions, .portSetting, .optionRow {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 8px;
+  }
 
-    h3 {
-      margin: 0 0 12px;
-      color: var(--el-text-color-primary);
-      font-size: 14px;
-      font-weight: 600;
+  h3 {
+    flex-wrap: nowrap;
+    margin: 0;
+    color: var(--el-text-color-primary);
+    font-size: 15px;
+    font-weight: 600;
+    line-height: 1.5;
+
+    svg { flex: none; color: var(--el-color-primary); }
+  }
+
+  p {
+    margin: 0;
+    color: var(--el-text-color-secondary);
+    font-size: 12px;
+    line-height: 1.65;
+  }
+
+  .switchBar {
+    position: relative;
+    isolation: isolate;
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) 204px;
+    align-items: center;
+    gap: 28px;
+    padding: 18px 24px;
+    border-radius: var(--ui-radius-large);
+    background: radial-gradient(ellipse 55% 150% at 83% 125%, #ffe7c9, transparent 85%), linear-gradient(110deg, #e4e0f3, #f8eff4);
+    color: #faf9ff;
+
+    &::before {
+      content: "";
+      position: absolute;
+      z-index: -1;
+      inset: 0;
+      border-radius: inherit;
+      background:
+        radial-gradient(ellipse 55% 150% at 83% 125%, #694f94, transparent 85%),
+        linear-gradient(110deg, #141b3b, #282951);
+    }
+    @media (prefers-reduced-motion: no-preference) {
+      &, &::before, .switchCopy p { transition: opacity 360ms ease, color 250ms ease; }
     }
 
-    .settingHeader {
-      display: flex;
+    .switchCopy {
+      .heading { gap: 14px; }
+      h3 { color: inherit; font-size: 18px; }
+      p { margin-top: 7px; max-width: 34em; color: #d4d8f1; }
+    }
+
+    .switchState {
+      display: inline-flex;
       align-items: center;
-      justify-content: space-between;
+      gap: 6px;
+      font-size: 12px;
+
+      &::before {
+        content: "";
+        width: 7px;
+        height: 7px;
+        border-radius: 50%;
+        background: #a4accf;
+      }
+    }
+
+    &.enabled {
+      color: #2a253f;
+      &::before { opacity: 0; }
+      .switchCopy p { color: #544e67; }
+      .switchState::before { background: #218258; }
+    }
+
+    @container (max-width: 520px) {
+      grid-template-columns: minmax(0, 1fr);
+      justify-items: center;
+      padding: 16px;
       gap: 16px;
+      .heading { justify-content: center; }
+    }
+  }
 
-      h3 { margin: 0; }
+  .settingsGrid {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    margin-top: 18px;
+    --gutter: 22px;
+
+    .column {
+      min-width: 0;
+      padding: 0 var(--gutter) 0 2px;
+
+      & + .column {
+        border-inline-start: 1px solid var(--el-border-color-lighter);
+        padding-inline: var(--gutter) 2px;
+      }
+
+      section {
+        display: grid;
+        grid-template-columns: minmax(0, 1fr);
+        gap: 9px;
+
+        & + section {
+          margin-top: 16px;
+          padding-top: 16px;
+          border-top: 1px solid var(--el-border-color-lighter);
+        }
+      }
     }
 
-    .description {
-      margin: 8px 0 0;
-      color: var(--el-text-color-secondary);
-      font-size: 12px;
-      line-height: 1.6;
-    }
-
-    .portSetting {
-      display: flex;
-      align-items: center;
-      gap: 8px;
-      flex-wrap: wrap;
-      font-size: 12px;
-
-      .el-input-number { width: 120px; }
-    }
-
-    .description + .el-input { margin-top: 12px; }
-
-    .listenerError { margin-top: 8px; }
-
-    .connectionState, .actions {
-      display: flex;
-      align-items: center;
-      flex-wrap: wrap;
-      gap: 8px;
-      margin-top: 12px;
-      font-size: 13px;
-
-      .el-button { margin-left: 0; }
+    .heading {
+      .connectionCount, .listenerPort { color: var(--el-text-color-secondary); font-size: 12px; }
+      .listenerPort, .refresh { margin-inline-start: auto; }
     }
 
     .connectionList {
-      display: flex;
-      flex-direction: column;
-      gap: 8px;
+      display: grid;
+      gap: 5px;
+      margin: 0;
       padding: 0;
-      margin: 12px 0 0;
       list-style: none;
 
       li {
         display: flex;
-        align-items: baseline;
-        justify-content: space-between;
-        gap: 12px;
-        font-size: 12px;
-        overflow-wrap: anywhere;
+        align-items: center;
+        gap: 8px;
+        padding: 8px 10px;
+        background: var(--el-fill-color-lighter);
+        border-radius: var(--el-border-radius-base);
 
-        small { flex-shrink: 0; color: var(--el-text-color-secondary); }
+        svg, small { flex: none; color: var(--el-text-color-secondary); }
+        bdi { flex: 1; min-width: 0; user-select: text; }
+      }
+    }
+
+    .endpoint :deep(.el-input__inner) {
+      font-family: var(--ui-code-font-family, ui-monospace, Consolas, monospace);
+      font-size: 13px;
+    }
+    .portWarning { color: var(--el-color-warning-dark-2); }
+    .portSetting {
+      margin-top: 5px;
+      label { margin-inline-end: auto; }
+      .el-input-number { width: 114px; max-width: 100%; }
+    }
+
+    .actions {
+      .el-button {
+        max-width: 100%;
+        height: auto;
+        min-height: 32px;
+        margin: 0;
+        padding: 6px 10px;
+        font-size: 13px;
+        line-height: 1.4;
+        white-space: normal;
+        :deep(span) { min-width: 0; }
+      }
+    }
+
+    .notice {
+      display: flex;
+      gap: 6px;
+      svg { flex: none; margin-top: 2px; }
+    }
+
+    .optionRow {
+      justify-content: space-between;
+      .el-radio-group {
+        max-width: 100%;
+        :deep(.el-radio-button) { min-width: 0; max-width: 100%; }
+        :deep(.el-radio-button__inner) { max-width: 100%; white-space: normal; line-height: 1.4; }
+      }
+    }
+
+    @container (max-width: 690px) {
+      grid-template-columns: minmax(0, 1fr);
+      margin-top: 18px;
+      .column {
+        padding-inline: 0;
+        & + .column {
+          border-inline-start: 0;
+          border-top: 1px solid var(--el-border-color-lighter);
+          padding: 18px 0 0;
+          margin-top: 18px;
+        }
       }
     }
   }

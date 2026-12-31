@@ -1,17 +1,27 @@
 <template>
-  <div class="videoPlayer" :class="{ editingFrame: !!$slots.frameOverlay }" :style="$slots.frameOverlay ? { '--frameAspect': frameAspect } : undefined" :aria-busy="preparingPreview">
+  <div
+    ref="player"
+    class="videoPlayer"
+    :class="{ editingFrame: !!$slots.frameOverlay, playerFullscreen: fullscreen, nodrag: fullscreen, nopan: fullscreen, nowheel: fullscreen, controlsHidden }"
+    :style="$slots.frameOverlay ? { '--frameAspect': frameAspect } : undefined"
+    :aria-busy="preparingPreview"
+    :tabindex="fullscreen ? -1 : undefined"
+    @fullscreenchange.self="readFullscreenState"
+    @toggle.self="readFullscreenState"
+    @pointermove="fullscreen && showControls()"
+    @focusin="fullscreen && showControls()"
+    @keydown="onPlayerKeydown">
     <video
       ref="video"
       class="videoPreview"
-      :class="{ nodrag: fullscreen }"
+      @click.stop="fullscreen && togglePlayback()"
+      @dblclick.stop="fullscreen && toggleFullscreen()"
       :src="playbackSrc"
       :poster="poster"
-      :controls="fullscreen"
       playsinline
       preload="auto"
       draggable="false"
       :aria-label="label"
-      @fullscreenchange="fullscreen = !!video?.matches(':fullscreen')"
       @loadedmetadata="readMetadata"
       @durationchange="readLateDuration"
       @loadeddata="readPreview"
@@ -26,13 +36,13 @@
     <div v-if="preparingPreview || previewError" class="previewStatus" role="status">
       {{ preparingPreview ? "正在生成兼容预览…" : previewError }}
     </div>
-    <div v-show="!fullscreen" class="playerControls nodrag nopan nowheel" @pointerdown.stop @mousedown.stop @dblclick.stop @keydown.stop>
+    <div ref="controls" class="playerControls nodrag nopan nowheel" @pointerdown.stop @mousedown.stop @dblclick.stop @keydown.stop @pointerleave="fullscreen && showControls()">
       <el-button class="playerButton playButton" text circle :icon="playing ? IconPlayerPause : IconPlayerPlay" :disabled="!ready" :aria-label="playing ? '暂停视频' : '播放视频'" :title="playing ? '暂停' : '播放'" @click="togglePlayback" />
       <span class="currentTime" :title="`${formatTime(currentTime)} / ${formatTime(duration)}`">{{ formatTime(currentTime) }}</span>
-      <el-slider class="progressSlider" :modelValue="currentTime" :min="playRange?.start ?? 0" :max="playRange?.end ?? (duration || 1)" :step="0.01" :disabled="!ready || !duration" :formatTooltip="value => `${formatTime(value)} / ${formatTime(duration)}`" :formatValueText="formatTime" aria-label="视频播放进度" @input="seek" />
+      <el-slider class="progressSlider" :showTooltip="!fullscreen" :modelValue="currentTime" :min="playRange?.start ?? 0" :max="playRange?.end ?? (duration || 1)" :step="0.01" :disabled="!ready || !duration" :formatTooltip="value => `${formatTime(value)} / ${formatTime(duration)}`" :formatValueText="formatTime" aria-label="视频播放进度" @input="seek" />
       <span class="durationLabel">{{ formatTime(duration) }}</span>
       <div class="volumeControl">
-        <el-popover trigger="hover" placement="top" :width="40" :teleported="!$slots.frameOverlay" :popperStyle="{ minWidth: '40px', padding: '8px 0', borderRadius: 'var(--el-border-radius-base)' }" :showArrow="false" :showAfter="80" :hideAfter="150" :disabled="!ready">
+        <el-popover trigger="hover" placement="top" :width="40" :teleported="!fullscreen && !$slots.frameOverlay" :popperStyle="{ minWidth: '40px', padding: '8px 0', borderRadius: 'var(--el-border-radius-base)' }" :showArrow="false" :showAfter="80" :hideAfter="150" :disabled="!ready">
           <template #reference>
             <el-button class="playerButton volumeButton" text circle :icon="muted || !volume ? IconVolumeOff : IconVolume" :disabled="!ready" :aria-pressed="muted || !volume" :aria-label="muted || !volume ? '取消静音' : '静音视频'" title="音量 · 点击切换静音" @click="toggleMute" />
           </template>
@@ -42,7 +52,7 @@
           </div>
         </el-popover>
       </div>
-      <el-dropdown v-if="!readOnly && files" class="captureMenu" trigger="click" placement="top-end" :disabled="!ready || capturing" @visibleChange="captureMenuVisible = $event" @command="captureFrame">
+      <el-dropdown v-if="!readOnly && files" class="captureMenu" :teleported="!fullscreen" trigger="click" placement="top-end" :disabled="!ready || capturing" @visibleChange="captureMenuVisible = $event" @command="captureFrame">
         <el-button class="playerButton" text circle :icon="IconPhotoScan" :loading="capturing" :disabled="!ready || capturing" :aria-expanded="captureMenuVisible" aria-label="截取视频帧" title="截取视频帧" />
         <template #dropdown>
           <el-dropdown-menu>
@@ -52,7 +62,7 @@
           </el-dropdown-menu>
         </template>
       </el-dropdown>
-      <el-button v-if="!$slots.frameOverlay" class="playerButton fullscreenButton" text circle :icon="IconMaximize" :disabled="!ready" aria-label="全屏视频" title="全屏" @click="enterFullscreen" />
+      <el-button v-if="!$slots.frameOverlay" class="playerButton fullscreenButton" text circle :icon="fullscreen ? IconMinimize : IconMaximize" :disabled="!ready && !fullscreen" :aria-label="fullscreen ? '退出全屏' : '全屏视频'" :title="fullscreen ? '退出全屏' : '全屏'" @click="toggleFullscreen" />
     </div>
   </div>
 </template>
@@ -61,12 +71,15 @@
 import { inject, onBeforeUnmount, ref, watch } from "vue";
 import { useNode, useVueFlow } from "@vue-flow/core";
 import { ElButton, ElDropdown, ElDropdownMenu, ElDropdownItem, ElMessage, ElPopover, ElSlider } from "element-plus";
-import { IconPlayerPlay, IconPlayerPause, IconVolume, IconVolumeOff, IconPhotoScan, IconPlayerSkipBack, IconPlayerSkipForward, IconMaximize } from "@tabler/icons-vue";
+import { IconPlayerPlay, IconPlayerPause, IconVolume, IconVolumeOff, IconPhotoScan, IconPlayerSkipBack, IconPlayerSkipForward, IconMaximize, IconMinimize } from "@tabler/icons-vue";
 import { useNodeFiles } from "@super-agent-tv/nodes-scaffold/workspaceFiles";
 import { useMediaPreview } from "@super-agent-tv/node-shared/mediaPreview";
 
 const { src, label = "节点视频", readOnly = false, audioGain, hoverPlaying = false, playRange } = defineProps<{ src: string; label?: string; readOnly?: boolean; audioGain?: number; hoverPlaying?: boolean; playRange?: { start: number; end: number } }>();
 const emit = defineEmits<{ loadedmetadata: [event: Event]; ready: [ready: boolean] }>();
+const player = ref<HTMLDivElement>();
+const controls = ref<HTMLDivElement>();
+const controlsHidden = ref(false);
 const video = ref<HTMLVideoElement>();
 const frameAspect = ref(16 / 9);
 const fullscreen = ref(false);
@@ -101,17 +114,92 @@ watch(playbackSrc, () => {
   currentTime.value = 0;
   duration.value = 0;
 }, { flush: "sync" });
-onBeforeUnmount(() => captureController?.abort());
+let hideTimer: number | undefined;
+let fullscreenTimer: number | undefined;
+onBeforeUnmount(() => {
+  captureController?.abort();
+  window.clearTimeout(hideTimer);
+  window.clearTimeout(fullscreenTimer);
+});
 
-async function enterFullscreen() {
-  if (!video.value || !ready.value) return;
-  fullscreen.value = true;
-  try {
-    await video.value.requestFullscreen();
-  } catch {
-    fullscreen.value = false;
-    ElMessage.error("无法进入视频全屏");
+function showControls() {
+  window.clearTimeout(hideTimer);
+  if (controlsHidden.value && ready.value && video.value) currentTime.value = video.value.currentTime;
+  controlsHidden.value = false;
+  if (!fullscreen.value || !playing.value || captureMenuVisible.value) return;
+  hideTimer = window.setTimeout(() => {
+    if (!controls.value?.matches(":hover, :has(:focus-visible)")) controlsHidden.value = true;
+  }, 2200);
+}
+watch([fullscreen, playing, captureMenuVisible], showControls);
+
+watch(fullscreen, active => {
+  if (active) player.value?.focus({ preventScroll: true });
+}, { flush: "post" });
+
+function readFullscreenState() {
+  const root = player.value;
+  if (!root) return;
+  window.clearTimeout(fullscreenTimer);
+  fullscreenTimer = undefined;
+  const native = document.fullscreenElement === root;
+  if (root.popover && (native || !root.matches(":popover-open"))) root.popover = null;
+  fullscreen.value = native || !!root.popover;
+}
+
+// 部分嵌入式窗口不会完成全屏请求。用浏览器顶层铺满窗口，不移动或重建正在播放的 video。
+function expandInWindow() {
+  const root = player.value;
+  if (!root || fullscreenTimer === undefined) return;
+  if (!document.fullscreenElement && root.isConnected && root.showPopover) {
+    try {
+      root.popover = "auto";
+      root.showPopover();
+    } catch {
+      root.popover = null;
+    }
   }
+  readFullscreenState();
+  if (!fullscreen.value) ElMessage.error("无法进入视频全屏");
+}
+
+function enterFullscreen() {
+  const root = player.value;
+  if (!root || !ready.value || fullscreen.value || fullscreenTimer !== undefined || root.closest("[inert]")) return;
+  fullscreenTimer = window.setTimeout(expandInWindow, 1200);
+  if (!document.fullscreenEnabled || !root.requestFullscreen || navigator.userActivation?.isActive === false) return expandInWindow();
+  void root.requestFullscreen().then(readFullscreenState, expandInWindow);
+}
+
+async function toggleFullscreen() {
+  if (!fullscreen.value) return enterFullscreen();
+  if (player.value?.popover) {
+    player.value.hidePopover();
+    readFullscreenState();
+    return;
+  }
+  if (document.fullscreenElement !== player.value) return readFullscreenState();
+  try {
+    await document.exitFullscreen();
+  } catch {
+    readFullscreenState();
+    if (fullscreen.value) ElMessage.error("无法退出视频全屏");
+  }
+}
+
+function onPlayerKeydown(event: KeyboardEvent) {
+  if (!fullscreen.value || !ready.value || !video.value || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
+  switch (event.code) {
+    case "Space": if (!event.repeat) togglePlayback(); break;
+    case "ArrowLeft": seek(video.value.currentTime - 5); break;
+    case "ArrowRight": seek(video.value.currentTime + 5); break;
+    case "ArrowUp": setVolume(volume.value + 5); break;
+    case "ArrowDown": setVolume(volume.value - 5); break;
+    default: return;
+  }
+  event.preventDefault();
+  event.stopPropagation();
+  showControls();
 }
 
 defineExpose({ enterFullscreen, ready, capturing, captureFrame, seek, playVideo, playing, pause: () => video.value?.pause(), previewSrc: playbackSrc });
@@ -134,6 +222,9 @@ function readPlaybackTime() {
     source.pause();
     seek(playRange.end);
   }
+  // 区间播放需要精确停在终点；普通全屏播放时只刷新看得见的进度条。
+  if (fullscreen.value && !playRange && !source.paused && !source.seeking &&
+      (controlsHidden.value || Math.abs(source.currentTime - currentTime.value) < 0.1)) return;
   currentTime.value = source.currentTime;
 }
 
@@ -192,10 +283,10 @@ function mediaError(event: Event) {
 
 let hoverTimer: number | undefined;
 watch([() => hoverPlaying, ready], ([hover, loaded], [wasHovered], onCleanup) => {
-  if (fullscreen.value) return;
+  if (fullscreen.value || fullscreenTimer !== undefined) return;
   if (hover && loaded) {
     hoverTimer = window.setTimeout(() => {
-      if (!fullscreen.value) void playVideo(true);
+      if (!fullscreen.value && fullscreenTimer === undefined) void playVideo(true);
     }, 250);
     onCleanup(() => window.clearTimeout(hoverTimer));
   } else if (wasHovered) video.value?.pause();
@@ -382,14 +473,50 @@ async function captureFrame(command: "current" | "first" | "last") {
     object-fit: contain;
     border-radius: var(--el-border-radius-base);
     pointer-events: none;
+  }
+  &.playerFullscreen {
+    position: fixed;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    max-width: none;
+    max-height: none;
+    margin: 0;
+    padding: 0;
+    border: none;
+    border-radius: 0;
+    overflow: hidden;
+    background: #000;
+    cursor: default;
+    outline: none;
 
-    &:fullscreen {
+    .videoPreview {
       height: 100%;
       max-height: none;
       border-radius: 0;
-      background: #000;
       pointer-events: auto;
       cursor: default;
+    }
+    .playerControls {
+      opacity: 1;
+      pointer-events: auto;
+      padding: 36px 16px 12px;
+      border-radius: 0;
+      background: linear-gradient(transparent, rgb(0 0 0 / 80%));
+      .playerButton {
+        width: 36px;
+        height: 36px;
+        font-size: 19px;
+        color: #fff;
+        --el-text-color-regular: #fff;
+        --el-fill-color-light: rgb(255 255 255 / 18%);
+      }
+      .currentTime, .durationLabel { font-size: 14px; color: #fff; }
+      .progressSlider { margin-inline: 12px; --el-slider-height: 4px; --el-slider-button-size: 12px; }
+    }
+    &.controlsHidden {
+      .videoPreview { cursor: none; }
+      .playerControls { opacity: 0; pointer-events: none; }
     }
   }
   .playerControls {

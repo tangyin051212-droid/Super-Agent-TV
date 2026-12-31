@@ -74,7 +74,7 @@
           </div>
         </template>
         <div v-if="voiceMode === 'convert'" class="voiceHint">声音替换会保留原录音的台词与节奏，只更换音色。可直接连接上游音频节点或上传原始音频。</div>
-        <promptInput v-if="!isVoiceMode" v-model="data.promptModel" v-model:text="data.prompt" :references="referenceMentions" :materials="materialMentions" :selectMaterial="selectMaterialReference" :selectAsset="selectAssetReference" placeholder="描述您想要的音频效果或输入待朗读文本" expandable />
+        <promptInput v-if="!isVoiceMode" v-model="data.promptModel" v-model:text="data.prompt" :references="referenceMentions" :materials="materialMentions" :selectMaterial="selectMaterialReference" :selectAsset="selectAssetReference" :placeholder="isGeminiMusic ? '描述要生成的音乐' : '描述您想要的音频效果或输入待朗读文本'" expandable />
         <div class="promptFooter">
           <template v-if="!isVoiceMode">
           <modelSelect
@@ -98,6 +98,7 @@
               </el-option>
             </el-option-group>
           </modelSelect>
+          <span v-if="isGeminiMusic" class="musicModeBadge" role="status">Gemini 音乐</span>
           <generationSettings v-model:language="data.language" v-model:sampleRate="data.sampleRate" v-model:format="data.format" v-model:other="data.other" :model="selectedModel" :disabled="busy || !selectedModel" />
           </template>
           <span class="voiceStatus" role="status">{{ statusText }}</span>
@@ -111,10 +112,10 @@
             <el-button
               class="sendButton"
               :icon="audioGenerating ? IconPlayerStop : IconArrowUp"
-              :disabled="costBlocked || cancelling || deleting || uploading || transcribing || actions?.processing || (!audioGenerating && !pendingRecovery && (isVoiceMode ? !canGenerateVoice : (!generationPrompt || !selectedModel)))"
-              :title="audioGenerating ? '停止生成' : pendingRecovery ? '复查任务' : '生成'"
-              :aria-label="audioGenerating ? '停止生成' : pendingRecovery ? '复查任务' : isVoiceMode ? '生成语音' : '生成音频'"
-              @click="audioGenerating ? generationState.cancel().catch(error => showNodeError(error, '停止生成失败')) : (isVoiceMode ? generateVoice() : startGeneration()).catch(error => showNodeError(error, '生成失败'))" />
+              :disabled="costBlocked || cancelling || deleting || uploading || transcribing || actions?.processing || (!audioGenerating && (isVoiceMode ? !canGenerateVoice : (!generationPrompt || !selectedModel)))"
+              :title="audioGenerating ? '停止生成' : '生成'"
+              :aria-label="audioGenerating ? '停止生成' : isVoiceMode ? '生成语音' : '生成音频'"
+              @click="audioGenerating ? stopGeneration() : (isVoiceMode ? generateVoice() : startGeneration()).catch(error => showNodeError(error, '生成失败'))" />
           </div>
         </div>
       </el-card>
@@ -128,7 +129,7 @@ import { computed, nextTick, onMounted, onScopeDispose, ref, shallowRef, watch }
 import { ElButton, ElCard, ElInput, ElMessage, ElOption, ElOptionGroup, ElSegmented, ElSelect } from "element-plus";
 import { IconArrowUp, IconGauge, IconMusicBolt, IconPlayerStop, IconScissors, IconTransfer, IconTextRecognition, IconMicrophone, IconUpload, IconWand, IconFolder } from "@tabler/icons-vue";
 import { findNodeModel, getNodeModelIdentity, getNodeModelKey, isTypeCompatible, nodeSkeleton, nodeTools, useNode, useNodeInputs, useNodeModelMemory, useNodeModelSelection, z, type NodeAudioRequest, type NodeHandle, type NodeInputValue, type NodeMediaModel } from "@super-agent-tv/nodes-scaffold/runtime";
-import { groupNodeModels } from "@super-agent-tv/node-shared/groupNodeModels";
+import { groupNodeModels, pickDefaultModel } from "@super-agent-tv/node-shared/groupNodeModels";
 import { compatibleModels, noCompatibleModelText, type ReferenceCounts } from "@super-agent-tv/node-shared/modelCompatibility";
 import modelLabel from "@super-agent-tv/node-shared/modelLabel";
 import modelSelect from "@super-agent-tv/node-shared/modelSelect";
@@ -154,7 +155,7 @@ defineOptions({
   inheritAttrs: false,
   icon: IconMusicBolt,
   handles: [
-    { id: "in", type: "target", dataType: ["IMAGE", "AUDIO", "STRING"], label: "图片或音频限1个，文本不限" },
+    { id: "in", type: "target", dataType: ["IMAGE", "VIDEO", "AUDIO", "STRING"], label: "图片/视频上下文，音频参考按模型能力，文本不限" },
     { id: "audio", type: "source", dataType: "AUDIO", label: "音频输出" },
   ] satisfies NodeHandle[],
 });
@@ -198,22 +199,23 @@ const saveVoiceName = ref("");
 const sourceInput = ref<HTMLInputElement>();
 const referenceInput = ref<HTMLInputElement>();
 const audioFileInput = ref<HTMLInputElement>();
-const voiceProgress = ref<string>();
+const voiceProgress = ref<{ stage: "preparing" | "generating" | "saving"; text: string }>();
 const voiceStartedAt = ref(0);
 const voiceNow = ref(0);
 let voiceTimer: ReturnType<typeof setInterval> | undefined;
 let voiceShownPercent = 0;
 const voiceDisplayProgress = computed(() => {
-  if (!voiceGenerating.value) return null;
+  if (!voiceGenerating.value || !voiceProgress.value) return null;
+  const { stage, text } = voiceProgress.value;
   const elapsedSec = Math.max(0, Math.floor((voiceNow.value - voiceStartedAt.value) / 1000));
   // 本地 TTS 通常几秒到几十秒：按耗时平滑估算并只前进；保存阶段直接给 99。
-  const saving = voiceProgress.value?.includes("保存");
+  const saving = stage === "saving";
   const tau = voiceMode.value === "convert" ? 20 : 10;
   const estimated = saving ? 99 : Math.min(92, Math.max(4, Math.round(4 + 88 * (1 - Math.exp(-elapsedSec / tau)))));
   voiceShownPercent = Math.max(voiceShownPercent, estimated);
   return {
-    stage: (saving ? "saving" : "generating") as "saving" | "generating",
-    text: `${voiceProgress.value || "正在合成语音"} ${voiceShownPercent}%`,
+    stage,
+    text: `${text} ${voiceShownPercent}%`,
     percent: voiceShownPercent,
     indeterminate: false,
     elapsedSec,
@@ -244,7 +246,7 @@ const canGenerateVoice = computed(() => {
   return !!effectiveSource.value && (!!data.value.voiceId || (!!effectiveReference.value && !!data.value.refText?.trim()));
 });
 const statusText = computed(() => {
-  if (voiceProgress.value) return voiceProgress.value;
+  if (voiceProgress.value) return voiceProgress.value.text;
   if (voiceMode.value === "convert" && !effectiveSource.value) return "请先连接或上传原始音频";
   if ((voiceMode.value === "clone" || voiceMode.value === "convert") && !data.value.voiceId && !effectiveReference.value) return "请选择音色或上传参考音频";
   return "";
@@ -446,6 +448,11 @@ async function postJson<T>(url: string, body: unknown, signal: AbortSignal): Pro
 }
 
 /** 语音模式生成：音色设计 / 声音克隆走 /api/tts/speak，声音替换走 /api/tts/convert；输出直接写入节点音频。 */
+function stopGeneration() {
+  if (voiceGenerating.value) generationController?.abort();
+  else void generationState.cancel().catch(error => showNodeError(error, "停止生成失败"));
+}
+
 async function generateVoice(throwOnError = false) {
   if (busy.value || disposed) {
     if (throwOnError) throw new Error("音频正在处理或节点已关闭，请稍后重试");
@@ -459,7 +466,7 @@ async function generateVoice(throwOnError = false) {
     }
     return;
   }
-  voiceProgress.value = "正在准备文本与参考音频…";
+  voiceProgress.value = { stage: "preparing", text: "正在准备文本与参考音频…" };
   voiceGenerating.value = true;
   const request = new AbortController();
   generationController = request;
@@ -468,7 +475,11 @@ async function generateVoice(throwOnError = false) {
     await ensureTtsReady();
     const { directory } = await files.getWorkspaceFiles().list();
     const output = `${files.nodeMediaOutputDirectory(id, "audio")}/voice-${Date.now()}.wav`;
-    voiceProgress.value = voiceMode.value === "convert" ? "正在转换音色并保留原始节奏…" : voiceMode.value === "clone" ? "正在使用参考音频克隆音色…" : "正在按音色描述合成语音…";
+    request.signal.throwIfAborted();
+    voiceProgress.value = {
+      stage: "generating",
+      text: voiceMode.value === "convert" ? "正在转换音色并保留原始节奏…" : voiceMode.value === "clone" ? "正在使用参考音频克隆音色…" : "正在按音色描述合成语音…",
+    };
     if (voiceMode.value === "convert") {
       const source = effectiveSource.value;
       if (!source) throw new Error("请先连接或上传原始音频");
@@ -495,7 +506,7 @@ async function generateVoice(throwOnError = false) {
       outputs.value.audio = { dataType: "AUDIO", value: { url: result.path, mimeType: result.mimeType } };
     }
     await nextTick();
-    voiceProgress.value = "正在保存并加载音频…";
+    voiceProgress.value = { stage: "saving", text: "正在保存并加载音频…" };
     await updateNodeInternals();
   } catch (error) {
     if (throwOnError) throw error;
@@ -531,12 +542,16 @@ let generation: Promise<void> | undefined;
 let modelsRequest: Promise<void> | undefined;
 let modelsRefreshPending = false;
 const selectedModel = useNodeModelSelection(models, computed({ get: () => data.value.model, set: value => { data.value.model = value; } }));
+const isGeminiMusic = computed(() => selectedModel.value?.providerId === "geminiWeb" && selectedModel.value?.modelId === "gemini-web-music");
+watch(isGeminiMusic, value => {
+  if (value) data.value.format = "mp3";
+}, { immediate: true });
 const modelMemory = useNodeModelMemory("audio");
 useModelForm(data, selectedModel);
 // 只展示与当前参考素材兼容的音频模型：纯文本配音模型在接入参考音频/图片后隐藏。
 const referenceCounts = computed<ReferenceCounts>(() => ({
   image: refList.value.filter(item => item.dataType === "IMAGE").length,
-  video: 0,
+  video: refList.value.filter(item => item.dataType === "VIDEO").length,
   audio: refList.value.filter(item => item.dataType === "AUDIO").length,
 }));
 const visibleModels = computed(() => compatibleModels(models.value, referenceCounts.value, "audio"));
@@ -545,7 +560,7 @@ const modelGroups = computed(() => groupNodeModels(visibleModels.value));
 watch(visibleModels, list => {
   if (!data.value.model || !models.value.length) return;
   if (list.some(item => getNodeModelKey(item) === data.value.model)) return;
-  const fallback = findNodeModel(list, modelMemory.get()) ?? list[0];
+  const fallback = pickDefaultModel(list, findNodeModel(list, modelMemory.get()));
   data.value.model = fallback ? getNodeModelKey(fallback) : "";
 }, { flush: "sync" });
 const generationPrompt = computed(() => [data.value.prompt.trim(), ...refList.value.flatMap((item, index) =>
@@ -562,39 +577,50 @@ const generationInput = computed<Omit<NodeAudioRequest, "directory"> | undefined
     other: Object.keys(data.value.other).length ? { ...data.value.other } : undefined,
     outputDirectory: files.nodeMediaOutputDirectory(id, "audio"),
     images: refList.value.flatMap(item => item.dataType === "IMAGE" && item.value ? [{ path: item.value.url, mimeType: item.value.mimeType }] : []),
+    videos: refList.value.flatMap(item => item.dataType === "VIDEO" && item.value ? [{ path: item.value.url, mimeType: item.value.mimeType }] : []),
     audios: refList.value.flatMap(item => item.dataType === "AUDIO" && item.value ? [{ path: item.value.url, mimeType: item.value.mimeType }] : []),
   };
 });
 const mediaQuote = useMediaPrice(ai, "audio", () => generationInput.value, () => selectedModel.value?.supportsPrice === true);
 const generationState = useNodeGeneration(outputs, () => generationController?.abort(), { ai, models, quote: mediaQuote });
-const { generating, running, progress, costBlocked, pendingRecovery, cancelling } = generationState;
+const { generating, running, progress, costBlocked, cancelling } = generationState;
 const busy = computed(() => generating.value || voiceGenerating.value || uploading.value || deleting.value || transcribing.value || !!actions.value?.processing);
 watch(busy, value => { if (!value && modelsRefreshPending) void refreshProviderModels(); });
 const previewUrl = files.useFileUrl(outputFile, error => showNodeError(error, "音频读取失败"));
 
 function referencesAllowed(values: NodeInputValue[]) {
-  return values.filter(item => isTypeCompatible(item.dataType, ["IMAGE", "AUDIO"])).length <= 1;
+  const media = values.filter(item => isTypeCompatible(item.dataType, ["IMAGE", "VIDEO", "AUDIO"]));
+  const audio = media.filter(item => item.dataType === "AUDIO").length;
+  const visual = media.filter(item => item.dataType === "IMAGE" || item.dataType === "VIDEO").length;
+  return audio <= 1 && visual <= 10 && !(audio > 0 && visual > 0);
 }
 
 const inputs = useNodeInputs();
 nodeEvent.on("canConnect", (connection, context) => referencesAllowed(inputs.getConnectionValues("in", connection, context)));
 
+// ACT: 改名过渡期两套事件名并存（superAgentTv:* 和 toonflow:*），两边都监听；
+// 只留一套会让另一端派发的事件收不到，节点装完插件或改完供应商配置就不再刷新模型列表。
+const providerRefreshEvents = [
+  "superAgentTv:plugin-installed",
+  "toonflow:plugin-installed",
+  "superAgentTv:provider-config-changed",
+  "toonflow:provider-config-changed",
+];
+
 onMounted(() => {
-  window.addEventListener("superAgentTv:plugin-installed", refreshProviderModels);
-  window.addEventListener("superAgentTv:provider-config-changed", refreshProviderModels);
+  for (const eventName of providerRefreshEvents) window.addEventListener(eventName, refreshProviderModels);
   void refreshProviderModels();
 });
 onScopeDispose(() => {
   disposed = true;
   // ACT: 节点销毁时必须停止下载轮询，否则定时器会继续访问已销毁的响应式状态。
   stopTtsProgressPoll();
-  window.removeEventListener("superAgentTv:plugin-installed", refreshProviderModels);
-  window.removeEventListener("superAgentTv:provider-config-changed", refreshProviderModels);
+  for (const eventName of providerRefreshEvents) window.removeEventListener(eventName, refreshProviderModels);
   generationController?.abort();
 });
 
 async function refreshProviderModels(event?: Event) {
-  if (event?.type === "superAgentTv:plugin-installed" && (event as CustomEvent<{ type?: string }>).detail?.type !== "provider") return;
+  if (event?.type.endsWith(":plugin-installed") && (event as CustomEvent<{ type?: string }>).detail?.type !== "provider") return;
   modelsRefreshPending = true;
   if (disposed || busy.value) return;
   try {
@@ -617,9 +643,9 @@ function loadModels() {
       return;
     }
     models.value = items.filter(item => item.type === "audio");
-    // ACT: 仅空配置选择默认模型（优先上次手动选择的），临时不可用的模型保持原选择，避免静默换供应商。
+    // ACT: 仅空配置选择默认模型（设置里置顶过就取置顶项，没置顶才用上次手动选择的），临时不可用的模型保持原选择，避免静默换供应商。
     if (!data.value.model) {
-      const choice = findNodeModel(visibleModels.value, modelMemory.get()) ?? modelGroups.value[0]?.models[0];
+      const choice = pickDefaultModel(visibleModels.value, findNodeModel(visibleModels.value, modelMemory.get()));
       data.value.model = choice ? getNodeModelKey(choice) : "";
     }
   }).finally(() => {
@@ -637,14 +663,11 @@ function selectModel(value: string) {
 async function startGeneration() {
   if (cancelling.value) throw new Error("任务正在取消，请稍后重试");
   if (busy.value || disposed) throw new Error("音频正在处理或节点已关闭，请稍后重试");
-  if (pendingRecovery.value) {
-    generation = generationState.resume().catch(error => showNodeError(error, "音频任务复查失败"));
-    return { status: "generating" };
-  }
+
   const input = generationInput.value;
   if (!input) throw new Error("请先选择音频模型");
   if (!generationPrompt.value) throw new Error("请输入生成提示词或待朗读文本");
-  if (!referencesAllowed(refList.value)) throw new Error("图片和音频不能同时引用，且合计最多引用一个；文本数量不限");
+  if (!referencesAllowed(refList.value)) throw new Error("图片/视频上下文最多 10 个，音频参考最多 1 个，图片/视频不能与音频参考同时使用；文本数量不限");
   if (refList.value.some(item => item.value === undefined)) throw new Error("引用节点暂无内容，请先补充引用内容");
   if (!languageOptions.some(item => item.value === data.value.language) || !sampleRateOptions.includes(data.value.sampleRate) || !formatOptions.includes(data.value.format)) throw new Error("请重新选择有效的语种、采样率和输出格式");
   const controller = new AbortController();
@@ -951,6 +974,16 @@ nodeTools.register({
       width: 280px;
       min-width: 0;
       &:deep(.el-select__wrapper) { gap: 6px; padding: 0; box-shadow: none; background: transparent; }
+    }
+    .musicModeBadge {
+      flex-shrink: 0;
+      padding: 3px 8px;
+      border-radius: 999px;
+      background: var(--el-color-primary-light-9);
+      color: var(--el-color-primary);
+      font-size: 11px;
+      line-height: 18px;
+      white-space: nowrap;
     }
     .generationActions {
       display: flex;

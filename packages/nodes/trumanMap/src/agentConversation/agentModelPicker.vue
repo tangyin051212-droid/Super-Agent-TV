@@ -37,6 +37,7 @@ import { computed, ref, useId, watch } from "vue";
 import { ElButton, ElForm, ElFormItem, ElOption, ElOptionGroup, ElPopover, ElSelect } from "element-plus";
 import { IconChevronDown, IconChevronUp } from "@tabler/icons-vue";
 import modelLabel from "@super-agent-tv/node-shared/modelLabel";
+import { groupNodeModels } from "@super-agent-tv/node-shared/groupNodeModels";
 import type { ThinkingLevel } from "../singleAgent";
 
 /**
@@ -53,15 +54,7 @@ const radioName = useId();
 const labels: Record<ThinkingLevel, string> = { off: "关闭", minimal: "最小", low: "低", medium: "中", high: "高", xhigh: "极高", max: "最高" };
 const keyed = computed(() => props.models.map(model => ({ ...model, key: JSON.stringify([model.providerId, model.modelId]) })));
 const selected = computed(() => keyed.value.find(model => model.key === modelValue.value));
-const groups = computed(() => {
-  const map = new Map<string, { id: string; label: string; models: typeof keyed.value }>();
-  for (const model of keyed.value) {
-    const group = map.get(model.providerId);
-    if (group) group.models.push(model);
-    else map.set(model.providerId, { id: model.providerId, label: model.providerLabel || model.providerId, models: [model] });
-  }
-  return [...map.values()];
-});
+const groups = computed(() => groupNodeModels(keyed.value));
 const levels = computed(() => (selected.value?.reasoningLevels ?? []).filter((level): level is ThinkingLevel => Object.hasOwn(labels, level)));
 const options = computed(() => [{ label: "默认", value: "" as ThinkingLevel | "" }, ...levels.value.map(value => ({ label: labels[value], value }))]);
 const columns = computed(() => Math.min(4, options.value.length > 4 ? Math.ceil(options.value.length / 2) : options.value.length));

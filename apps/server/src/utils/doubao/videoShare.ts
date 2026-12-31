@@ -1,5 +1,4 @@
 import { createDecipheriv, createHash } from "node:crypto";
-import { fetchWithProxy } from "@/utils/muse/proxyRelay";
 import type { MuseProxyConfig } from "@/utils/muse/types";
 
 export type SharedDoubaoVideo = {
@@ -43,6 +42,25 @@ const mediaDomains = [
 ];
 const playbackDomains = ["snssdk.com", "doubao.com", "dola.com", "byteintlapi.com", "bytedanceapi.com"];
 
+/**
+ * 直接使用 Bun 原生 fetch 的 proxy 选项（支持 http://user:pass@host:port 认证内嵌），
+ * 严禁用 MuseProxyRelay + server.close() 包装流式响应：server.close 会等待 keep-alive 断开，
+ * 而响应体尚未消费时连接一直开着，导致 await relay.stop() 永久死锁！
+ */
+export function fetchWithOptionalProxy(url: string, init: RequestInit = {}, proxy?: MuseProxyConfig | null): Promise<Response> {
+  if (!proxy?.server) return fetch(url, init);
+  try {
+    const u = new URL(proxy.server);
+    if (proxy.username) {
+      u.username = encodeURIComponent(proxy.username);
+      u.password = encodeURIComponent(proxy.password || "");
+    }
+    return fetch(url, { ...init, proxy: u.toString() } as RequestInit);
+  } catch {
+    return fetch(url, init);
+  }
+}
+
 function validateResource(value: string, kind: "media" | "playback"): URL {
   const url = new URL(value);
   const domains = kind === "media" ? mediaDomains : playbackDomains;
@@ -64,11 +82,12 @@ function validateResource(value: string, kind: "media" | "playback"): URL {
  */
 export function decodeDoubaoPlaybackUrl(encoded: string, seed?: string): string {
   const trimmed = encoded.trim();
-  if (/^https:\/\//i.test(trimmed)) {
-    return validateResource(trimmed, "media").toString();
+  if (/^https?:\/\//i.test(trimmed)) {
+    return validateResource(trimmed.replace(/^http:\/\//i, "https://"), "media").toString();
   }
   let bytes: Buffer = Buffer.from(trimmed, "base64");
-  if (!bytes.toString("utf8", 0, 8).startsWith("https://")) {
+  const decodedHead = bytes.toString("utf8", 0, 8);
+  if (!decodedHead.startsWith("https://") && !decodedHead.startsWith("http://")) {
     if (!seed || bytes.length < 20) throw new Error("视频地址格式已变化");
     const hash = (input: Buffer) => createHash("sha512").update(input).digest();
     const salt = Buffer.from("TdTC5rgxYgkOUrPHpnM7pByyRiuCmrWKGWs521cXdST0m69/COjWjSanLjfBqVovHwWlGJKu8pSXMrYqOKrdWA==", "base64");
@@ -76,7 +95,7 @@ export function decodeDoubaoPlaybackUrl(encoded: string, seed?: string): string 
     const decoder = createDecipheriv("aes-128-cbc", material.subarray(0, 16), material.subarray(16, 32));
     bytes = Buffer.concat([decoder.update(bytes.subarray(4)), decoder.final()]);
   }
-  const url = bytes.toString("utf8").replace(/[\x00-\x20]+$/g, "");
+  const url = bytes.toString("utf8").replace(/[\x00-\x20]+$/g, "").replace(/^http:\/\//i, "https://");
   return validateResource(url, "media").toString();
 }
 
@@ -109,7 +128,7 @@ export function selectCleanVideoUrl(model: Record<string, unknown>, allowWaterma
           const url = decodeDoubaoPlaybackUrl(encoded, typeof model.key_seed === "string" ? model.key_seed : undefined);
           if (strictUnwatermarked) {
             const watermarkLabel = (new URL(url).searchParams.get("lr") || "").trim().toLowerCase();
-            if (watermarkLabel !== "unwatermarked" && /watermark/i.test(watermarkLabel)) continue;
+            if (watermarkLabel !== "unwatermarked") continue;
           }
           return url;
         } catch {
@@ -137,24 +156,60 @@ async function fetchWithRedirects(
   cookieHeader?: string,
 ): Promise<Response> {
   let url = initialUrl;
+  const initialHost = new URL(initialUrl).hostname;
   for (let redirects = 0; redirects <= 5; redirects++) {
     validateResource(url, kind);
-    const reqSignal = signal ? AbortSignal.any([AbortSignal.timeout(90000), signal]) : AbortSignal.timeout(90000);
     const headers: Record<string, string> = {
       "User-Agent": defaultUserAgent,
       Referer: "https://www.doubao.com/",
     };
-    if (cookieHeader) headers.Cookie = cookieHeader;
-    const response = await fetchWithProxy(
-      url,
-      {
-        method: "GET",
-        redirect: "manual",
-        headers,
-        signal: reqSignal,
-      },
-      proxy,
-    );
+    // 认证 Cookie 只发送给初始同站点。VOD 播放通常跨到 CDN，跨站重定向
+    // 时继续带 Cookie 会扩大泄露面，也可能触发 CDN 的拒绝策略。
+    if (cookieHeader && new URL(url).hostname === initialHost) headers.Cookie = cookieHeader;
+
+    // 豆包返回的 VOD 地址偶尔会在第一次连接时出现网络层 `Failed to fetch`
+    // 或短暂的 5xx。这个阶段不能直接放弃并把账号标记为失败，因为同一个
+    // 已完成任务通常只需再次读取即可。仅对网络异常和 5xx 重试，避免重复
+    // 请求明确的 4xx 结果。每次重试都会重新构造超时信号，防止已结束的
+    // AbortSignal 让后续请求立即失败。
+    let response: Response | undefined;
+    let lastError: unknown;
+    for (let attempt = 0; attempt < 3; attempt += 1) {
+      signal?.throwIfAborted();
+      const perAttemptMs = kind === "media" ? 60000 : 20000;
+      const reqSignal = signal ? AbortSignal.any([AbortSignal.timeout(perAttemptMs), signal]) : AbortSignal.timeout(perAttemptMs);
+      try {
+        response = await fetchWithOptionalProxy(
+          url,
+          {
+            method: "GET",
+            redirect: "manual",
+            headers,
+            signal: reqSignal,
+          },
+          proxy,
+        );
+        if (response.status < 500 || attempt === 2) break;
+        await response.body?.cancel().catch(() => {});
+      } catch (error) {
+        lastError = error;
+        if (attempt === 2) throw error;
+      }
+      await new Promise<void>((resolve, reject) => {
+        const timer = setTimeout(() => {
+          signal?.removeEventListener("abort", onAbort);
+          resolve();
+        }, 800 * (attempt + 1));
+        const onAbort = () => {
+          clearTimeout(timer);
+          signal?.removeEventListener("abort", onAbort);
+          reject(signal?.reason ?? new Error("操作已取消"));
+        };
+        signal?.addEventListener("abort", onAbort, { once: true });
+        if (signal?.aborted) onAbort();
+      });
+    }
+    if (!response) throw (lastError instanceof Error ? lastError : new Error("下载视频资源失败"));
     if ([301, 302, 303, 307, 308].includes(response.status)) {
       const location = response.headers.get("location");
       await response.body?.cancel().catch(() => {});
@@ -184,6 +239,14 @@ async function downloadVideoBytesFromUrl(
   }
   const bytes = new Uint8Array(await mediaResp.arrayBuffer());
   if (bytes.byteLength < 8192) throw new Error("视频数据不完整");
+  // A VOD endpoint can return a large JSON/HTML error document with a 200
+  // status.  Persisting that response as an MP4 leaves the node stuck with a
+  // blank preview and makes the next retry look like an account failure.
+  const head = Buffer.from(bytes.subarray(0, Math.min(bytes.byteLength, 512))).toString("latin1");
+  if (/^\s*(?:\{\s*["']|<html|#EXTM3U)/i.test(head)) throw new Error("视频数据不是有效媒体");
+  const looksMp4 = head.includes("ftyp");
+  const looksWebm = bytes[0] === 0x1a && bytes[1] === 0x45 && bytes[2] === 0xdf && bytes[3] === 0xa3;
+  if (!looksMp4 && !looksWebm) throw new Error("视频数据签名无效");
   return { data: bytes, mimeType: contentType.startsWith("video/") ? contentType : "video/mp4" };
 }
 
@@ -240,13 +303,15 @@ export async function downloadCleanHdVideo(
     }
   }
 
-  // 2. 若 fiber / SSE 里已经自带 video_list（如免费账号或新版直出结构），直接解包下载
+  // 2. 若 SSE / chain 里已经自带 video_list（含 lr=unwatermarked 无水印流），严格优先解包下载无水印原画
   if (video.model?.video_list && typeof video.model.video_list === "object") {
-    try {
-      const url = selectCleanVideoUrl(video.model as Record<string, unknown>, true);
-      return await downloadVideoBytesFromUrl(url, proxy, signal, cookieHeader);
-    } catch (error) {
-      errors.push(error instanceof Error ? error.message : String(error));
+    for (const strictOnly of [true, false]) {
+      try {
+        const url = selectCleanVideoUrl(video.model as Record<string, unknown>, !strictOnly);
+        return await downloadVideoBytesFromUrl(url, proxy, signal, cookieHeader);
+      } catch (error) {
+        errors.push(error instanceof Error ? error.message : String(error));
+      }
     }
   }
 
@@ -268,10 +333,10 @@ export async function downloadCleanHdVideo(
 export const captureLatestDoubaoVideoScript = `(() => {
   const isVideoLikeUrl = (u) => {
     if (typeof u !== 'string') return false;
-    const clean = u.replace(/\\\\\\//g, '/').replace(/\\\\u0026/g, '&').replace(/&amp;/g, '&').trim();
-    if (!/^https?:\\/\\//i.test(clean)) return false;
-    if (/\\.(?:png|jpe?g|webp|gif|svg|ico|css|js)(?:\\?|$)/i.test(clean)) return false;
-    return /(?:\\.(?:mp4|webm|mov)(?:\\?|$)|douyinvod|bytevcloud|vlabvod|bytedancevod|toutiaovod|volcvideo|365yg|mime_type=video|video_id=|\\/video\\/tos\\/)/i.test(clean);
+    const clean = String(u).replaceAll('&amp;', '&').trim();
+    if (!new RegExp('^https?://', 'i').test(clean)) return false;
+    if (new RegExp('\\\\.(?:png|jpe?g|webp|gif|svg|ico|css|js)(?:\\\\?|$)', 'i').test(clean)) return false;
+    return new RegExp('(?:\\\\.(?:mp4|webm|mov)(?:\\\\?|$)|douyinvod|bytevcloud|vlabvod|bytedancevod|toutiaovod|volcvideo|365yg|mime_type=video|video_id=|/video/tos/)', 'i').test(clean);
   };
   const elements = Array.from(document.querySelectorAll(
     'video, [data-testid*="video"], [data-testid*="creation"], [class*="video-card"], [class*="video_card"], [class*="creation"], [class*="player"], [data-testid="receive_message"], [data-message-role="assistant"], [data-message-id], [class*="message"], [class*="card"], img'
@@ -286,7 +351,7 @@ export const captureLatestDoubaoVideoScript = `(() => {
       let visited = 0;
       const pushDirect = (u) => {
         if (!isVideoLikeUrl(u)) return;
-        const clean = u.replace(/\\\\\\//g, '/').replace(/\\\\u0026/g, '&').replace(/&amp;/g, '&').trim();
+        const clean = String(u).replaceAll('&amp;', '&').trim();
         if (!directUrls.includes(clean)) directUrls.push(clean);
       };
       const registerModel = (vidHint, modelObj) => {
@@ -296,9 +361,9 @@ export const captureLatestDoubaoVideoScript = `(() => {
         const videoList = modelObj.video_list && typeof modelObj.video_list === 'object' ? modelObj.video_list : undefined;
         const keySeed = typeof modelObj.key_seed === 'string' ? modelObj.key_seed : undefined;
         if (!fallbackApi && !videoList) return;
-        const key = /^[\\w-]{1,100}$/.test(vid) ? vid : ('anon_' + candidates.size);
+        const key = new RegExp('^[\\\\w-]{1,100}$').test(vid) ? vid : ('anon_' + candidates.size);
         candidates.set(key, {
-          vid: /^[\\w-]{1,100}$/.test(vid) ? vid : '',
+          vid: new RegExp('^[\\\\w-]{1,100}$').test(vid) ? vid : '',
           model: {
             video_id: vid || undefined,
             fallback_api: fallbackApi,
@@ -310,7 +375,7 @@ export const captureLatestDoubaoVideoScript = `(() => {
       const walk = (value, depth) => {
         if (++visited > 25000 || depth > 20 || !value) return;
         if (typeof value === 'string') {
-          if (value.length < 2 * 1024 * 1024 && /^\\s*[\\[{]/.test(value)) {
+          if (value.length < 2 * 1024 * 1024 && new RegExp('^\\\\s*[\\\\[{]').test(value)) {
             try { walk(JSON.parse(value), depth + 1); } catch {}
           } else if (value.length < 4096) {
             pushDirect(value);
@@ -354,5 +419,6 @@ export const captureLatestDoubaoVideoScript = `(() => {
       }
     }
   }
+
   return null;
 })()`;

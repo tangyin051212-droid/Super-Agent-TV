@@ -147,10 +147,9 @@ watch(() => !!width.value && !!height.value && !oversized.value, value => emit("
 <style scoped lang="scss">
 .enhanceEditor {
   display: grid; gap: 14px;
-  .sourceVideo {
+  .sourceVideo:not(.playerFullscreen) {
     height: auto;
     :deep(.videoPreview) { height: auto; max-height: min(38dvh, 320px); }
-    :deep(.videoPreview:fullscreen) { height: 100%; max-height: none; }
     :deep(.playerControls) { position: relative; opacity: 1; pointer-events: auto; background: var(--el-fill-color-light); }
   }
   .frameActions { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 12px; }

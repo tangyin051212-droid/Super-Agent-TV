@@ -62,7 +62,14 @@ const upgradeVersion = useBuiltinUpgrades("media");
 const mediaProviderDialog = shallowRef<Component>();
 const editProviderDialog = shallowRef<Component>();
 const providers = ref<MediaProvider[]>([]);
-const visibleProviders = computed(() => providers.value.filter(item => item.id !== "superAgentTv"));
+// 网页账号供应商由各自账号页管理，不在 API 媒体配置页重复展示。
+const accountOnlyProviderIds = new Set(["superAgentTv", "toonflow", "chatgptWeb", "doubao", "dola", "geminiWeb", "muse"]);
+const visibleProviders = computed(() => providers.value.filter(item => {
+  const id = (item.id || "").trim();
+  const fileKey = (item.fileName || "").replace(/\.[^.]+$/, "").trim();
+  const lowerIds = new Set([...accountOnlyProviderIds].map(value => value.toLowerCase()));
+  return !accountOnlyProviderIds.has(id) && !lowerIds.has(id.toLowerCase()) && !lowerIds.has(fileKey.toLowerCase());
+}));
 const providerDialogVisible = ref(false);
 const editorVisible = ref(false);
 const editingProvider = ref<MediaProvider>();

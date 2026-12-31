@@ -6,10 +6,10 @@ import { createMediaPreview } from "@super-agent-tv/node-shared/mediaPreview";
 export type ImageInpaint = { source: string; original: string; guide: string; mask: string; images: NonNullable<NodeImageRequest["images"]> };
 export type InpaintDraftInput = { prompt: string; images?: NodeImageRequest["images"]; generate?: boolean };
 
-const inpaintInstruction = "对父节点提供的第一张原图片进行局部重绘。第二张图片是同一原图的标注图，红色涂抹标出了需要修改的区域；红色仅用于指示选区，不要把标注画进结果。只修改标注区域，保留原图的构图、尺寸比例和区域外内容，返回完整图片。";
+const inpaintInstruction = "Inpaint the first reference image (reference image 1) only inside the painted mask area. The second image is an overlay guide of the exact same base image where red marks the region to edit; red is only a selection indicator, do not paint red strokes into the result. Modify only the marked region, keep the composition, aspect ratio and all pixels outside the region unchanged, and return one complete finished image.";
 
 export function buildInpaintPrompt(prompt: string) {
-  return prompt.startsWith(inpaintInstruction) ? prompt : `${inpaintInstruction}\n\n重绘要求：\n${prompt}`;
+  return prompt.includes(inpaintInstruction) ? prompt : `${inpaintInstruction}\n\nInpainting edit instruction: ${prompt}`;
 }
 
 export function buildInpaintRequest<T extends Pick<NodeImageRequest, "prompt" | "images">>(input: T, inpaint: ImageInpaint): T {
@@ -30,7 +30,7 @@ export function useImageInpaint(generate?: (input: NodeImageRequest, signal: Abo
     signal.throwIfAborted();
     if (!inpaint || ![inpaint.original, inpaint.guide, inpaint.mask].every(path => typeof path === "string" && path.trim())
       || !Array.isArray(inpaint.images) || inpaint.images.some(image => !image || typeof image.path !== "string" || !image.path.trim() || typeof image.mimeType !== "string" || !image.mimeType.startsWith("image/"))) {
-      throw new Error("局部重绘素材无效，请重新创建重绘节点");
+      throw new Error("局部重绘素材无效，请重新涂抹选区");
     }
     const workspace = files.getWorkspaceFiles();
     const temporaryId = recovered?.[0]?.path.match(/^assets\/([^/]+)\/[^/]+$/)?.[1] ?? crypto.randomUUID();
@@ -68,7 +68,7 @@ export function useImageInpaint(generate?: (input: NodeImageRequest, signal: Abo
       const mask = await readImage(inpaint.mask);
       const guide = await readImage(inpaint.guide);
       if (!original.naturalWidth || !original.naturalHeight || [mask, guide].some(image => image.naturalWidth !== original.naturalWidth || image.naturalHeight !== original.naturalHeight)) {
-        throw new Error("局部重绘原图、引导图与蒙版尺寸不一致，请重新创建重绘节点");
+        throw new Error("局部重绘原图、引导图与蒙版尺寸不一致，请重新涂抹选区");
       }
       canvas.width = original.naturalWidth;
       canvas.height = original.naturalHeight;

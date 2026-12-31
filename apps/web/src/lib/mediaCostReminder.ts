@@ -24,6 +24,9 @@ export function useMediaCostReminder() {
   const confirmMediaCost: ConfirmMediaCost = async (request, getQuote, nodeSignal) => {
     const signal = AbortSignal.any([nodeSignal, lifetime.signal]);
     if (signal.aborted) return false;
+    // 登录账号订阅型渠道（豆包/Dola/Muse/ChatGPT 网页版/Gemini 网页版）消耗账号自身额度或点数，不扣本应用钱包；
+    // 默认跳过费用确认弹窗，保证后台静默任务不被模态框阻塞。
+    if (["doubao", "muse", "chatgptWeb", "geminiWeb"].includes(request.providerId)) return true;
     if (!reminderEnabled(request.providerId)) return true;
     const quote = await getQuote(signal).catch(() => null);
     if (signal.aborted) return false;

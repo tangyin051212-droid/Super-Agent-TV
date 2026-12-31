@@ -148,10 +148,9 @@ URI 结构为 `super-agent-tv://skills/<技能名称编码>/<技能内文件路�
 | `getMediaPrice` | 按 `mediaType` 选择 image、video 或 audio 分支，传 `providerId`、`modelId`、`prompt` 及实际规格。可给空提示词。不会启动生成，null 表示未知。 |
 | `getMediaBalance` | 只传 `providerId`，查询已配置供应商的余额，保留原始单位。 |
 | `getMediaTaskStatus` | 用 1–100 个原 `taskIds` 查询状态、进度和产物，运行中的任务可能继续回收。仅在确认恢复可恢复的中断任务时传 `resume:true`。 |
-| `listReviewableMediaTasks` | 传 `canvasPath`、`nodeId` 和 `mediaType`（image 或 video），查找本地豆包/Dola、Muse 可复查的回执。 |
-| `reviewMediaTask` | 经用户授权，追加上一步确认的 `taskId` 复查原作品。可能访问原账号和保存取回文件，随后查询原 ID。不会新发生成或自动切换当前节点输出。 |
+| `getMediaTaskStatus` 的 `taskIds` 来自生成或状态响应中的原 `taskId`；豆包、Dola、Muse 取消本地等待后仍可用它核对平台侧结果。 |
 
-画布生成前后用 `node:getGenerationStatus` 对照 `task`、`tasks` 和当前产物。停止等待不能保证平台撤单或退费。`saveDoubaoConfig` 和 `saveMuseConfig` 的 `concurrency` 为总并发（1–16），`perAccount` 为单账号并发（1–4），Dola 单账号使用 `dolaConcurrency`（1–4）。
+画布生成前后用 `node:getGenerationStatus` 对照 `task`、`tasks` 和当前产物。停止等待不能保证平台撤单或退费。豆包与 Dola 每个账号独占一个浏览器会话，同账号串行、不同账号可并行。用 `getDoubaoStatus` 查看最近状态，`testDoubaoAccount` 复核登录。`saveMuseConfig` 的 `concurrency` 为总并发（1–16），`perAccount` 为单账号并发（1–4）。
 
 ## 宿主接入
 

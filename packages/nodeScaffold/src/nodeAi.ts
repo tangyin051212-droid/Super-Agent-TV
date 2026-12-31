@@ -1,4 +1,4 @@
-import { computed, inject, onScopeDispose, toValue, watch, type MaybeRefOrGetter, type Ref } from "vue";
+import { computed, inject, onScopeDispose, ref, toValue, watch, type MaybeRefOrGetter, type Ref } from "vue";
 import { runAgentLoop, type AgentTool, type AgentToolResult } from "@earendil-works/pi-agent-core";
 import { createAssistantMessageEventStream, type AssistantMessage, type Context, type Message, type Model } from "@earendil-works/pi-ai";
 import { EventSourceParserStream } from "eventsource-parser/stream";
@@ -88,7 +88,7 @@ export function getMediaPriceKey(input: NodeMediaPriceRequest) {
     value && typeof value === "object" && !Array.isArray(value)
       ? Object.fromEntries(Object.keys(value).sort().map(key => [key, value[key]])) : value);
 }
-export type NodeAudioRequest = Pick<MediaGenerationRequest, "providerId" | "modelId" | "prompt" | "images" | "audios" | "voice" | "speed" | "volume" | "pitch" | "language" | "format" | "sampleRate" | "other"> & { directory: string; outputDirectory: string };
+export type NodeAudioRequest = Pick<MediaGenerationRequest, "providerId" | "modelId" | "prompt" | "images" | "videos" | "audios" | "voice" | "speed" | "volume" | "pitch" | "language" | "format" | "sampleRate" | "other"> & { directory: string; outputDirectory: string };
 export type NodeAudioResult = { path: string; mimeType: string; mediaType: "audio" };
 export type NodeAiRequest = {
   providerId: string;
@@ -146,7 +146,8 @@ export type NodeMediaTaskProgress = {
   stageStartedAt: number;
 };
 export type NodeGenerationProgress = {
-  stage: NodeMediaProgressStage;
+  // 本地剪辑、转写等只复用进度显示，不属于媒体生成阶段。
+  stage: NodeMediaProgressStage | "processing";
   text: string;
   detail?: string;
   percent?: number;
@@ -173,32 +174,6 @@ export type NodeMediaTaskStatus = {
   canvasPath?: string;
   result?: MediaTaskResult;
 };
-export type BrowserReviewItem = {
-  taskId: string; createdAt: number; modelId: string; state: NonNullable<NodeMediaTaskStatus["state"]>; accepted: boolean;
-};
-type ReviewNode = { directory: string; canvasPath: string; nodeId: string; mediaType: "image" | "video" };
-
-function reviewRequest(node: ReviewNode, signal: AbortSignal, taskId?: string) {
-  return fetch("/api/ai/media/tasks/review", {
-    method: "POST", headers: { "Content-Type": "application/json", "x-super-agent-tv-workspace": "1" },
-    body: JSON.stringify({ ...node, taskId }), signal: AbortSignal.any([signal, AbortSignal.timeout(30000)]),
-  });
-}
-
-export async function listBrowserTasks(node: ReviewNode, signal: AbortSignal) {
-  const response = await reviewRequest(node, signal);
-  if (response.status === 403 || response.status === 404) return [];
-  return readResult<BrowserReviewItem[]>(response);
-}
-
-export async function reviewBrowserTask(node: ReviewNode, taskId: string, signal: AbortSignal) {
-  const started = await readResult<{ taskId: string }>(await reviewRequest(node, signal, taskId));
-  if (started.taskId !== taskId) throw new Error("原任务编号不一致，已停止复查");
-  return mediaTasks.wait(node.directory, taskId, signal, { onStatus(item) {
-    if (item.nodeId !== node.nodeId || item.canvasPath !== node.canvasPath) throw new Error("原任务归属不一致");
-  } });
-}
-
 export type NodeMediaTaskOptions = {
   taskId?: string;
   nodeId?: string;
@@ -215,7 +190,7 @@ const mediaTasks = mediaTasksHost[mediaTasksKey] ??= createMediaTasks();
 function readMediaTaskStatuses(directory: string, taskIds: string[], resume = false) {
   return fetch("/api/ai/media/tasks/status", {
     method: "POST", headers: { "Content-Type": "application/json", "x-super-agent-tv-workspace": "1" },
-    body: JSON.stringify({ directory, taskIds, ...(resume ? { resume: true } : {}) }), signal: AbortSignal.timeout(10000),
+    body: JSON.stringify({ directory, taskIds, ...(resume ? { resume: true } : {}) }), signal: AbortSignal.timeout(30000),
   }).then(readResult<NodeMediaTaskStatus[]>);
 }
 
@@ -304,6 +279,19 @@ function createMediaTasks() {
   }
 
   return { wait };
+}
+
+// The task submission endpoint persists the task before writing its JSON
+// acknowledgement.  A browser-side `Failed to fetch` can therefore mean that
+// the acknowledgement was lost while the server task is already running.  In
+// that case the caller must recover by task ID instead of treating the submit
+// as a rejection (or cancelling a task that may already have reached Doubao).
+function isTransientMediaFetchError(error: unknown) {
+  if (!error || typeof error !== "object") return false;
+  const value = error as { name?: unknown; message?: unknown; status?: unknown; mediaTaskRejected?: unknown };
+  if (value.mediaTaskRejected === true || (typeof value.status === "number" && value.status >= 400 && value.status < 500)) return false;
+  const text = `${String(value.name ?? "")} ${String(value.message ?? "")}`;
+  return /failed to fetch|fetch failed|networkerror|network request failed|connection reset|socket closed|econnreset|econnaborted|timed out|timeout/i.test(text);
 }
 
 async function requestModel(input: NodeAiRequest, context: Context, model: Model<NodeAiModel["protocol"]>, signal: AbortSignal) {
@@ -459,11 +447,12 @@ export function useNodeAi(options: { onModelsChanged?: () => unknown } = {}) {
       waitingSignal.throwIfAborted();
     }
     const taskId = options.taskId ?? crypto.randomUUID();
-    // 提交使用独立超时；断线或卸载只结束等待，任务仍可按提交前保存的 ID 查询。
+    // 所有平台的提交确认都可能排队或耗时较长；不按本地计时器取消已提交的平台任务。
     const submitted = fetch("/api/ai/media/generate", {
       method: "POST",
       headers: { "Content-Type": "application/json", "x-super-agent-tv-workspace": "1" },
-      body: JSON.stringify({ ...input, mediaType, taskId, nodeId: options.nodeId, canvasPath: options.canvasPath }), signal: AbortSignal.timeout(30000),
+      body: JSON.stringify({ ...input, mediaType, taskId, nodeId: options.nodeId, canvasPath: options.canvasPath }),
+      signal: undefined,
     }).then(response => readResult<{ taskId: string }>(response).catch(error => {
       // 仅标记提交响应的明确拒绝；取消请求和后续状态查询失败不能释放任务身份。
       if (!waitingSignal.aborted && error instanceof Error && [400, 401, 403, 404, 405, 413, 415, 422, 429].includes(response.status)) {
@@ -487,8 +476,18 @@ export function useNodeAi(options: { onModelsChanged?: () => unknown } = {}) {
       waitingSignal.throwIfAborted();
       if (started.taskId !== taskId) throw new Error("生成任务响应无效，无法确认任务状态，请确认 Super-Agent-TV 服务端已更新后重试。");
     } catch (error) {
-      if (!waitingSignal.aborted) explicitCancel();
       waitingSignal.removeEventListener("abort", explicitCancel);
+      // A transient browser/network failure after the server accepted the
+      // task loses only the acknowledgement.  Rejoin the status poller using
+      // the already-persisted task ID.  Do not cancel or submit a duplicate.
+      if (!waitingSignal.aborted && isTransientMediaFetchError(error)) {
+        try {
+          return await mediaTasks.wait(input.directory, taskId, waitingSignal, options) as { path: string; mimeType: string; mediaType: T }[];
+        } catch (recoveryError) {
+          throw recoveryError;
+        }
+      }
+      if (!waitingSignal.aborted) explicitCancel();
       throw error;
     } finally {
       waitingSignal.removeEventListener("abort", abort);
@@ -529,9 +528,15 @@ export function useNodeAi(options: { onModelsChanged?: () => unknown } = {}) {
     }
   }
 
+  // 同一节点可能并发请求多段文本。收到第一段输出后才进入生成态。
+  const streams = ref(0);
+  const responding = ref(0);
+  const streaming = computed<"generating" | "submitting" | undefined>(() => responding.value ? "generating" : streams.value ? "submitting" : undefined);
+
   async function generate(input: NodeAiRequest): Promise<NodeAiResult> {
     const signal = requestSignal(input.signal);
-    const callSignal = input.tools?.length ? AbortSignal.any([signal, AbortSignal.timeout(600000)]) : signal;
+    // 取消工具/文本生成调用的本地时长上限：只有用户主动取消或节点销毁才中止，直到生成完成并返回结果。
+    const callSignal = signal;
     const { providerId, modelId, prompt, systemPrompt, onEvent } = input;
     if (!prompt.trim()) throw new Error("请输入提示词");
     const definitions = input.tools ?? [];
@@ -573,7 +578,20 @@ export function useNodeAi(options: { onModelsChanged?: () => unknown } = {}) {
       const current = requests++ === 0 || selected.providerId !== "multiTenant" ? selected
         : findNodeModel(await getModels(callSignal, true), identity);
       if (!current) throw new Error("所选模型不存在，请重新选择");
-      return requestModel({ ...input, providerId: current.providerId, modelId: current.modelId }, context, model, callSignal);
+      let started = false;
+      streams.value++;
+      try {
+        return await requestModel({ ...input, providerId: current.providerId, modelId: current.modelId, onEvent(event) {
+          if (!started && (event.type === "text" || event.type === "reasoning") && event.delta) {
+            started = true;
+            responding.value++;
+          }
+          onEvent?.(event);
+        } }, context, model, callSignal);
+      } finally {
+        streams.value--;
+        if (started) responding.value--;
+      }
     });
     callSignal.throwIfAborted();
     const message = messages.findLast((message): message is AssistantMessage => message.role === "assistant");
@@ -586,5 +604,5 @@ export function useNodeAi(options: { onModelsChanged?: () => unknown } = {}) {
     return { text, ...(reasoning ? { reasoning } : {}) };
   }
 
-  return { getModels, getMediaModels, getMediaPrice, generateImage, generateVideo, generateAudio, resumeMedia, cancelMedia, generate };
+  return { getModels, getMediaModels, getMediaPrice, generateImage, generateVideo, generateAudio, resumeMedia, cancelMedia, generate, streaming };
 }

@@ -60,8 +60,11 @@ function modeMatches(mode: string | string[], counts: ReferenceCounts, kind: Med
   const connected = (Object.keys(counts) as (keyof ReferenceCounts)[]).filter(type => counts[type] > 0);
   if (Array.isArray(mode)) {
     if (total <= 0) return false;
+    // Provider metadata may encode one mixed-reference mode as a nested array.
+    // Flatten one level before checking each connected media type and its limit.
+    const declarations = mode.flatMap(item => Array.isArray(item) ? item : [item]);
     return connected.every(type => {
-      const declaration = mode.find(item => typeof item === "string" && item.startsWith(`${type}Reference:`));
+      const declaration = declarations.find(item => typeof item === "string" && item.startsWith(`${type}Reference:`));
       const limit = Number(declaration?.split(":")[1] ?? 0);
       return counts[type] <= limit;
     });
@@ -133,6 +136,11 @@ export function referenceCountsOf(items: readonly { dataType?: unknown }[]): Ref
     else if (item.dataType === "AUDIO") counts.audio++;
   }
   return counts;
+}
+
+/** 参考超限时保留豆包型号，等用户调整素材或手动换模型，不自动把输入改发给其他供应商。 */
+export function incompatibleDoubaoModel(choice: CompatibleModel | undefined, visible: readonly CompatibleModel[]) {
+  return choice?.providerId === "doubao" && !choice.modelId.endsWith("-dola") && !visible.includes(choice);
 }
 
 /** 模型下拉为空时的提示文案：区分「没有模型」与「当前引用组合没有兼容模型」。 */

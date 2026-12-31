@@ -69,7 +69,7 @@ async function probeMedia(path: string, mediaType: string, config: string, signa
       stdin: "ignore", stdout: "pipe", stderr: "ignore", windowsHide: true, timeout: 5000, signal,
       env: Object.fromEntries(Object.entries(process.env).filter(([key]) => key.toUpperCase() !== "FFREPORT")),
     });
-    const [output, code] = await Promise.all([child.stdout.text(), child.exited]);
+    const [output, code] = await Promise.all([Bun.readableStreamToText(child.stdout), child.exited]);
     signal.throwIfAborted();
     if (code !== 0) return {};
     const data = JSON.parse(output);

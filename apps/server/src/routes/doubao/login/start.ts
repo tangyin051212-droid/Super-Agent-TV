@@ -20,7 +20,7 @@ export default Router().post(
   "/",
   validateFields({
     platform: z.enum(["doubao", "dola"]).optional(),
-    mode: z.enum(["add", "relogin", "verify"]).optional(),
+    mode: z.enum(["add", "relogin", "verify", "session"]).optional(),
     accountId: z.string().max(120).optional(),
     label: z.string().max(120).optional(),
     proxy: proxyInputSchema,

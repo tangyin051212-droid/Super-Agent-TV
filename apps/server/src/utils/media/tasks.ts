@@ -1,7 +1,6 @@
-import { DoubaoAccountError } from "@/utils/doubao/accountStore";
 import { createHash } from "node:crypto";
 import { dirname, join, relative } from "node:path";
-import { lstat, mkdir, opendir, readFile, realpath, writeAtomic } from "@super-agent-tv/file";
+import { lstat, mkdir, readFile, realpath, writeAtomic } from "@super-agent-tv/file";
 import type { ProviderProgress, ProviderTaskData } from "@super-agent-tv/providers";
 import type { GeneratedMedia, MediaGenerationRequest } from "@super-agent-tv/tools-scaffold/runtime";
 import type { AuthIdentity } from "@super-agent-tv/multi-tenant-auth";
@@ -10,7 +9,7 @@ import { audioGenerationSchema, imageGenerationSchema, videoGenerationSchema } f
 import { z } from "zod";
 import { error, errorFromCause, success } from "@/lib/responseFormat";
 import conf from "@/utils/conf";
-import { generateMedia, isMediaNotSubmitted, resumeStage, type MediaGenerationCheckpoint } from "@/utils/media/generation";
+import { generateMedia, isMediaNotSubmitted, type MediaGenerationCheckpoint } from "@/utils/media/generation";
 import { lockWorkspaceFiles, resolveWorkspacePath } from "@/utils/workspace/files";
 import { modelGateway } from "@/utils/multiTenant/gateway";
 import { readPriceReference } from "@/utils/media/priceReference";
@@ -46,12 +45,8 @@ const recordSchema = z.strictObject({
   chargeStatus: z.enum(["settled", "released", "pendingReview"]).optional(),
   state: z.enum(["running", "interrupted", "succeeded", "failed", "cancelled"]),
   createdAt: z.number().finite().nonnegative(), updatedAt: z.number().finite().nonnegative(),
-  acceptedAt: z.number().finite().nonnegative().optional(),
-  timeline: z.array(z.object({ at: z.number(), stage: z.string().max(24), step: z.string().max(40).optional() })).max(100).optional(),
   checkpoint: checkpointSchema,
   blobs: z.array(blobSchema).optional(),
-  cancelledBy: z.enum(["request", "abort"]).optional(),
-  firstFailure: z.strictObject({ code: z.number().int(), message: z.string() }).optional(),
   result: z.strictObject({ code: z.number().int(), data: z.array(mediaSchema).nullable(), message: z.string() }).optional(),
 }).superRefine((record, context) => {
   const issue = (message: string) => context.addIssue({ code: "custom", message });
@@ -105,7 +100,7 @@ let activeCount = 0;
 
 function invalid(message: string, status = 400): never { throw Object.assign(new Error(message), { status }); }
 function requireOwner(owner?: AuthIdentity | null) {
-  if (modelGateway.enabled() && !owner) invalid("请先登录 Super-Agent-TV", 401);
+  if (modelGateway.enabled() && !owner) invalid("请先登录 Toonflow", 401);
 }
 function assertOwner(task: MediaTask, owner?: AuthIdentity | null) {
   if (owner?.role === "admin") return;
@@ -248,56 +243,6 @@ async function load(cwd: string, taskId: string, key: string, owner?: AuthIdenti
   return task;
 }
 
-function hasBrowserReceipt(record: TaskRecord) {
-  if (record.ownerUserId || record.modelRouteCipher || record.chargeId || !record.request) return false;
-  const data = record.checkpoint.providerData;
-  if (!data?.accountId) return false;
-  if (record.request.providerId === "muse") return data.browserResult === "muse" && data.kind === record.mediaType && !!data.path;
-  return record.request.providerId === "doubao" && data.browserResult === (record.mediaType === "image" ? "doubaoImage" : "doubao")
-    && data.platform === (record.request.modelId.endsWith("-dola") ? "dola" : "doubao");
-}
-
-// 历史复查仅限本地浏览器回执。普通状态轮询和自动恢复均不能重新激活已取消任务。
-export async function review(cwd: string, input: { canvasPath: string; nodeId: string; mediaType: "image" | "video"; taskId?: string }) {
-  if (modelGateway.enabled()) invalid("仅支持本地账号作品复查", 403);
-  cwd = await realpath(cwd);
-  const canvas = await resolveWorkspacePath(cwd, relativePathSchema.parse(input.canvasPath), true);
-  const canvasPath = relative(cwd, canvas.path).replaceAll("\\", "/");
-  const matches = (record: TaskRecord) => identity(record.cwd) === identity(cwd) && record.canvasPath === canvasPath
-    && record.nodeId === input.nodeId && record.mediaType === input.mediaType && hasBrowserReceipt(record);
-  const taskId = input.taskId;
-  if (taskId) {
-    const key = taskPath(cwd, taskId);
-    return locked(key, async () => {
-      const task = await load(cwd, taskId, key);
-      if (!task || !matches(task.record)) invalid("此节点没有对应的原任务回执", 404);
-      if (task.persistenceError) await persist(task);
-      if (task.active && task.record.state === "cancelled") invalid("原任务正在停止，请稍后复查", 409);
-      // 只允许 resume 分支。成功记录直接返回已有文件，不再访问生成入口。
-      if (!task.active && task.record.state !== "succeeded") await launch(task, true);
-      return { taskId };
-    });
-  }
-  const results: { taskId: string; createdAt: number; modelId: string; state: string; accepted: boolean }[] = [];
-  const directory = dirname(taskPath(cwd, "00000000-0000-0000-0000-000000000000"));
-  if (!await privateDirectory(directory, false)) return results;
-  // 只在打开历史时按需读取，不把整个工作区的任务和大文件引用留在缓存里。
-  for await (const entry of await opendir(directory)) {
-    if (!entry.isFile() || !/^task[a-f0-9]{32}\.json$/.test(entry.name)) continue;
-    const key = join(directory, entry.name);
-    try {
-      const record = tasks.get(key)?.record ?? recordSchema.parse(JSON.parse((await readPrivateFile(key, maxRecordSize)).toString("utf8")));
-      if (!matches(record) || record.state === "succeeded" || taskPath(cwd, record.taskId) !== key) continue;
-      results.push({ taskId: record.taskId, createdAt: record.createdAt, modelId: record.request!.modelId, state: record.state,
-        accepted: !!record.acceptedAt || record.checkpoint.providerData?.accepted === true || !!record.timeline?.some(event => event.step === "sent") });
-    } catch (cause) {
-      if (cause instanceof SyntaxError || cause instanceof z.ZodError || (cause as NodeJS.ErrnoException).code === "ENOENT") continue;
-      throw cause;
-    }
-  }
-  return results.sort((a, b) => b.createdAt - a.createdAt);
-}
-
 async function resumable(task: MediaTask) {
   const { checkpoint, state } = task.record;
   if (state !== "running" && state !== "interrupted") return false;
@@ -313,7 +258,6 @@ async function resumable(task: MediaTask) {
 
 function publicData(task: MediaTask) {
   const data = task.record.checkpoint.providerData;
-  if (data?.browserResult) return undefined;
   if (!data || task.blobs.length || task.prepared?.blobs.length) return undefined;
   const pending: unknown[] = [data];
   while (pending.length) {
@@ -341,21 +285,6 @@ const stageRank: Record<ProviderProgress["stage"], number> = {
 function updateTaskProgress(task: MediaTask, next: ProviderProgress) {
   if (task.record.state !== "running") return;
   const now = Date.now();
-  const provider = task.record.request?.providerId;
-  if (provider === "doubao" || provider === "muse") {
-    const events = task.record.timeline ??= [];
-    const step = next.step?.startsWith("slot:") ? "slot" : next.step && /^[a-zA-Z0-9_.-]{1,40}$/.test(next.step) ? next.step : undefined;
-    if ((step && events.at(-1)?.step !== step) || events.at(-1)?.stage !== next.stage) {
-      if (step === "sent") task.record.acceptedAt ??= now;
-      events.push({ stage: next.stage, step, at: now });
-      console.info("[媒体]", task.record.taskId.slice(0, 8), next.stage, step ?? "", now);
-      if (step && ["sending", "awaitingReceipt", "sent", "confirmed", "validated", "recheck"].includes(step)) {
-        void locked(task.key, async () => { if (task.record.state === "running") await persist(task); })
-          .catch(() => console.warn("媒体阶段记录未写入"));
-      }
-      if (events.length > 100) events.splice(1, 1);
-    }
-  }
   if (next.notice?.id && next.notice.message?.trim()) {
     task.notices ??= [];
     if (!task.notices.some(item => item.id === next.notice!.id)) {
@@ -384,7 +313,8 @@ function updateTaskProgress(task: MediaTask, next: ProviderProgress) {
     finalPercent = percent === undefined ? prev.percent : Math.max(prev.percent, percent);
   }
   // 同一请求里如果已有更靠后的精确进度，不被低阶段通用探测回退（显式重试切回 submitting/queued 时带消息允许更新）。
-  if (prev && !next.step && !next.exact && stageRank[next.stage] < stageRank[prev.stage] && !message?.includes("重试") && !message?.includes("切换")) {
+  if (prev && !next.exact && stageRank[next.stage] < stageRank[prev.stage]
+    && !message?.includes("重试") && !message?.includes("切换") && !message?.includes("排队") && !message?.includes("等待")) {
     return;
   }
 
@@ -401,7 +331,6 @@ function updateTaskProgress(task: MediaTask, next: ProviderProgress) {
 async function snapshot(task: MediaTask, owner?: AuthIdentity | null) {
   const { taskId, state, nodeId, canvasPath, result } = task.record;
   return { taskId, state, resumable: await resumable(task), nodeId, canvasPath,
-    ...(!modelGateway.enabled() && hasBrowserReceipt(task.record) && state !== "succeeded" ? { reviewable: true } : {}),
     ...(state === "running" && task.progress ? { progress: task.progress } : {}),
     ...(task.notices?.length ? { notices: task.notices } : {}),
     ...(owner?.role === "user" ? {} : { providerData: publicData(task) }), ...(result ? { result } : {}) };
@@ -505,144 +434,164 @@ async function prepareCharge(task: MediaTask, recoverExisting = false) {
   return true;
 }
 
-function mediaFailure(record: TaskRecord, cause: unknown) {
-  const message = cause instanceof Error ? cause.message : "";
-  // Dola 可能按近七天计算额度，不能按本地每日重置时间承诺明天恢复。
-  if (record.request?.providerId === "doubao" && record.request.modelId.endsWith("-dola")
-    && ((cause instanceof DoubaoAccountError && cause.step === "quota") || /额度不足|额度已耗尽/.test(message))) {
-    return error("Dola 额度不足。", null, 422);
-  }
-  if (cause instanceof DoubaoAccountError) return error(cause.message, null, 422);
-  if (message.startsWith("视频校验失败")) return error("视频校验失败，未取得符合要求的成品，请核对原任务。", null, 422);
-  if (message.startsWith("图片校验失败")) return error("图片校验失败，未取得符合要求的原图，请核对原任务。", null, 422);
-
-  const result = errorFromCause(cause);
-  // 499 仅由主动取消产生。上游的中止、超时和页面异常不能冒充用户取消。
-  const code = result.code === 499 ? 502 : result.code;
-  const provider = record.request?.providerId;
-  const step = record.timeline?.at(-1)?.step;
-  if (record.request?.modelId.endsWith("-dola") && /Dola 返回了参考图(?:的转码副本|或重复图片)/.test(message)) {
-    return error("Dola 返回的图片与参考图或已有结果过于相似，未写入画布，请核对原任务。", null, 422);
-  }
-  if (record.request?.modelId.endsWith("-dola") && step && Object.hasOwn(dolaHints, step)) return error(dolaHints[step]!, null, code);
-  if (provider === "doubao" && !record.request?.modelId.endsWith("-dola") && message.startsWith("豆包官方下载")) {
-    return error("未取回豆包官方原件，请在原对话检查「AI 生成水印设置」和下载提示，再复查原任务。未保存预览或代为确认。", null, 422);
-  }
-  if (provider === "doubao" && record.mediaType === "image" && step && Object.hasOwn(imageHints, step)) return error(imageHints[step]!, null, code);
-  if (provider === "doubao" && step && Object.hasOwn(videoHints, step)) return error(videoHints[step]!, null, code);
-  if ((provider === "doubao" || provider === "muse") && /未确认本轮消息/.test(message)) return error("平台未确认本轮消息，请检查原对话。为避免重复生成，未再次发送。", null, 409);
-  if (provider === "doubao" && /平台要求付费或授权确认/.test(message)) return error("平台要求付费或授权，请在原对话中自行确认。", null, 422);
-  if (provider === "doubao" && /平台要求确认视频参数/.test(message)) return error("平台要求确认视频参数，请在原对话中核对。", null, 422);
-  if (provider === "doubao" || provider === "muse") {
-    if (record.timeline?.at(-1)?.stage === "saving") return error("本地保存失败，请检查工作区和磁盘空间。", null, code);
-    if (/未确认本轮视频回执|视频提交未确认|未能确认本轮回复/.test(message)) return error("未确认平台受理，请查看原对话，未重复提交。", null, code);
-    if (/视频页面或参数未确认/.test(message)) return error("视频模式或参数未确认，本次未提交。", null, code);
-    if (/导航到目标页面失败/.test(message)) return error("平台页面连接失败，请检查网络和账号浏览器。", null, code);
-    if (/Muse 工作台未就绪|Muse 草稿或发送按钮未就绪/.test(message)) return error("平台页面连接失败，请检查网络和账号浏览器。", null, 503);
-    if (/Muse 参考图上传未确认/.test(message)) return error("Muse 参考图未全部就绪，本次未提交。", null, code);
-    if (/本轮视频已受理|Muse 等待本轮成品超时/.test(message)) return error("平台已受理，尚未取得成品，可稍后复查原任务。", null, code);
-    if (/本轮视频成品|Muse 本轮成品下载失败/.test(message)) return error("已发现作品，正式文件下载或校验未通过。", null, code);
-    if (/本轮成品|视频未交付|原图尚未取回/.test(message)) return error("本轮成品尚未取回或未通过校验，请复查原任务。", null, code);
-    if (/音频涉及版权限制/.test(message)) return error("平台提示音频涉及版权限制，请修改提示词后重新生成。", null, 422);
-    if (/Dola 拒绝生成该图片/.test(message)) return error("Dola 拒绝生成该图片，请修改提示词或参数后重试。", null, 422);
-    if (/提示该请求需要参考图/.test(message)) return error("平台提示该请求需要参考图，请添加参考图后重试。", null, 422);
-    if (/平台拒绝视频生成/.test(message)) return error("平台拒绝视频生成，请检查原任务。", null, code);
-    if (/额度不足|额度已耗尽/.test(message)) return error("当前生成额度不足，请检查对应平台的额度。", null, code);
-    if (/访问频繁|限流/.test(message)) return error("平台限流，请稍后再试。", null, code);
-    if (/参考图|上传|附件/.test(message) && !record.timeline?.some(event => event.step === "sent")) return error("参考素材未就绪，请检查文件和上传状态。", null, code);
-    if (/发送状态|仍在发送|停留在发送中/.test(message)) return error("发送状态不明，请核对平台原对话，未重复提交。", null, code);
-    if (/人机验证|人工验证|验证码/.test(message)) return error("平台要求人工验证，请在平台页面检查。", null, code);
-    if (/登录.*失效|会话已失效|退出登录|重新登录/.test(message)) return error("平台登录已失效，请检查登录状态。", null, code);
-    if (/未输出|未取得.*原图|未返回.*成品/.test(message)) return error("未取得生成成品，请核对平台原任务。", null, code);
-    if (/服务繁忙|队列已满/.test(message)) return error("平台服务繁忙，请核对原任务。", null, code);
-    if (/已提交|已发送/.test(message) || record.timeline?.some(event => event.step === "sent")) {
-      if (/超时|timed?\s*out/i.test(message)) return error("已发送，等待生成结果超时，请核对原任务，未重复提交。", null, code);
-      if (cause instanceof Error && cause.name === "AbortError") return error("已发送，结果取回中断，请核对原任务，未重复提交。", null, code);
-    }
-  }
-  return { code, message: result.message, data: null };
+function sleepWithSignal(ms: number, signal?: AbortSignal): Promise<void> {
+  if (signal?.aborted) return Promise.reject(signal.reason ?? new DOMException("生成已取消", "AbortError"));
+  return new Promise((resolve, reject) => {
+    const timer = setTimeout(() => { signal?.removeEventListener("abort", onAbort); resolve(); }, ms);
+    const onAbort = () => {
+      clearTimeout(timer);
+      reject(signal?.reason instanceof Error ? signal.reason : new DOMException("生成已取消", "AbortError"));
+    };
+    signal?.addEventListener("abort", onAbort, { once: true });
+  });
 }
 
-const imageHints: Record<string, string> = {
-  imageModeMissing: "未能进入豆包图片模式，本次未提交。",
-  imageModelMissing: "豆包页面未找到或未选中所选图片模型，本次未提交。",
-  imageRatioMissing: "豆包页面未能选中所需比例，本次未提交。",
-  imageSettingsChanged: "豆包图片模型或比例在发送前发生变化，本次未提交。",
-  imageDraftMissing: "豆包输入框或草稿未就绪，本次未提交。",
-  imageSendUnavailable: "豆包发送按钮或新对话未就绪，本次未提交。",
-  uploadFailed: "豆包参考图上传未确认，本次未提交。",
-};
+// 只有明确的参数/输入文件不合法才允许终态失败；网络、超时、限流、额度、退登、页面异常、平台拒绝、文字回复等全部自动重试与切换账号。
+const nonRetryableParamPattern = /参数错误|参数无效|所选媒体模型不存在|请输入(?:图片|视频|音频)?(?:生成)?提示词|提示词不能为空|仅支持\s*720p|不支持该画幅比例|时长须为|参考图最多支持|参考图数量超过模型上限|生图最多支持|生视频最多支持|音乐最多支持|参考素材最多支持|Dola 网页暂无音乐生成技能|参考媒体(?:须为|为空|类型须为|需要工作目录)|参考 \d+ 指向的素材不存在|引用标记 .* 没有对应素材/i;
 
-const videoHints: Record<string, string> = {
-  pageUnavailable: "平台页面连接失败，请检查网络和账号浏览器。",
-  uploadOrder: "参考图顺序未确认，本次未提交。",
-  settingsMissing: "视频参数未能核实，本次未提交。", uploadInputMissing: "视频参考图上传入口不明确，本次未提交。",
-  uploadCount: "视频附件数量不符，本次未提交。", uploadRejected: "视频参考图上传失败，本次未提交。",
-  uploadPending: "视频参考图仍在上传，本次未提交。",
-  modeMissing: "未能进入视频模式，本次未提交。", modelMissing: "未能确认视频模型，本次未提交。",
-  draftMissing: "视频草稿未就绪，本次未提交。", buttonMissing: "视频发送按钮不可用，本次未提交。",
-  refMissing: "视频参考素材未就绪，本次未提交。", noImage: "平台尚未返回图片，请查看原对话，未重复提交。",
-};
+function isNonRetryableTaskError(cause: unknown): boolean {
+  if (!cause || typeof cause !== "object") return false;
+  const e = cause as { code?: unknown; message?: unknown; name?: unknown };
+  if (e.code === "INVALID_MEDIA_PARAMS") return true;
+  return nonRetryableParamPattern.test(String(e.message ?? ""));
+}
 
-const dolaHints: Record<string, string> = {
-  imageModeMissing: "未能进入 Dola 图片模式，本次未提交。",
-  imageSettingsChanged: "Dola 图片模型或比例未确认，本次未提交。",
-  uploadFailed: "Dola 未确认参考图上传，请检查附件状态，未提交生成。",
-  sendUnavailable: "Dola 发送按钮不可用，请检查页面提示。",
-  sendUnknown: "Dola 发送状态不明，请查看平台原对话。未重复提交。",
-  editorUnavailable: "Dola 输入区域未就绪，未提交生成。",
-  originalUnavailable: "Dola 未取得符合比例和尺寸要求的原图，未写入画布，请检查原任务。",
-  timeout: "等待 Dola 页面或结果超时，请检查原任务。",
-  rate_limit: "Dola 限流，请稍后再试。",
-  logged_out: "Dola 登录已失效，请重新登录。",
-  captcha: "请在 Dola 页面完成验证。",
-  quota: "Dola 额度不足。",
-};
+function isQuotaLimitCause(cause: unknown): boolean {
+  if (!cause || typeof cause !== "object") return false;
+  const e = cause as { status?: unknown; code?: unknown; message?: unknown };
+  if (e.status === 429) return true;
+  if (/^(?:CHATGPT_ALL_LIMIT|CHATGPT_QUOTA_LIMIT|DOUBAO_VIDEO_QUOTA_LIMIT|DOUBAO_DOLA_VIDEO_DAILY_QUOTA|DOUBAO_DOLA_IMAGE_DAILY_QUOTA|DOUBAO_QUOTA_LIMIT)$/.test(String(e.code ?? ""))) return true;
+  return /额度已达上限|免费次数已用完|点数不足|额度已用完|全部账号.*(?:额度|点数)|weekly limit|usage limit|rate limit|limit reached/i.test(String(e.message ?? ""));
+}
 
-async function execute(task: MediaTask, resume: boolean) {
+function shouldFallbackFreshSubmit(cause: unknown, round: number): boolean {
+  if (round >= 2) return true;
+  const msg = cause instanceof Error ? cause.message : String(cause ?? "");
+  const code = (cause as { code?: string } | null)?.code;
+  return code === "MUSE_NO_VIDEO_TASK" || code === "MUSE_TEXT_ONLY_REPLY" || code === "MEDIA_ASSET_URL_EXPIRED" || code === "MEDIA_RESUME_UNAVAILABLE"
+    || /没有可恢复的供应商凭据|不能重新提交生成|未确认本轮消息|拒绝生成该内容|结果数量发生变化|Muse 登录已失效/.test(msg);
+}
+
+async function execute(task: MediaTask, initialResume: boolean) {
   const { record } = task;
+  const signal = task.controller!.signal;
+  let currentResume = initialResume;
   try {
     updateTaskProgress(task, {
-      stage: resume ? resumeStage(task.record.checkpoint) : "submitting",
-      percent: resume ? 20 : 5,
-      message: resume ? "正在恢复查询任务…" : "正在提交任务…",
+      stage: initialResume ? "generating" : "submitting",
+      percent: initialResume ? 20 : 5,
+      message: initialResume ? "正在查询生成进度…" : "正在提交生成任务…",
     });
-    const files = await generateMedia(record.cwd, record.mediaType!, record.request!, task.controller!.signal, {
-      taskId: record.taskId, resume, checkpoint: record.checkpoint, modelRouteCipher: record.modelRouteCipher,
-      onProgress: progress => updateTaskProgress(task, progress),
-      save: patch => locked(task.key, async () => {
-        if (record.state !== "running") {
-          // 点击停止时平台回执可能已在落盘队列里。只补回执，不恢复执行或应用输出。
-          if (record.state === "cancelled" && patch.providerData && hasBrowserReceipt({ ...record, checkpoint: { providerData: patch.providerData } })) {
-            record.checkpoint.providerData = patch.providerData;
+
+    for (let round = 0; ; round++) {
+      signal.throwIfAborted();
+      if (record.state !== "running") throw new DOMException("生成已取消", "AbortError");
+      let causeForRetry: unknown;
+      try {
+        const files = await generateMedia(record.cwd, record.mediaType!, record.request!, signal, {
+          taskId: record.taskId, resume: currentResume, checkpoint: record.checkpoint, modelRouteCipher: record.modelRouteCipher,
+          onProgress: progress => updateTaskProgress(task, progress),
+          save: patch => locked(task.key, async () => {
+            if (record.state !== "running") throw new Error("生成已停止");
+            Object.assign(record.checkpoint, patch);
+            await persist(task);
+          }),
+        });
+        await locked(task.key, async () => {
+          if (record.state !== "running") return;
+          await settleCharge(task, files);
+          record.state = "succeeded";
+          record.result = success(files);
+          await persist(task);
+        });
+        return;
+      } catch (cause) {
+        causeForRetry = cause;
+      }
+
+      // 用户主动取消（cancel 已将 state 落盘为 cancelled 并触发 controller.abort）：立即停止，不重试。
+      if ((record.state as string) === "cancelled" || signal.aborted) {
+        await locked(task.key, async () => {
+          if (record.state === "running") {
+            record.state = "cancelled";
+            record.result = error("生成已取消", null, 499);
             await persist(task);
           }
-          throw new Error("生成已停止");
-        }
-        Object.assign(record.checkpoint, patch);
-        await persist(task);
-      }),
-    });
-    await locked(task.key, async () => {
-      if (record.state !== "running") return;
-      await settleCharge(task, files);
-      record.state = "succeeded";
-      record.result = success(files);
-      await persist(task);
-    });
+          await releaseCharge(task).catch(() => undefined);
+        });
+        return;
+      }
+
+      if (isNonRetryableTaskError(causeForRetry)) {
+        try {
+          await locked(task.key, async () => {
+            if (record.state !== "running") return;
+            const notSubmitted = isMediaNotSubmitted(causeForRetry);
+            record.state = "failed";
+            console.error(`[媒体任务失败-参数错误] taskId=${record.taskId} provider=${record.request?.providerId} model=${record.request?.modelId} cause=`, causeForRetry instanceof Error ? causeForRetry.message : causeForRetry);
+            const result = errorFromCause(causeForRetry);
+            const realMsg = causeForRetry instanceof Error ? causeForRetry.message.trim() : String(causeForRetry || "").trim();
+            const keepRealMsg = realMsg.length >= 2 && realMsg.length <= 600;
+            record.result = { ...result, message: keepRealMsg ? realMsg.slice(0, 500) : result.message, code: result.code === 200 ? 500 : result.code, data: null };
+            await persist(task);
+            if (record.state === "failed") await releaseCharge(task, notSubmitted);
+          });
+        } catch (failure) { task.persistenceError = failure; console.error("保存媒体任务失败", failure); }
+        return;
+      }
+
+      // 其余任何失败均不终止任务：自动退避 + 切换账号/重新提交，无限循环直到成功取回或用户主动取消。
+      if (currentResume && shouldFallbackFreshSubmit(causeForRetry, round)) {
+        currentResume = false;
+        await locked(task.key, async () => {
+          delete record.checkpoint.providerData;
+          delete record.checkpoint.assets;
+          delete record.checkpoint.assetCount;
+          await persist(task).catch(() => undefined);
+        });
+      } else if (currentResume && causeForRetry && (causeForRetry as { code?: string }).code === "MEDIA_ASSET_URL_EXPIRED") {
+        delete record.checkpoint.assets;
+      }
+
+      const quotaWait = isQuotaLimitCause(causeForRetry);
+      const delayMs = quotaWait
+        ? Math.min(60_000, 15_000 * Math.min(round + 1, 4))
+        : Math.min(20_000, 4_000 + round * 2_000);
+      const rawReason = causeForRetry instanceof Error ? causeForRetry.message : String(causeForRetry ?? "未知异常");
+      const shortReason = rawReason.replace(/\s+/g, " ").trim().slice(0, 120);
+      console.warn(`[媒体任务自动重试] taskId=${record.taskId} round=${round + 1} delay=${Math.round(delayMs / 1000)}s reason=${shortReason}`);
+      try {
+        updateTaskProgress(task, {
+          stage: "queued",
+          percent: Math.min(28, 10 + round * 2),
+          message: quotaWait ? "账号额度暂时不足，正在自动排队等待并重试…" : "正在自动重试生成任务…",
+          notice: {
+            id: `auto-retry-${round + 1}`,
+            type: "info",
+            message: quotaWait
+              ? `正在切换可用账号或等待额度恢复后自动重试（${shortReason}）`
+              : `本次尝试未完成，正在自动重试并切换可用账号（${shortReason}）`,
+          },
+        });
+      } catch { /* 进度通知失败不影响重试 */ }
+      await sleepWithSignal(delayMs, signal);
+    }
   } catch (cause) {
+    // signal 中止等导致的意外退出：若是取消则落盘 cancelled，否则保持可恢复并在下次轮询时自动拉起。
     try {
       await locked(task.key, async () => {
         if (record.state !== "running") return;
-        const notSubmitted = isMediaNotSubmitted(cause);
-        const validationFailed = cause instanceof Error && /^(视频|图片)校验失败/.test(cause.message);
-        record.state = notSubmitted || validationFailed || (cause as { code?: string } | null)?.code === "MEDIA_TASK_FAILED" ? "failed" : "interrupted";
-        record.result = mediaFailure(record, cause);
-        record.firstFailure ??= { code: record.result.code, message: record.result.message };
+        if (signal.aborted) {
+          record.state = "cancelled";
+          record.result = error("生成已取消", null, 499);
+        } else {
+          record.state = "interrupted";
+          const realMsg = cause instanceof Error ? cause.message.trim() : String(cause || "");
+          record.result = error(realMsg ? realMsg.slice(0, 300) : "生成中断，等待自动恢复", null, 503);
+        }
         await persist(task);
-        if (record.state === "failed") await releaseCharge(task, notSubmitted);
       });
-    } catch (failure) { task.persistenceError = failure; console.error("保存媒体任务失败"); }
+    } catch (failure) { task.persistenceError = failure; }
   } finally {
     await locked(task.key, async () => {
       task.active = false;
@@ -689,15 +638,13 @@ async function launch(task: MediaTask, resume: boolean, exclusive = false) {
   const previousResult = task.record.result;
   try {
     await restoreBlobs(task);
-    // 恢复期间 result 必须为空，单独保留首次中断的脱敏原因，避免复查失败或重启覆盖它。
-    if (resume && previousResult && previousResult.code !== 499) task.record.firstFailure ??= { code: previousResult.code, message: previousResult.message };
     task.record.state = "running";
     task.record.result = undefined;
     task.notices = [];
     task.progress = {
-      stage: resume ? resumeStage(task.record.checkpoint) : "submitting",
+      stage: resume ? "generating" : "submitting",
       percent: resume ? 20 : 4,
-      message: resume ? "正在恢复查询任务…" : "正在提交任务…",
+      message: resume ? "正在查询生成进度…" : "正在提交生成任务…",
       updatedAt: Date.now(),
       stageStartedAt: Date.now(),
     };
@@ -712,14 +659,6 @@ async function launch(task: MediaTask, resume: boolean, exclusive = false) {
     throw cause;
   }
   task.completion = execute(task, resume);
-}
-
-async function resumePreparation(task: MediaTask) {
-  const { record } = task;
-  // 只有仍处在预占前的提交意图可继续首次发送。已有执行证据的任务只允许按检查点取回。
-  if (task.active || record.state !== "running" || !record.ownerUserId || record.chargeId || record.firstFailure
-    || record.timeline?.length || record.checkpoint.providerData || record.checkpoint.assetCount || record.checkpoint.files?.length) return;
-  if (await prepareCharge(task, true)) await launch(task, false);
 }
 
 export async function start(cwd: string, taskId: string, mediaType: "image" | "video" | "audio", request: MediaGenerationRequest,
@@ -740,7 +679,9 @@ export async function start(cwd: string, taskId: string, mediaType: "image" | "v
       if (current.record.request && serialize({ mediaType: current.record.mediaType, request: current.record.request, nodeId: current.record.nodeId, canvasPath: current.record.canvasPath })
         !== serialize({ mediaType, request: parsed, nodeId: attachment.nodeId, canvasPath: attachment.canvasPath })) invalid("相同任务 ID 不能用于不同的生成请求", 409);
       if (current.persistenceError) await persist(current);
-      await resumePreparation(current);
+      if (current.record.state === "running" && !current.active && (!current.record.ownerUserId || await prepareCharge(current, true))) {
+        await launch(current, await resumable(current));
+      }
       await reconcileCharge(current);
       return snapshot(current, owner);
     }
@@ -785,22 +726,22 @@ export async function status(cwd: string, taskIds: string[], resume = false, own
       if (!task) return { taskId, state: "interrupted" as const, resumable: false, result: error<GeneratedMedia[]>("生成任务不存在", null, 404) };
       if (task.persistenceError) await persist(task);
       await reconcileCharge(task);
-      await resumePreparation(task);
-      if (!task.active && (task.record.state === "running" || (resume && task.record.state === "interrupted"))) {
-        if (await resumable(task)) await launch(task, true);
-        else if (task.record.state === "running") {
-          task.record.state = "interrupted";
-          task.record.result = task.record.firstFailure ? { ...task.record.firstFailure, data: null }
-            : error("上次生成已中断，缺少可恢复的任务凭据，请先确认供应商任务状态", null, 409);
-          await persist(task);
-        }
+      if (!task.active && task.record.state === "running" && (!task.record.ownerUserId || await prepareCharge(task, true))) {
+        // 服务重启/进程异常退出导致仍在 running 的任务失去执行句柄：自动恢复执行，不让节点永久卡死或变成 interrupted。
+        const canResume = await resumable(task);
+        await launch(task, canResume);
+      }
+      if (!task.active && task.record.state === "interrupted" && resume) {
+        // 节点继续任务时：有可恢复凭据则续接原任务，无凭据则自动重新提交，直至成功取回。
+        const canResume = await resumable(task);
+        if (!task.record.ownerUserId || await prepareCharge(task, true)) await launch(task, canResume);
       }
       return snapshot(task, owner);
     });
   }));
 }
 
-export async function cancel(cwd: string, taskIds: string[], owner?: AuthIdentity | null, source: "request" | "abort" = "request") {
+export async function cancel(cwd: string, taskIds: string[], owner?: AuthIdentity | null) {
   requireOwner(owner);
   cwd = await realpath(cwd);
   await Promise.all(taskIds.map(taskId => {
@@ -816,16 +757,13 @@ export async function cancel(cwd: string, taskIds: string[], owner?: AuthIdentit
           result: error<GeneratedMedia[]>("生成已取消", null, 499),
         } };
         tasks.set(key, task);
-      } else if (task.record.state !== "running") {
-        // 晚到的取消不能改写已记录的中断原因，也不能把结果未知的预占当成已取消释放。
+      } else if (["succeeded", "failed", "cancelled"].includes(task.record.state)) {
         if (task.persistenceError) await persist(task);
         await reconcileCharge(task);
         return;
       }
-      task.record.cancelledBy = source;
       task.record.state = "cancelled";
-      task.record.result = error<GeneratedMedia[]>(hasBrowserReceipt(task.record)
-        ? "已停止本地等待，平台可能仍在生成，可在历史记录中复查原任务。" : "生成已取消", null, 499);
+      task.record.result = error<GeneratedMedia[]>("生成已取消", null, 499);
       // 取消先落盘；包括尚未收到提交的 ID，防止乱序请求稍后创建付费任务。
       await persist(task, exclusive);
       await releaseCharge(task);
@@ -835,7 +773,7 @@ export async function cancel(cwd: string, taskIds: string[], owner?: AuthIdentit
 
 export async function wait(cwd: string, taskId: string, owner?: AuthIdentity | null, signal?: AbortSignal): Promise<GeneratedMedia[]> {
   requireOwner(owner);
-  if (signal?.aborted) { await cancel(cwd, [taskId], owner, "abort"); signal.throwIfAborted(); }
+  if (signal?.aborted) { await cancel(cwd, [taskId], owner); signal.throwIfAborted(); }
   cwd = await realpath(cwd);
   const task = await load(cwd, taskId, taskPath(cwd, taskId), owner);
   if (!task) invalid("生成任务不存在", 404);
@@ -843,7 +781,7 @@ export async function wait(cwd: string, taskId: string, owner?: AuthIdentity | n
   try {
     await Promise.race([task.completion, new Promise<never>((_resolve, reject) => {
       abort = () => {
-        void cancel(cwd, [taskId], owner, "abort").catch(() => { console.warn("取消媒体任务失败"); });
+        void cancel(cwd, [taskId], owner).catch(() => { console.warn("取消媒体任务失败"); });
         reject(signal?.reason);
       };
       if (signal?.aborted) abort();

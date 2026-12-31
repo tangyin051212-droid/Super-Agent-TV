@@ -7,6 +7,7 @@ export const errorHints = {
   offline: "无法连接服务，请检查网络和服务状态。",
   quota: "可用额度不足，请检查账号额度。",
   busy: "请求较多，请稍后重试。",
+  doubaoRestricted: "豆包生成受限（710022004），请检查官网验证提示或稍后再试。",
   auth: "验证失败，请检查登录状态或密钥配置。",
   permission: "没有操作权限，请检查授权。",
   missing: "找不到所需资源，请检查后重试。",
@@ -34,6 +35,7 @@ export const errorHints = {
 export type ErrorKind = keyof typeof errorHints;
 
 const errorRules: [RegExp, ErrorKind][] = [
+  [/\b710022004\b/, "doubaoRestricted"],
   [/暂无可用账号|没有可用.*账号/, "account"],
   [/登录未完成|登录失败|无法开始登录/, "login"],
   [/账号.*失败|无法打开账号|额度查询失败/, "account"],

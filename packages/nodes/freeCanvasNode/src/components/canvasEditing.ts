@@ -11,12 +11,13 @@ const style = z.strictObject({
   lineHeight: z.union([z.literal(0), z.number().min(0.6).max(4)]), letterSpacing: z.number().min(-50).max(200),
   align: z.enum(["", "left", "center", "right"]), bold: z.boolean(), color: color.or(z.literal("")),
 });
-const region = rectangle.extend({ prompt: text, character: z.boolean().optional() });
+const region = rectangle.extend({ prompt: text, character: z.boolean().optional(), hidden: z.boolean().optional(), locked: z.boolean().optional() });
 const textBox = rectangle.extend({ text, autoWidth: z.boolean(), style });
 const layerFields = z.strictObject({
   name: z.string().trim().min(1).max(120), x: z.number().min(-8192).max(8192), y: z.number().min(-8192).max(8192),
   width: length, height: length, rotation: z.number().min(-360).max(360), opacity: z.number().min(0).max(1),
   hidden: z.boolean(), locked: z.boolean(),
+  groupId: id, groupName: z.string().trim().max(120), regionId: id,
 }).partial();
 const brush = z.strictObject({ color: color.optional(), brushSize: z.number().int().min(1).max(200).optional(), softBrush: z.boolean().optional() });
 const dimension = z.int().min(1).max(8192);
@@ -49,6 +50,9 @@ export const editSchema = z.strictObject({
     layerFields.extend({ op: z.literal("updateLayer"), id, index: z.int().nonnegative().optional().describe("从底到顶，背景层固定在 0") }),
     z.strictObject({ op: z.literal("deleteLayer"), id }),
     z.strictObject({ op: z.literal("selectLayer"), id }),
+    z.strictObject({ op: z.literal("groupLayers"), ids: z.array(id).min(2).max(32), name: z.string().trim().min(1).max(120).optional() }),
+    z.strictObject({ op: z.literal("ungroupLayers"), groupIds: z.array(id).min(1).max(32) }),
+    z.strictObject({ op: z.literal("mergeLayers"), ids: z.array(id).min(2).max(32) }),
     brush.extend({ op: z.literal("stroke"), tool: z.enum(["brush", "eraser"]), layerId: id.optional(), points: z.array(point).min(1).max(2048) }),
     z.strictObject({ op: z.literal("fill"), regionId: id, layerId: id.optional(), color }),
     z.strictObject({ op: z.literal("erase"), regionId: id, layerId: id.optional() }),
@@ -92,6 +96,114 @@ export function drawLayer(context: CanvasRenderingContext2D, layer: Layer) {
 export function editable(layer: Layer) {
   return !layer.locked && !layer.hidden && !layer.x && !layer.y && !layer.rotation
     && (!layer.width || layer.width === layer.canvas.width) && (!layer.height || layer.height === layer.canvas.height);
+}
+
+export type LayerTransformPatch = Partial<Pick<Layer, "x" | "y" | "width" | "height" | "rotation">>;
+
+type LayerListState = { layers: Layer[]; activeLayer: number };
+
+/** 调整图层顺序（layers 从底到顶排列，背景层 index 0 固定不动）。 */
+export function moveLayerTo(layers: Layer[], fromIndex: number, toIndex: number) {
+  if (!Number.isInteger(fromIndex) || fromIndex <= 0 || fromIndex >= layers.length) throw new Error("背景层固定在底部，不可移动");
+  if (!Number.isInteger(toIndex) || toIndex < 1 || toIndex >= layers.length) throw new Error("图层序号无效或背景层不可移动");
+  if (fromIndex === toIndex) return fromIndex;
+  const [layer] = layers.splice(fromIndex, 1);
+  layers.splice(toIndex, 0, layer!);
+  return toIndex;
+}
+
+export function nextRegionLayerName(layers: { name: string }[]) {
+  const existing = new Set(layers.map(layer => layer.name));
+  let index = 1;
+  while (existing.has(`图层 ${index}`)) index++;
+  return `图层 ${index}`;
+}
+
+/** 保持选框与图层一一对应：背景图对应 index 0 的背景图层（默认锁定），每个选框对应一个图层。 */
+export function syncRegionLayers(board: { width: number; height: number; layers: Layer[]; regions: { id: string; hidden?: boolean; locked?: boolean }[]; activeLayer: number }) {
+  if (!board.layers.length) {
+    board.layers.push({ id: crypto.randomUUID(), name: "背景图层", locked: true, canvas: canvasWithContext(board.width, board.height).canvas });
+  }
+  if (board.layers[0]!.name === "背景") board.layers[0]!.name = "背景图层";
+  if (board.layers[0]!.locked === undefined) board.layers[0]!.locked = true;
+  const regionIds = new Set(board.regions.map(region => region.id));
+  for (let i = board.layers.length - 1; i >= 1; i--) {
+    const layer = board.layers[i]!;
+    if (layer.regionId && !regionIds.has(layer.regionId)) board.layers.splice(i, 1);
+  }
+  for (const region of board.regions) {
+    if (board.layers.some(layer => layer.regionId === region.id)) continue;
+    board.layers.push({
+      id: crypto.randomUUID(), name: nextRegionLayerName(board.layers), regionId: region.id,
+      opacity: 1, hidden: !!region.hidden, locked: !!region.locked,
+      canvas: canvasWithContext(board.width, board.height).canvas,
+    });
+  }
+  if (board.activeLayer < 0 || board.activeLayer >= board.layers.length) board.activeLayer = board.layers.length - 1;
+}
+
+/** 将非背景图层归入同一编组并保持相邻，相对叠放次序不变。 */
+export function groupLayersInBoard(board: LayerListState, ids: string[], groupId: string, groupName: string) {
+  const idSet = new Set(ids);
+  const selectedIndices = board.layers.map((layer, index) => index > 0 && idSet.has(layer.id) ? index : -1).filter(index => index >= 0);
+  if (selectedIndices.length < 2) throw new Error("请至少选择 2 个非背景图层进行编组");
+  const currentActive = board.layers[board.activeLayer];
+  const members = selectedIndices.map(index => board.layers[index]!);
+  const anchorOriginal = selectedIndices.at(-1)!;
+  for (let i = selectedIndices.length - 1; i >= 0; i--) board.layers.splice(selectedIndices[i]!, 1);
+  const insertAt = anchorOriginal - (selectedIndices.length - 1);
+  for (const layer of members) {
+    layer.groupId = groupId;
+    layer.groupName = groupName.slice(0, 120) || "编组";
+  }
+  board.layers.splice(insertAt, 0, ...members);
+  const nextActive = currentActive && members.includes(currentActive) ? currentActive : members.at(-1)!;
+  board.activeLayer = board.layers.indexOf(nextActive);
+  return { groupId, groupName: members[0]!.groupName!, activeLayer: board.activeLayer };
+}
+
+export function ungroupLayersInBoard(board: LayerListState, groupIds: string[]) {
+  const groupSet = new Set(groupIds);
+  for (const layer of board.layers) {
+    if (!layer.groupId || !groupSet.has(layer.groupId)) continue;
+    delete layer.groupId;
+    delete layer.groupName;
+  }
+}
+
+/** 按叠放顺序（从底到顶）合并指定索引的图层到最底层目标图层，返回合并后的活动图层索引。 */
+export function mergeLayerIndices(board: LayerListState & { width: number; height: number; background?: HTMLCanvasElement; regions?: { id: string }[] }, indices: number[]) {
+  const unique = [...new Set(indices)].sort((a, b) => a - b);
+  if (unique.length < 2) throw new Error("请至少选择 2 个图层进行合并");
+  for (const index of unique) {
+    if (!Number.isInteger(index) || index < 0 || index >= board.layers.length) throw new Error("合并图层序号无效");
+  }
+  const target = board.layers[unique[0]!]!;
+  if (unique.some(index => board.layers[index]!.locked)) throw new Error("请先取消图层固定（解锁）再合并");
+  const { canvas: merged, context } = canvasWithContext(board.width, board.height);
+  for (const index of unique) drawLayer(context, board.layers[index]!);
+  target.canvas = merged;
+  target.x = undefined;
+  target.y = undefined;
+  target.width = undefined;
+  target.height = undefined;
+  target.rotation = undefined;
+  target.opacity = 1;
+  target.hidden = false;
+  target.edited = true;
+  const removedIndices = new Set(unique.slice(1));
+  for (let i = board.layers.length - 1; i >= 0; i--) {
+    if (removedIndices.has(i)) board.layers.splice(i, 1);
+  }
+  board.activeLayer = board.layers.indexOf(target);
+  if (board.regions) {
+    const aliveRegionIds = new Set(board.layers.map(layer => layer.regionId).filter(Boolean));
+    for (let i = board.regions.length - 1; i >= 0; i--) {
+      if (!aliveRegionIds.has(board.regions[i]!.id)) board.regions.splice(i, 1);
+    }
+  }
+  checkDimensions(board.width, board.height, board.layers.length + Number(!!board.background));
+  return board.activeLayer;
 }
 
 type Point = { x: number; y: number };
@@ -149,7 +261,7 @@ export async function editBoard(board: Board, operations: z.infer<typeof editSch
         const { canvas } = canvasWithContext(item.width, item.height);
         board.width = item.width;
         board.height = item.height;
-        board.layers = [{ id: crypto.randomUUID(), name: "背景", canvas }];
+        board.layers = [{ id: crypto.randomUUID(), name: "背景图层", locked: true, canvas }];
         board.activeLayer = 0;
         board.baseKey = undefined;
         board.background = undefined;
@@ -195,6 +307,7 @@ export async function editBoard(board: Board, operations: z.infer<typeof editSch
         break;
       }
       case "addRegion": {
+        checkDimensions(width, height, layers.length + 2 + Number(!!board.background));
         const { op, ...fields } = item;
         checkBox(fields, board);
         const id = crypto.randomUUID();
@@ -205,11 +318,29 @@ export async function editBoard(board: Board, operations: z.infer<typeof editSch
       case "updateRegion": {
         const { op, id, ...patch } = item;
         const box = regions[indexOf(regions, id)];
+        if ((box.locked || layers.find(layer => layer.regionId === id)?.locked) && (patch.x !== undefined || patch.y !== undefined || patch.width !== undefined || patch.height !== undefined || patch.prompt !== undefined)) {
+          throw new Error("选框图层已锁定，请先解锁后再编辑");
+        }
         Object.assign(box, patch);
         checkBox(box, board);
+        const linked = layers.find(layer => layer.regionId === id);
+        if (linked) {
+          if (patch.hidden !== undefined) linked.hidden = patch.hidden;
+          if (patch.locked !== undefined) linked.locked = patch.locked;
+        }
         break;
       }
-      case "deleteRegion": regions.splice(indexOf(regions, item.id), 1); break;
+      case "deleteRegion": {
+        const regionIndex = indexOf(regions, item.id);
+        const regionId = regions[regionIndex]!.id;
+        regions.splice(regionIndex, 1);
+        const layerIndex = layers.findIndex(layer => layer.regionId === regionId);
+        if (layerIndex > 0) {
+          layers.splice(layerIndex, 1);
+          if (board.activeLayer >= layers.length) board.activeLayer = Math.max(0, layers.length - 1);
+        }
+        break;
+      }
       case "addText": {
         const { op, style, ...fields } = item;
         checkBox(fields, board);
@@ -250,17 +381,37 @@ export async function editBoard(board: Board, operations: z.infer<typeof editSch
           layers.splice(current, 1);
           layers.splice(index, 0, layer);
         }
+        const linked = layer.regionId ? regions.find(region => region.id === layer.regionId) : undefined;
+        if (linked) {
+          if (patch.hidden !== undefined) linked.hidden = patch.hidden;
+          if (patch.locked !== undefined) linked.locked = patch.locked;
+        }
         board.activeLayer = index ?? current;
         break;
       }
       case "deleteLayer": {
         const index = indexOf(layers, item.id);
         if (!index || layers[index].locked) throw new Error("不能删除背景层或已锁定的图层");
+        const regionId = layers[index].regionId;
         layers.splice(index, 1);
+        if (regionId) {
+          const regionIndex = regions.findIndex(region => region.id === regionId);
+          if (regionIndex >= 0) regions.splice(regionIndex, 1);
+        }
         if (board.activeLayer >= index) board.activeLayer--;
+        if (board.activeLayer >= layers.length) board.activeLayer = Math.max(0, layers.length - 1);
         break;
       }
       case "selectLayer": board.activeLayer = indexOf(layers, item.id); break;
+      case "groupLayers": {
+        const groupId = crypto.randomUUID();
+        const groupCount = new Set(layers.map(layer => layer.groupId).filter(Boolean)).size;
+        groupLayersInBoard(board, item.ids, groupId, item.name ?? `编组 ${groupCount + 1}`);
+        created.push({ op: item.op, id: groupId });
+        break;
+      }
+      case "ungroupLayers": ungroupLayersInBoard(board, item.groupIds); break;
+      case "mergeLayers": mergeLayerIndices(board, item.ids.map(layerId => indexOf(layers, layerId))); break;
       case "stroke": case "fill": case "erase": {
         if (item.layerId) board.activeLayer = indexOf(layers, item.layerId);
         const layer = layers[board.activeLayer];
@@ -291,5 +442,6 @@ export async function editBoard(board: Board, operations: z.infer<typeof editSch
       case "prompt": board.prompt = item.prompt; break;
     }
   }
+  syncRegionLayers(board);
   return created;
 }

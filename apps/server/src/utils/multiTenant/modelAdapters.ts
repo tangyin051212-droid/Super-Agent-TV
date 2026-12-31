@@ -5,10 +5,12 @@ import type { ModelPrice, ModelRoute } from "@super-agent-tv/multi-tenant-models
 import { translateMessage } from "@/lib/i18n";
 import { getModelLimits, getModelReasoning, providerSchema } from "@/utils/ai/provider";
 import { getChannel } from "@/utils/channel";
-import { mediaModelsSchema, parseAccountProviderSources, validateMediaProviderSource } from "@/utils/media/provider";
+import { parseAccountProviderSources, validateMediaProviderSource } from "@/utils/media/provider";
 import { imageRatioSchema } from "@/utils/media/schemas";
 
 const mediaTypeSchema = z.enum(["image", "video", "audio"]);
+// Keep this schema local to avoid the media-provider ↔ multi-tenant import cycle during server startup.
+const mediaModelsSchema = z.array(z.object({ id: z.string(), label: z.string().optional(), type: z.enum(["text", "image", "video", "audio"]) }).catchall(z.json()));
 const cloudLanguageSchema = providerSchema.extend({ token: z.string().trim().min(1).max(16384).optional() })
   .transform(value => ({ ...value, apiKey: value.token ?? value.apiKey }))
   .pipe(providerSchema.refine(value => !!value.apiKey.trim()));
@@ -276,7 +278,7 @@ const mediaAdapter: ModelAdapter<MediaUpstream, MediaCapabilities, Cloud> = {
       async available(type, { cloud }) {
         if (type === "text") return [];
         return cloud?.mediaModels.filter(model => model.type === type).map(model => ({ target: "superAgentTvCloud" as const,
-          providerId: "superAgentTv", providerLabel: "Super-Agent-TV", modelId: model.id, label: model.label, type })) ?? [];
+          providerId: "superAgentTv", providerLabel: "Super-Agent-TV", modelId: model.id, label: model.label ?? model.id, type })) ?? [];
       },
       async resolve(route, resources) {
         if (route.providerId.toLowerCase() !== "superagenttv") fail("平台模型上游配置无效", 503);

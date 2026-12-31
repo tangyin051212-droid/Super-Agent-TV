@@ -25,7 +25,13 @@
             <component
               :is="activePanel.component"
               v-bind="
-                ['pluginMarket', 'languageModel', 'mediaModel', 'modelSelection', 'muse', 'doubao', 'personalization'].includes(activePanel.id) ? { visible } : {}
+                ['pluginMarket', 'languageModel', 'mediaModel', 'modelSelection', 'muse', 'gemini', 'chatgpt', 'personalization', 'localModels'].includes(activePanel.id)
+                  ? { visible }
+                  : activePanel.id === 'doubao'
+                    ? { visible, platform: 'doubao' }
+                    : activePanel.id === 'dola'
+                      ? { visible, platform: 'dola' }
+                      : {}
               " />
           </keep-alive>
         </div>
@@ -40,6 +46,10 @@ import { computed, defineAsyncComponent, shallowRef, watch } from "vue";
 import { hasDesktopUpdate } from "@/stores/desktopUpdate";
 import {
   IconSettings,
+  IconPalette,
+  IconServer,
+  IconKeyboard,
+  IconListTree,
   IconPhotoVideo,
   IconBuildingStore,
   IconInfoCircle,
@@ -53,7 +63,11 @@ import {
 } from "@tabler/icons-vue";
 
 const allSettingsPanels = [
-  { id: "general", label: "通用设置", icon: IconSettings, component: defineAsyncComponent(() => import("./panels/general/index.vue")) },
+  { id: "appearance", label: "外观", icon: IconPalette, groupLabel: "通用设置", component: defineAsyncComponent(() => import("./panels/general/appearance/index.vue")) },
+  { id: "general", label: "常规", icon: IconSettings, component: defineAsyncComponent(() => import("./panels/general/index.vue")) },
+  { id: "nodeMenu", label: "节点菜单", icon: IconListTree, component: defineAsyncComponent(() => import("./panels/general/nodeMenuSettings.vue")) },
+  { id: "localModels", label: "本地模型与端口", icon: IconServer, component: defineAsyncComponent(() => import("./panels/general/localModelPort/index.vue")) },
+  { id: "shortcuts", label: "快捷键", icon: IconKeyboard, component: defineAsyncComponent(() => import("./panels/general/shortcuts/index.vue")) },
   {
     id: "languageModel",
     label: "文本模型",
@@ -63,8 +77,11 @@ const allSettingsPanels = [
   },
   { id: "mediaModel", label: "媒体模型", icon: IconPhotoVideo, component: defineAsyncComponent(() => import("./panels/mediaModel/index.vue")) },
   { id: "modelSelection", label: "模型选择管理", icon: IconAdjustmentsHorizontal, component: defineAsyncComponent(() => import("./panels/modelSelection/index.vue")) },
+  { id: "chatgpt", label: "ChatGPT 账号", icon: IconSparkles, component: defineAsyncComponent(() => import("./panels/chatgpt/index.vue")) },
+  { id: "doubao", label: "豆包账号", icon: IconRobot, component: defineAsyncComponent(() => import("./panels/doubao/index.vue")) },
+  { id: "dola", label: "Dola 账号", icon: IconRobot, component: defineAsyncComponent(() => import("./panels/dola/index.vue")) },
+  { id: "gemini", label: "Gemini 账号", icon: IconSparkles, component: defineAsyncComponent(() => import("./panels/gemini/index.vue")) },
   { id: "muse", label: "Muse 账号", icon: IconSparkles, component: defineAsyncComponent(() => import("./panels/muse/index.vue")) },
-  { id: "doubao", label: "豆包 / Dola 账号", icon: IconRobot, component: defineAsyncComponent(() => import("./panels/doubao/index.vue")) },
   {
     id: "pluginMarket",
     label: "插件管理",

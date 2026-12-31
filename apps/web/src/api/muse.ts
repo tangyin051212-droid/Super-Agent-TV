@@ -1,4 +1,5 @@
 import http from "@/lib/http";
+import type { AccountReadStatus } from "@/lib/accountState";
 
 export type MusePublicProxy = {
   server: string;
@@ -22,10 +23,16 @@ export type MusePublicAccount = {
   id: string;
   label: string;
   loginAccount?: string;
+  nickname?: string;
+  avatar?: string;
+  subscriptionLabel?: string;
+  /** 最近一次整套资料识别的结果：网络异常与登录过期分开表述。 */
+  profileStatus?: AccountReadStatus;
+  profileNotice?: string;
   tokenRemaining?: number;
   tokenTotal?: number;
   enabled: boolean;
-  status: "unknown" | "ok" | "error";
+  status: "unknown" | "ok" | "error" | "expired";
   lastError: string;
   lastUsedAt: number;
   lastCheckedAt: number;
@@ -38,9 +45,11 @@ export type MusePublicAccount = {
   hasEssential: boolean;
   cookiesPreview: string;
   expiresAt: number | null;
-  expiresSource: "real" | "estimated" | "none";
+  expiresSource: "real" | "none";
   proxy: MusePublicProxy | null;
   quota: MuseQuotaInfo | null;
+  videoLimit: "weekly" | "quota" | null;
+  imageLimited: boolean;
   busy: boolean;
   activeTasks: number;
   taskLimit: number;
@@ -194,7 +203,7 @@ export function queryMuseAccountQuota(id: string) {
     method: "POST",
     url: "/api/muse/accounts/quota",
     data: { id },
-    timeout: 120000,
+    timeout: 180000,
   });
 }
 

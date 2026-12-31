@@ -1,4 +1,5 @@
 import http from "@/lib/http";
+import type { AccountReadStatus } from "@/lib/accountState";
 import type {
   DesktopVisibilityInfo,
   LoginPromptSnapshot,
@@ -34,18 +35,36 @@ export type DoubaoPublicQuotaPoolState = {
   bCountThreshold: number;
 };
 
+export type DoubaoPointCostObservation = {
+  kind: DoubaoPoolKind;
+  model: string;
+  durationSec?: number;
+  resolution?: string;
+  ratio?: string;
+  platform?: DoubaoPlatform;
+  accountId?: string;
+  balanceBefore?: number | null;
+  balanceAfter?: number | null;
+  points: number;
+  source: "official_balance_delta" | "history_average" | "estimated";
+  observedAt: number;
+};
+
 export type DoubaoPublicAccount = {
   id: string;
   label: string;
   loginAccount?: string;
   nickname?: string;
+  avatar?: string;
+  /** 最近一次整套资料识别的结果：网络异常与登录过期分开表述。 */
+  profileStatus?: AccountReadStatus;
+  profileNotice?: string;
+  profileCheckedAt?: number;
   platform: DoubaoPlatform;
   enabled: boolean;
   health: DoubaoAccountHealth;
   available: boolean;
   busy: boolean;
-  activeTasks: number;
-  taskLimit: number;
   weight: number;
   cooldownRemainingMs: number;
   dailyUsed: number;
@@ -68,17 +87,22 @@ export type DoubaoPublicAccount = {
   subscriptionLabel: string;
   officialQuotaRemaining: number | null;
   officialQuotaTotal: number | null;
+  subscriptionQuotaRemaining: number | null;
+  subscriptionQuotaTotal: number | null;
+  giftQuotaRemaining: number | null;
+  giftQuotaTotal: number | null;
   unlockedModels: string[];
   /** 兼容旧字段：仅 std / plus / pro 派生为 "vip"，其余（含 exp_work / dola_free）一律为 "free"。 */
   subscription: "free" | "vip";
   subscriptionDetectedAt: number;
+  pointCostHistory: DoubaoPointCostObservation[];
 };
 
 export type DoubaoConfig = {
   chromiumPath: string;
   concurrency: number;
-  perAccount: number;
-  dolaConcurrency: number;
+  imageTimeoutSec: number;
+  videoTimeoutSec: number;
   preferPlatform: "auto" | "doubao" | "dola";
 };
 
@@ -106,7 +130,7 @@ export type DoubaoInteractiveSessionState = {
   active: boolean;
   sessionId: string;
   status: "idle" | "waiting" | "capturing" | "success" | "cancelled" | "error";
-  mode: "add" | "relogin" | "verify";
+  mode: "add" | "relogin" | "verify" | "session";
   platform: DoubaoPlatform;
   targetAccountId: string | null;
   label: string;
@@ -129,8 +153,8 @@ export type DoubaoStatusResponse = {
   login: DoubaoInteractiveSessionState;
 };
 
-export function getDoubaoStatus() {
-  return http<DoubaoStatusResponse>({ method: "GET", url: "/api/doubao/status" });
+export function getDoubaoStatus(platform?: DoubaoPlatform) {
+  return http<DoubaoStatusResponse>({ method: "GET", url: "/api/doubao/status", params: platform ? { platform } : undefined });
 }
 
 export function saveDoubaoConfig(config: Partial<DoubaoConfig>) {
@@ -141,7 +165,6 @@ export function addDoubaoAccounts(data: {
   platform: DoubaoPlatform;
   rawCookies: string;
   label?: string;
-  loginAccount?: string;
   notes?: string;
   proxy?: MuseProxyInput;
   batch?: boolean;
@@ -157,7 +180,6 @@ export function addDoubaoAccounts(data: {
 export function updateDoubaoAccount(data: {
   id: string;
   label?: string;
-  loginAccount?: string;
   enabled?: boolean;
   notes?: string;
   weight?: number;
@@ -188,7 +210,7 @@ export function testDoubaoAccount(id: string) {
     method: "POST",
     url: "/api/doubao/accounts/test",
     data: { id },
-    timeout: 90000,
+    timeout: 180000,
   });
 }
 
@@ -224,7 +246,7 @@ export function testDoubaoProxy(data: {
 
 export function startDoubaoSession(data: {
   platform?: DoubaoPlatform;
-  mode?: "add" | "relogin" | "verify";
+  mode?: "add" | "relogin" | "verify" | "session";
   accountId?: string;
   label?: string;
   proxy?: MuseProxyInput;
@@ -237,14 +259,15 @@ export function startDoubaoSession(data: {
   });
 }
 
-export function getDoubaoSessionStatus() {
+export function getDoubaoSessionStatus(platform?: DoubaoPlatform) {
   return http<DoubaoInteractiveSessionState>({
     method: "GET",
     url: "/api/doubao/login/status",
+    params: platform ? { platform } : undefined,
   });
 }
 
-export function submitDoubaoLoginStep(data: LoginPromptStepPayload) {
+export function submitDoubaoLoginStep(data: LoginPromptStepPayload & { platform?: DoubaoPlatform }) {
   return http<DoubaoInteractiveSessionState>({
     method: "POST",
     url: "/api/doubao/login/step",
@@ -253,24 +276,27 @@ export function submitDoubaoLoginStep(data: LoginPromptStepPayload) {
   });
 }
 
-export function captureDoubaoSessionNow() {
+export function captureDoubaoSessionNow(platform?: DoubaoPlatform) {
   return http<DoubaoInteractiveSessionState>({
     method: "POST",
     url: "/api/doubao/login/capture",
+    data: platform ? { platform } : {},
     timeout: 30000,
   });
 }
 
-export function cancelDoubaoSession() {
+export function cancelDoubaoSession(platform?: DoubaoPlatform) {
   return http<DoubaoInteractiveSessionState>({
     method: "POST",
     url: "/api/doubao/login/cancel",
+    data: platform ? { platform } : {},
   });
 }
 
-export function focusDoubaoSession() {
+export function focusDoubaoSession(platform?: DoubaoPlatform) {
   return http<{ ok: boolean }>({
     method: "POST",
     url: "/api/doubao/login/focus",
+    data: platform ? { platform } : {},
   });
 }

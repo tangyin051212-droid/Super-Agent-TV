@@ -47,6 +47,9 @@ import * as pluginServer from "@/utils/pluginServer";
 import * as muse from "@/utils/muse";
 import * as doubao from "@/utils/doubao";
 import * as comfy from "@/utils/comfy";
+import * as gemini from "@/utils/gemini";
+import * as geminiBrowser from "@/utils/gemini/browser";
+import * as chatgpt from "@/utils/chatgpt";
 
 export default {
   assets,
@@ -101,4 +104,7 @@ export default {
   muse,
   doubao,
   comfy,
+  gemini,
+  geminiBrowser,
+  chatgpt,
 };

@@ -327,6 +327,10 @@ provide("retainNodeFiles", true);
 // 仅记录本画布正在排队或执行的节点，不写入节点快照、历史或剪贴板。
 const activeTaskNodes = shallowReactive(new Set<string>());
 provide("activeTaskNodes", activeTaskNodes);
+// 任务存活时间还包括排队、生成与落盘，只有准备和提交参考时才点亮入边。
+const submittingNodes = shallowReactive(new Set<string>());
+provide("submittingNodes", submittingNodes);
+provide("canvasActive", computed(() => props.active && !props.settingsVisible));
 provide("selectionConnection", shallowRef<NodeConnectionFeedback>());
 const selectionLinkVisible = shallowRef(false);
 provide("selectionLinkVisible", selectionLinkVisible);
@@ -1094,8 +1098,8 @@ function cancelCanvasSave() {
 function canUseCanvasClipboard(event: Event) {
   const target = event.target;
   return props.active && !event.defaultPrevented && !props.settingsVisible && !!canvasId.value && !!project.value?.directory
-    && target instanceof Element
-    && !target.closest("input, textarea, select, button, [contenteditable]:not([contenteditable='false']), [role='textbox'], [role='slider'], [role='dialog'], #agentPanel")
+    && !document.fullscreenElement && target instanceof Element
+    && !target.closest("input, textarea, select, button, [contenteditable]:not([contenteditable='false']), [role='textbox'], [role='slider'], [role='dialog'], #agentPanel, .playerFullscreen")
     && (target === document.body || target === document.documentElement || canvasElement.value?.contains(target));
 }
 
@@ -1317,6 +1321,7 @@ async function deleteSelectedNodes() {
 }
 
 function updateCanvasKeys(event: KeyboardEvent) {
+  if (document.fullscreenElement || (event.target instanceof Element && event.target.closest(".playerFullscreen"))) return resetCanvasKeys();
   if (event.type === "keydown") {
     pressedCodes.add(event.code);
   } else pressedCodes.delete(event.code);
@@ -1562,9 +1567,12 @@ const defaultEdgeOptions = markRaw({
   animated: false,
   class: ({ sourceNode, targetNode }: GraphEdge) => {
     const selected = sourceNode.selected || sourceNode.dragging || targetNode.selected || targetNode.dragging;
-    if (!selected && !activeTaskNodes.has(targetNode.id)) return "";
+    const submitting = submittingNodes.has(targetNode.id);
+    if (!selected && !submitting) return "";
     // 隐藏连线时仍只显示选中或拖动节点的关联边。
-    return [selected && "edgeNodeActive", generalSettings.value.canvasEdgeColorMode !== "none" && "edgeActive", generalSettings.value.canvasEdgeAnimationEnabled && "animated"].filter(Boolean).join(" ");
+    const { canvasEdgeColorMode, canvasEdgeAnimationEnabled } = generalSettings.value;
+    return [selected && "edgeNodeActive", canvasEdgeColorMode !== "none" && "edgeActive",
+      submitting && "referenceFlow", canvasEdgeAnimationEnabled && "animated"].filter(Boolean).join(" ");
   },
   focusable: false,
   selectable: false,
@@ -1683,6 +1691,28 @@ const defaultEdgeOptions = markRaw({
     stroke: var(--canvasEdgeColor);
   }
 
+  // 圆头短划沿原有贝塞尔曲线进入目标节点，不改变透明命中路径。
+  :deep(.vue-flow__edge.referenceFlow .vue-flow__edge-path) {
+    stroke-linecap: round;
+    stroke-width: 4;
+    stroke-dasharray: 0.01 8.99;
+  }
+
+  :deep(.vue-flow__edge.referenceFlow.edgeActive .vue-flow__edge-path) {
+    stroke: var(--nodeGenerationColor);
+  }
+
+  :deep(.vue-flow__edge.referenceFlow.animated .vue-flow__edge-path) {
+    animation: referenceTravel 0.9s linear infinite, referencePulse 1.2s ease-in-out infinite alternate;
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    :deep(.vue-flow__edge.animated .vue-flow__edge-path),
+    :deep(.vue-flow__edge.referenceFlow.animated .vue-flow__edge-path) { animation: none; }
+  }
+
+  &[aria-hidden="true"] :deep(.vue-flow__edge.animated .vue-flow__edge-path),
+  &:has(.playerFullscreen) :deep(.vue-flow__edge.animated .vue-flow__edge-path),
   &.movingSelectionViewport :deep(.vue-flow__edge.animated .vue-flow__edge-path) {
     animation-play-state: paused;
   }
@@ -1710,6 +1740,15 @@ const defaultEdgeOptions = markRaw({
     pointer-events: none;
   }
 }
+@keyframes referenceTravel {
+  to { stroke-dashoffset: -54; }
+}
+
+@keyframes referencePulse {
+  from { stroke-opacity: 0.54; stroke-width: 3; }
+  to { stroke-opacity: 1; stroke-width: 4.5; }
+}
+
 .edgeDisconnect {
   position: fixed;
   z-index: 1000;

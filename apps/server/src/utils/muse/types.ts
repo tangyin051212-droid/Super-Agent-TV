@@ -1,4 +1,5 @@
 import type { ProviderProgress } from "@super-agent-tv/providers";
+import type { AccountReadStatus } from "@/utils/media/errorNotice";
 import type { LoginPromptSnapshot } from "./loginPrompt";
 
 export type MuseProxyConfig = {
@@ -25,15 +26,22 @@ export type MuseQuotaInfo = {
   checkedAt: number;
 };
 
-export type MuseAccountStatus = "unknown" | "ok" | "error";
+export type MuseAccountStatus = "unknown" | "ok" | "error" | "expired";
 
 export type MuseAccountRecord = {
   id: string;
   label: string;
   loginAccount?: string;
+  nickname?: string;
+  avatar?: string;
+  avatarSource?: string;
+  subscriptionLabel?: string;
+  // 最近一次账号识别的结论：ok 已识别、unavailable 页面读不到、reauth 登录已过期、empty 页面无资料。
+  // 只用于展示，不参与调度；失败识别不会清空上面已经读到的资料。
+  profileStatus?: AccountReadStatus;
+  profileNotice?: string;
   cookies: Record<string, string>;
   cookiesExp: Record<string, number>;
-  expiryAnchor: number;
   enabled: boolean;
   status: MuseAccountStatus;
   lastError: string;
@@ -45,14 +53,21 @@ export type MuseAccountRecord = {
   notes: string;
   proxy: MuseProxyConfig | null;
   quota: MuseQuotaInfo | null;
+  // 平台实际拒绝生成后记录的截止时间（秒），独立于设置页查到的词元余额。
+  limitedUntil?: Partial<Record<"weeklyVideo" | "image" | "video", number>>;
 };
 
-export type MuseExpirySource = "real" | "estimated" | "none";
+export type MuseExpirySource = "real" | "none";
 
 export type MusePublicAccount = {
   id: string;
   label: string;
   loginAccount?: string;
+  nickname?: string;
+  avatar?: string;
+  subscriptionLabel?: string;
+  profileStatus?: AccountReadStatus;
+  profileNotice?: string;
   tokenRemaining?: number;
   tokenTotal?: number;
   enabled: boolean;
@@ -72,6 +87,8 @@ export type MusePublicAccount = {
   expiresSource: MuseExpirySource;
   proxy: MusePublicProxyConfig | null;
   quota: MuseQuotaInfo | null;
+  videoLimit: "weekly" | "quota" | null;
+  imageLimited: boolean;
   busy: boolean;
   activeTasks: number;
   taskLimit: number;

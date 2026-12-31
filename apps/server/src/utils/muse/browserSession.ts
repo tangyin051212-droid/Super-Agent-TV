@@ -26,6 +26,8 @@ export type ControlledBrowserOptions = {
   proxyServer?: string;
   windowSize?: string;
   headless?: boolean;
+  /** 使用浏览器原生持久目录，锁交给 Chromium 自己管理。 */
+  nativeProfile?: boolean;
 };
 
 export type ControlledBrowserSession = {
@@ -207,15 +209,15 @@ export async function openControlledBrowser(
     throw new Error("缺少 Chrome / Edge 可执行文件路径");
   }
 
-  await prepareBrowserProfile(options.profileDir);
+  if (options.nativeProfile) await mkdir(options.profileDir, { recursive: true });
+  else await prepareBrowserProfile(options.profileDir);
 
   const args = [
     ...(options.headless ? ["--headless=new"] : ["--new-window"]),
     `--user-data-dir=${options.profileDir}`,
     `--remote-debugging-port=${options.port}`,
     "--remote-debugging-address=127.0.0.1",
-    "--remote-allow-origins=*",
-    "--disable-blink-features=AutomationControlled",
+    ...(options.nativeProfile ? [] : ["--remote-allow-origins=*", "--disable-blink-features=AutomationControlled"]),
     "--no-first-run",
     "--no-default-browser-check",
     "--disable-background-mode",

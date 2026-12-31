@@ -2,6 +2,7 @@
   <el-dialog
     v-model="visible"
     class="freeCanvasDialog"
+    :fullscreen="isFullscreen"
     :title="title"
     width="min(1360px, 97vw)"
     top="2vh"
@@ -11,10 +12,10 @@
     destroyOnClose
     @opened="editorOpened"
     :closeOnClickModal="false"
-    :closeOnPressEscape="!sourceLoading"
+    :closeOnPressEscape="!sourceLoading && !isFullscreen"
     :showClose="!sourceLoading">
     <template #header="{ titleId, titleClass }">
-      <div class="dialogHeader">
+      <div class="dialogHeader" @dblclick="handleHeaderDoubleClick">
         <span :id="titleId" :class="titleClass" class="dialogTitle">{{ title }}</span>
         <div v-if="baseChoices.length" class="baseImageIcons" role="toolbar" aria-label="输入图片（点击更换底图）">
           <button
@@ -27,14 +28,31 @@
             :aria-label="`更换底图：${item.label}`"
             :aria-pressed="hasBaseImage && baseImageKey === item.key"
             :disabled="busy"
+            @pointerdown.stop
             @click="useBaseImage(item)">
             <img v-if="baseThumb(item.key)" :src="baseThumb(item.key)" alt="" draggable="false" />
             <icon-photo v-else :size="24" aria-hidden="true" />
           </button>
         </div>
+        <div class="headerActions">
+          <button
+            type="button"
+            class="fullscreenButton"
+            :class="{ active: isFullscreen }"
+            :title="isFullscreen ? '退出全屏（Esc）' : '全屏（窗口扩展至全屏）'"
+            :aria-label="isFullscreen ? '退出全屏' : '全屏'"
+            :aria-pressed="isFullscreen"
+            @pointerdown.stop
+            @click.stop="toggleFullscreen()"
+          >
+            <icon-minimize v-if="isFullscreen" :size="15" aria-hidden="true" />
+            <icon-maximize v-else :size="15" aria-hidden="true" />
+            <span>{{ isFullscreen ? '退出全屏' : '全屏' }}</span>
+          </button>
+        </div>
       </div>
     </template>
-    <div class="freeCanvasEditor" :aria-busy="busy">
+    <div ref="editorRoot" class="freeCanvasEditor" :aria-busy="busy">
       <aside class="toolRail" role="toolbar" aria-label="编辑工具">
         <button v-for="item in tools" :key="item.value" type="button" class="railButton" :class="{ active: tool === item.value }" :title="item.value === 'pan' ? '平移视口（也可按住空格或中键）' : item.label" :aria-label="item.label" :aria-pressed="tool === item.value" :disabled="busy" @click="selectTool(item.value)">
           <component :is="item.icon" :size="18" aria-hidden="true" />
@@ -95,10 +113,11 @@
                 <span v-else class="textPlaceholder">双击输入文字</span>
               </div>
             </div>
-            <div v-for="(item, index) in regions" :key="item.id" class="regionOutline" :class="{ active: selection?.id === item.id }" :style="rectangleStyle(item)">
+            <div v-for="(item, index) in regions" v-show="!isRegionHidden(item)" :key="item.id" class="regionOutline" :class="{ active: selection?.id === item.id, lockedRegion: isRegionLocked(item) }" :style="rectangleStyle(item)">
               <button type="button" class="regionNumber" :disabled="busy" :aria-label="`选择选区 ${index + 1}`" @pointerdown="startRegionMove($event, item)" @click="activateRegion(item.id)">{{ index + 1 }}</button>
             </div>
             <div v-if="marquee" class="marquee" :style="rectangleStyle(marquee)" />
+            <div v-if="activeLayerOutline" class="layerMoveOutline" :style="rectangleStyle(activeLayerOutline)" aria-hidden="true" />
           </div>
         </div>
         <input ref="fileInput" class="fileInput" type="file" accept="image/*" aria-label="选择底图" @change="uploadImage" />
@@ -110,7 +129,6 @@
             <el-button :icon="IconUpload" @click="fileInput?.click()">上传图片</el-button>
           </div>
         </div>
-        <div class="stageStatus" role="status">{{ activeProgress?.text ?? statusText }}</div>
       </section>
 
       <div class="panelColumn">
@@ -141,30 +159,33 @@
           <p v-if="modelHint" class="panelHint">{{ modelHint }}</p>
         </div>
 
-        <div class="panelBlock">
+        <div class="panelBlock outputSizeBlock">
           <h4>输出尺寸</h4>
-          <div class="fieldRow">
+          <div class="outputLabelsRow">
             <span class="fieldLabel">比例</span>
+            <span class="fieldLabel">分辨率</span>
+          </div>
+          <div class="outputSelectsRow">
             <el-select v-model="outputRatio" size="small" aria-label="生成比例" :disabled="busy">
               <el-option value="canvas" label="自动（跟随画布）" />
               <el-option v-for="item in ratioOptions" :key="item" :label="item === 'auto' ? '平台自动' : item" :value="item" />
             </el-select>
-          </div>
-          <div class="fieldRow">
-            <span class="fieldLabel">分辨率</span>
             <el-select v-model="outputSize" size="small" aria-label="生成分辨率" :disabled="busy">
               <el-option v-for="item in sizeOptions" :key="item" :label="item === 'auto' ? '平台自动' : item" :value="item" />
             </el-select>
           </div>
         </div>
 
-        <div class="panelBlock">
-          <h4>全局提示词</h4>
-          <el-input v-model="globalPrompt" type="textarea" :autosize="{ minRows: 3, maxRows: 6 }" :maxlength="20000" size="small" placeholder="填写整张画面的内容和风格要求" aria-label="全局提示词" :disabled="busy" />
-          <label v-if="comfyTextToImage" class="mjOption" :title="mjStyleAvailable ? '开启 Krea2 双采优化和放大' : '当前模型没有可用的 MJ 双采工作流'">
+        <div v-if="comfyTextToImage" class="panelBlock mjOptionBlock">
+          <label class="mjOption" :title="mjStyleAvailable ? '开启 Krea2 双采优化和放大' : '当前模型没有可用的 MJ 双采工作流'">
             <el-switch v-model="mjStyleEnabled" aria-label="MJ" size="small" :disabled="!mjStyleAvailable || busy" />
             <span>MJ</span>
           </label>
+        </div>
+
+        <div class="panelBlock">
+          <h4>全局提示词</h4>
+          <el-input v-model="globalPrompt" type="textarea" :autosize="{ minRows: 3, maxRows: 6 }" :maxlength="20000" size="small" placeholder="填写整张画面的内容和风格要求" aria-label="全局提示词" :disabled="busy" />
         </div>
 
         <div class="panelBlock">
@@ -173,15 +194,15 @@
             <el-button link size="small" :disabled="busy || tool === 'select'" @click="selectTool('select')">选框工具</el-button>
           </div>
           <p v-if="!regions.length" class="panelHint">用选框工具连续拖出多个区域，再为每个区域填写提示词。</p>
-          <div v-for="(item, index) in regions" :key="item.id" class="regionCard" :class="{ active: selection?.id === item.id }">
+          <div v-for="(item, index) in regions" :key="item.id" class="regionCard" :class="{ active: selection?.id === item.id }" :data-region-id="item.id">
             <div class="panelHeading">
-              <button type="button" class="regionTitle" :disabled="busy" @click="activateRegion(item.id)"><span>{{ index + 1 }}</span>选区 {{ index + 1 }}</button>
+              <button type="button" class="regionTitle" :disabled="busy" @click="activateRegion(item.id)"><span>{{ index + 1 }}</span>选区 {{ index + 1 }}（图层）</button>
               <el-button text circle size="small" :icon="IconTrash" :disabled="busy" :aria-label="`删除选区 ${index + 1}`" @click="removeRegion(item.id)" />
             </div>
-            <el-input v-model="item.prompt" type="textarea" :autosize="{ minRows: 2, maxRows: 5 }" :maxlength="20000" size="small" placeholder="在这个区域生成或修改什么？" :aria-label="`选区 ${index + 1} 提示词`" :disabled="busy" @focus="activeRegionId = item.id" />
-            <el-switch v-if="nativeMossLayout" v-model="item.character" size="small" activeText="角色框" :disabled="busy" aria-label="角色框" />
+            <el-input v-model="item.prompt" type="textarea" :autosize="{ minRows: 2, maxRows: 5 }" :maxlength="20000" size="small" :placeholder="isRegionLocked(item) ? '图层已锁定，解锁后可编辑提示词' : '在这个区域生成或修改什么？'" :aria-label="`选区 ${index + 1} 提示词`" :disabled="busy || isRegionLocked(item)" @focus="activateRegion(item.id)" />
+            <el-switch v-if="nativeMossLayout" v-model="item.character" size="small" activeText="角色框" :disabled="busy || isRegionLocked(item)" aria-label="角色框" />
             <div v-if="selection?.id === item.id" class="regionFields">
-              <label v-for="field in regionFields" :key="field.key"><span>{{ field.label }}</span><el-input-number :modelValue="item[field.key]" :aria-label="`选区 ${index + 1} ${field.label}`" :controls="false" size="small" :disabled="busy" @change="value => updateRegion(item, field.key, value)" /></label>
+              <label v-for="field in regionFields" :key="field.key"><span>{{ field.label }}</span><el-input-number :modelValue="item[field.key]" :aria-label="`选区 ${index + 1} ${field.label}`" :controls="false" size="small" :disabled="busy || isRegionLocked(item)" @change="value => updateRegion(item, field.key, value)" /></label>
             </div>
           </div>
           <p v-if="generationProblem" class="panelHint">{{ generationProblem }}</p>
@@ -194,14 +215,6 @@
           <div class="colorRow">
             <input v-model="color" type="color" class="colorInput" aria-label="前景色" />
             <input v-model="color" type="text" class="colorText" aria-label="颜色值" />
-          </div>
-        </div>
-
-        <div v-if="tool === 'select' && selection" class="panelBlock">
-          <h4>当前选区像素</h4>
-          <div class="selectionActions">
-            <el-button size="small" :disabled="busy" @click="fillSelection">填充</el-button>
-            <el-button size="small" :disabled="busy" @click="clearSelectionPixels">擦除</el-button>
           </div>
         </div>
 
@@ -249,19 +262,41 @@
           </div>
         </template>
 
-        <div class="panelBlock">
-          <h4>图层</h4>
-          <div class="layerList">
-            <button v-for="(layer, index) in layers" :key="layer.id" type="button" class="layerItem" :class="{ active: activeLayer === index }" :disabled="busy" @click="selectLayer(index)">
-              <span>{{ layer.name }}</span>
-            </button>
-          </div>
-          <div class="layerActions">
-            <el-button size="small" :icon="IconStackPush" :disabled="busy" @click="addLayer">新建图层</el-button>
-            <el-button size="small" :icon="IconTrash" :disabled="busy || layers.length <= 1" @click="removeLayer">删除图层</el-button>
-          </div>
-        </div>
       </aside>
+      <layerPanel
+        :layers="layers"
+        :activeLayer="activeLayer"
+        :selectedLayerIds="selectedLayerIds"
+        :shortcuts="layerShortcuts"
+        :busy="busy"
+        :previewVersion="layerPreviewVersion"
+        :floatTarget="editorRoot"
+        :regions="regions"
+        :backgroundImage="linkedBackground"
+        :stageCanvas="canvasElement"
+        @rowSelect="handleLayerRowSelect"
+        @selectIndices="handleSelectIndices"
+        @add="handleAddLayer"
+        @duplicate="handleDuplicateLayer"
+        @remove="handleRemoveLayer"
+        @reorder="handleReorderLayer"
+        @toggleHidden="handleToggleLayerHidden"
+        @toggleLock="handleToggleLayerLock"
+        @renameLayer="handleRenameLayer"
+        @beginAdjust="handleBeginLayerAdjust"
+        @updateOpacity="handleUpdateLayerOpacity"
+        @group="groupSelectedLayers"
+        @ungroup="ungroupSelectedLayers"
+        @ungroupGroup="ungroupSpecificGroup"
+        @renameGroup="handleRenameGroup"
+        @toggleGroupHidden="handleToggleGroupHidden"
+        @mergeDown="handleMergeDown"
+        @mergeSelected="mergeSelectedLayers"
+        @mergeVisible="handleMergeVisible"
+        @openShortcutSettings="handleOpenShortcutSettings"
+        @fillPixels="handleFillLayerPixels"
+        @erasePixels="handleEraseLayerPixels"
+      />
       </div>
     </div>
     <template #footer>
@@ -290,18 +325,20 @@
 
 <script setup lang="ts">
 import errorNotice from "@super-agent-tv/node-shared/errorNotice";
-import { computed, nextTick, onScopeDispose, reactive, ref, shallowRef, watch } from "vue";
+import { computed, inject, nextTick, onScopeDispose, reactive, ref, shallowRef, watch } from "vue";
 import { ElButton, ElDialog, ElDivider, ElInput, ElInputNumber, ElMessage, ElOption, ElOptionGroup, ElProgress, ElSegmented, ElSelect, ElSlider, ElSwitch } from "element-plus";
-import { canvasWithContext, checkDimensions, drawLayer, editable, editBoard, editSchema, paint, revision, viewSchema, type Board, type Layer } from "./canvasEditing";
+import { canvasWithContext, checkDimensions, drawLayer, editable, editBoard, editSchema, groupLayersInBoard, mergeLayerIndices, moveLayerTo, paint, revision, syncRegionLayers, ungroupLayersInBoard, viewSchema, type Board, type Layer } from "./canvasEditing";
+import layerPanel from "./layerPanel.vue";
+import { defaultLayerShortcuts, layerShortcutLabel, matchesLayerShortcut, normalizeLayerShortcuts, type FreeCanvasShortcuts } from "./layerShortcuts";
 import { canvasImageBlob, useCanvasDraft } from "./canvasDraft";
 import { nodeTools, z, getNodeModelIdentity, useNodeModelMemory, type NodeGenerationProgress, type NodeMediaModel, type NodeMediaProgressStage } from "@super-agent-tv/nodes-scaffold/runtime";
-import { groupNodeModels } from "@super-agent-tv/node-shared/groupNodeModels";
+import { groupNodeModels, pickDefaultModel } from "@super-agent-tv/node-shared/groupNodeModels";
 import modelLabel from "@super-agent-tv/node-shared/modelLabel";
 import modelSelect from "@super-agent-tv/node-shared/modelSelect";
 import { mediaCanvasPrompt, modelsForCanvas, nearestCanvasRatio, runComfyCanvas, type ComfyCanvasModel, type MediaCanvasGeneration, type MediaCanvasProgress } from "./canvasGeneration";
 import {
   IconBrush, IconEraser, IconMarquee, IconTypography, IconPhoto, IconUpload, IconArrowBackUp, IconArrowForwardUp,
-  IconFocusCentered, IconStackPush, IconTrash, IconFilePlus, IconWand, IconTextPlus, IconArrowsMove, IconHandMove,
+  IconFocusCentered, IconTrash, IconFilePlus, IconWand, IconTextPlus, IconArrowsMove, IconHandMove, IconMaximize, IconMinimize,
 } from "@tabler/icons-vue";
 
 type DownstreamResult = { nodeId: string; label: string; path: string; mimeType: string };
@@ -324,6 +361,7 @@ const props = defineProps<{
 }>();
 const emit = defineEmits<{ progress: [value: NodeGenerationProgress | null] }>();
 const visible = defineModel<boolean>("visible", { default: false });
+const isFullscreen = ref(false);
 const title = computed(() => props.title ?? "自由画布");
 
 type Tool = "move" | "pan" | "brush" | "eraser" | "select" | "text";
@@ -339,6 +377,7 @@ const tool = ref<Tool>("select");
 const toolLabel = computed(() => tools.find(item => item.value === tool.value)?.label ?? "编辑");
 const canvasElement = ref<HTMLCanvasElement>();
 const stage = ref<HTMLElement>();
+const editorRoot = ref<HTMLElement>();
 const fileInput = ref<HTMLInputElement>();
 const generating = ref(false);
 const sourceLoading = ref(false);
@@ -354,7 +393,7 @@ const panning = ref(false);
 const canvasWidth = ref(0);
 const canvasHeight = ref(0);
 type Rectangle = { x: number; y: number; width: number; height: number };
-type Region = Rectangle & { id: string; prompt: string; character?: boolean };
+type Region = Rectangle & { id: string; prompt: string; character?: boolean; hidden?: boolean; locked?: boolean };
 const baseImageKey = ref<string>();
 const referenceThumbs = reactive<Record<string, string>>({});
 const baseChoices = computed(() => {
@@ -374,11 +413,19 @@ const regions = ref<Region[]>([]);
 const activeRegionId = ref("");
 const selection = computed(() => regions.value.find(item => item.id === activeRegionId.value));
 const statusText = ref("");
-type LayerSnapshot = { layer: Layer; pixels: ImageData; edited?: boolean };
+type LayerSnapshot = { kind: "pixels"; layer: Layer; pixels: ImageData; edited?: boolean };
+type StructureLayerSnapshot = { fields: Omit<Layer, "canvas">; canvas: HTMLCanvasElement };
+type StructureSnapshot = { kind: "structure"; layers: StructureLayerSnapshot[]; activeLayer: number; regions: Region[] };
+type HistoryEntry = LayerSnapshot | StructureSnapshot;
 const layers = ref<Layer[]>([]);
 const activeLayer = ref(0);
-const history = ref<LayerSnapshot[]>([]);
-const redoStack = ref<LayerSnapshot[]>([]);
+const selectedLayerIds = ref<string[]>([]);
+const layerPreviewVersion = ref(0);
+const layerShortcuts = ref<FreeCanvasShortcuts>({ ...defaultLayerShortcuts });
+const openSettingsPanel = inject<((id: string) => void) | undefined>("openSettingsPanel", undefined);
+const history = ref<HistoryEntry[]>([]);
+const redoStack = ref<HistoryEntry[]>([]);
+const maxHistoryEntries = 30;
 // 连线底图单独绘制，断开时保留笔迹、文字和选区，撤销也不会带回已断开的图片。
 const linkedBackground = shallowRef<HTMLCanvasElement>();
 const canUndo = computed(() => history.value.length > 0);
@@ -595,16 +642,144 @@ type StageDrag = {
 let stageDrag: StageDrag | undefined;
 type CreateDrag = { x: number; y: number; currentX: number; currentY: number };
 let createTextDrag: CreateDrag | undefined;
+type LayerDrag = { pointerId: number; startX: number; startY: number; origX: number; origY: number; layer: Layer; moved: boolean };
+let layerDrag: LayerDrag | undefined;
+let adjustSnapshotActive = false;
+let adjustSnapshotTimer: ReturnType<typeof setTimeout> | undefined;
+
+const activeLayerOutline = computed(() => {
+  if (tool.value !== "move" || activeLayer.value <= 0) return undefined;
+  const layer = layers.value[activeLayer.value];
+  if (!layer || layer.hidden) return undefined;
+  return { x: layer.x ?? 0, y: layer.y ?? 0, width: layer.width ?? layer.canvas.width, height: layer.height ?? layer.canvas.height };
+});
+
+function scheduleFitAfterLayout() {
+  void nextTick(() => {
+    requestAnimationFrame(() => {
+      fitView();
+      requestAnimationFrame(() => fitView());
+    });
+  });
+}
+
+function toggleFullscreen(force?: boolean) {
+  const next = typeof force === "boolean" ? force : !isFullscreen.value;
+  if (next === isFullscreen.value) return;
+  isFullscreen.value = next;
+  scheduleFitAfterLayout();
+}
+
+function handleHeaderDoubleClick(event: MouseEvent) {
+  if (event.target instanceof Element && event.target.closest("button, input, textarea, .baseImageIcons")) return;
+  toggleFullscreen();
+}
+
+async function loadLayerShortcuts() {
+  try {
+    const response = await fetch("/api/settings/get", { headers: { "x-super-agent-tv-workspace": "1" } });
+    if (!response.ok || disposed) return;
+    const json = await response.json();
+    if (disposed) return;
+    layerShortcuts.value = normalizeLayerShortcuts(json?.data?.general?.freeCanvasShortcuts);
+  } catch { /* 读取失败时沿用当前快捷键 */ }
+}
+
+function handleLayerShortcutsSettingsEvent(event: Event) {
+  const general = (event as CustomEvent<{ general?: { freeCanvasShortcuts?: unknown } }>).detail?.general;
+  if (general && typeof general === "object") layerShortcuts.value = normalizeLayerShortcuts(general.freeCanvasShortcuts);
+  else void loadLayerShortcuts();
+}
+
+function handleWindowFocusShortcuts() {
+  if (visible.value) void loadLayerShortcuts();
+}
+
+function handleOpenShortcutSettings() {
+  if (openSettingsPanel) {
+    openSettingsPanel("shortcuts");
+    setTimeout(() => {
+      document.getElementById("freeCanvasShortcutsSection")?.scrollIntoView({ behavior: "smooth", block: "center" });
+    }, 450);
+  } else {
+    ElMessage.info(`请在「设置 → 通用设置 → 快捷键 → 自由画布图层快捷键」中修改快捷键（当前编组 ${layerShortcutLabel(layerShortcuts.value.group)}）`);
+  }
+}
+
+function isLayerShortcutContextActive(event: KeyboardEvent) {
+  if (!visible.value || event.isComposing) return false;
+  const myDialog = document.querySelector<HTMLElement>(".freeCanvasDialog");
+  if (event.target instanceof Element) {
+    if (event.target.closest('input:not([type="checkbox"]), textarea, select, [contenteditable="true"], .keyInput')) return false;
+    const dialog = event.target.closest('[role="dialog"]');
+    if (dialog && myDialog && dialog !== myDialog && !dialog.contains(myDialog) && !dialog.closest(".freeCanvasDialog")) return false;
+  }
+  if (document.querySelector(".layerContextMenu, .layerThumbEditPopover")) return false;
+  const myOverlay = myDialog?.closest<HTMLElement>(".el-overlay");
+  const myZ = myOverlay ? Number(getComputedStyle(myOverlay).zIndex) || 0 : 0;
+  for (const el of document.querySelectorAll<HTMLElement>(".el-overlay")) {
+    if (el === myOverlay) continue;
+    const cs = getComputedStyle(el);
+    if (cs.display === "none" || cs.visibility === "hidden" || Number(cs.opacity || "1") < 0.1) continue;
+    if (!el.querySelector('[role="dialog"]')) continue;
+    if ((Number(cs.zIndex) || 0) >= myZ) return false;
+  }
+  return true;
+}
+
+function handleFullscreenEscapeKey(event: KeyboardEvent) {
+  if (!isLayerShortcutContextActive(event) || event.key !== "Escape" || !isFullscreen.value) return;
+  event.preventDefault();
+  event.stopPropagation();
+  toggleFullscreen(false);
+}
+
+// 优先在捕获阶段处理自由画布内部图层快捷键，避免外层画布先拦截 Ctrl+G 等组合键
+function priorityLayerShortcutsKeyDown(event: KeyboardEvent) {
+  if (!isLayerShortcutContextActive(event) || event.key === "Escape") return;
+  if (busy.value || event.repeat) return;
+  if (event.target instanceof Element && event.target.closest('input:not([type="checkbox"]), textarea, select, [contenteditable]:not([contenteditable="false"]), .layerThumbEditPopover')) return;
+  if (event.code === "Delete" || event.code === "Backspace" || event.key === "Delete" || event.key === "Backspace") {
+    event.preventDefault();
+    event.stopImmediatePropagation();
+    handleRemoveLayer();
+    return;
+  }
+  const bindings = layerShortcuts.value;
+  if (matchesLayerShortcut(event, bindings.group)) {
+    event.preventDefault(); event.stopImmediatePropagation(); groupSelectedLayers();
+  } else if (matchesLayerShortcut(event, bindings.ungroup)) {
+    event.preventDefault(); event.stopImmediatePropagation(); ungroupSelectedLayers();
+  } else if (matchesLayerShortcut(event, bindings.mergeSelected)) {
+    event.preventDefault(); event.stopImmediatePropagation(); mergeSelectedLayers();
+  } else if (matchesLayerShortcut(event, bindings.mergeVisible)) {
+    event.preventDefault(); event.stopImmediatePropagation(); handleMergeVisible();
+  } else if (matchesLayerShortcut(event, bindings.mergeDown)) {
+    event.preventDefault(); event.stopImmediatePropagation(); handleMergeDown();
+  }
+}
+
 onScopeDispose(() => {
   disposed = true;
   catalogRequest?.abort();
   generationRequest?.abort();
   stroke = undefined;
   stageDrag = undefined;
+  layerDrag = undefined;
+  clearTimeout(adjustSnapshotTimer);
+  window.removeEventListener("keydown", handleFullscreenEscapeKey, true);
+  window.removeEventListener("keydown", priorityLayerShortcutsKeyDown, true);
+  window.removeEventListener("superAgentTv:settings-changed", handleLayerShortcutsSettingsEvent);
+  window.removeEventListener("focus", handleWindowFocusShortcuts);
   for (const url of Object.values(downstreamThumbs)) URL.revokeObjectURL(url);
   for (const url of Object.values(referenceThumbs)) URL.revokeObjectURL(url);
   clearResult();
 });
+window.addEventListener("keydown", handleFullscreenEscapeKey, true);
+window.addEventListener("keydown", priorityLayerShortcutsKeyDown, { capture: true, passive: false });
+window.addEventListener("superAgentTv:settings-changed", handleLayerShortcutsSettingsEvent);
+window.addEventListener("focus", handleWindowFocusShortcuts);
+void loadLayerShortcuts();
 
 let pendingView: { zoom?: number; offset?: { x: number; y: number } } | undefined;
 function editorOpened() {
@@ -616,6 +791,8 @@ function editorOpened() {
 
 watch(visible, value => {
   if (!value) {
+    isFullscreen.value = false;
+    layerDrag = undefined;
     pendingView = undefined;
     spacePressed.value = false;
     stageDrag = undefined;
@@ -629,10 +806,12 @@ watch(visible, value => {
     void draft.ensure().then(() => {
       syncNodeSource();
       renderComposite();
+      if (!selectedLayerIds.value.length && layers.value[activeLayer.value]) selectedLayerIds.value = [layers.value[activeLayer.value]!.id];
       if (!pendingView) fitView();
     }).catch(error => ElMessage.error(String(error)));
     stage.value?.focus({ preventScroll: true });
     void loadModels();
+    void loadLayerShortcuts();
     revealBrushCursor();
   });
 });
@@ -679,8 +858,9 @@ function resetCanvas(width: number, height: number) {
   const canvas = document.createElement("canvas");
   canvas.width = width;
   canvas.height = height;
-  layers.value = [{ id: crypto.randomUUID(), name: "背景", canvas }];
+  layers.value = [{ id: crypto.randomUUID(), name: "背景图层", locked: true, canvas }];
   activeLayer.value = 0;
+  selectedLayerIds.value = [layers.value[0]!.id];
   history.value = [];
   redoStack.value = [];
   regions.value = [];
@@ -803,18 +983,33 @@ function renderComposite() {
   const context = target.getContext("2d");
   if (!context) return;
   drawComposite(context);
+  layerPreviewVersion.value++;
 }
 
 function drawComposite(context: CanvasRenderingContext2D) {
   context.fillStyle = "#ffffff";
   context.fillRect(0, 0, context.canvas.width, context.canvas.height);
-  if (linkedBackground.value) context.drawImage(linkedBackground.value, 0, 0);
+  if (linkedBackground.value) {
+    const bgLayer = layers.value[0];
+    if (!bgLayer || !bgLayer.hidden) {
+      context.save();
+      context.globalAlpha = bgLayer?.opacity ?? 1;
+      context.drawImage(linkedBackground.value, 0, 0);
+      context.restore();
+    }
+  }
   for (const layer of layers.value) drawLayer(context, layer);
 }
 
 function snapshotLayer(layer: Layer): LayerSnapshot {
   const { canvas, edited } = layer;
-  return { layer, edited, pixels: canvas.getContext("2d")!.getImageData(0, 0, canvas.width, canvas.height) };
+  return { kind: "pixels", layer, edited, pixels: canvas.getContext("2d")!.getImageData(0, 0, canvas.width, canvas.height) };
+}
+
+function cloneLayerCanvas(source: HTMLCanvasElement) {
+  const { canvas, context } = canvasWithContext(source.width, source.height);
+  context.drawImage(source, 0, 0);
+  return canvas;
 }
 
 function pushHistory() {
@@ -822,27 +1017,65 @@ function pushHistory() {
   history.value.push(snapshotLayer(layer));
   draft.pixelsChanged(layer.canvas);
   layer.edited = true;
-  if (history.value.length > 30) history.value.shift();
+  if (history.value.length > maxHistoryEntries) history.value.shift();
   redoStack.value = [];
 }
 
-function restoreLayer(from: LayerSnapshot[], to: LayerSnapshot[]) {
+function snapshotStructure(): StructureSnapshot {
+  return {
+    kind: "structure",
+    layers: layers.value.map(layer => {
+      const { canvas, ...fields } = layer;
+      return { fields: { ...fields }, canvas: cloneLayerCanvas(canvas) };
+    }),
+    activeLayer: activeLayer.value,
+    regions: regions.value.map(item => ({ ...item })),
+  };
+}
+
+function pushStructureHistory() {
+  history.value.push(snapshotStructure());
+  if (history.value.length > maxHistoryEntries) history.value.shift();
+  redoStack.value = [];
+}
+
+function prunePixelHistory(removed: Set<Layer>) {
+  history.value = history.value.filter(item => item.kind !== "pixels" || !removed.has(item.layer));
+  redoStack.value = redoStack.value.filter(item => item.kind !== "pixels" || !removed.has(item.layer));
+}
+
+function restoreHistory(from: HistoryEntry[], to: HistoryEntry[]) {
   const snapshot = from.pop();
   if (!snapshot) return;
-  const { layer, pixels, edited } = snapshot;
-  to.push(snapshotLayer(layer));
-  layer.canvas.getContext("2d")!.putImageData(pixels, 0, 0);
-  draft.pixelsChanged(layer.canvas);
-  layer.edited = edited;
+  if (snapshot.kind === "pixels") {
+    if (!layers.value.includes(snapshot.layer)) {
+      renderComposite();
+      return;
+    }
+    to.push(snapshotLayer(snapshot.layer));
+    snapshot.layer.canvas.getContext("2d")!.putImageData(snapshot.pixels, 0, 0);
+    snapshot.layer.edited = snapshot.edited;
+    draft.pixelsChanged(snapshot.layer.canvas);
+  } else {
+    to.push(snapshotStructure());
+    layers.value = snapshot.layers.map(item => ({ ...item.fields, canvas: cloneLayerCanvas(item.canvas) }));
+    regions.value = (snapshot.regions ?? []).map(item => ({ ...item }));
+    activeLayer.value = Math.max(0, Math.min(snapshot.activeLayer, layers.value.length - 1));
+    if (!regions.value.some(item => item.id === activeRegionId.value)) activeRegionId.value = "";
+    for (const layer of layers.value) {
+      if (layer.edited) draft.pixelsChanged(layer.canvas);
+    }
+    draft.changed();
+  }
   renderComposite();
 }
 
 function undo() {
-  restoreLayer(history.value, redoStack.value);
+  restoreHistory(history.value, redoStack.value);
 }
 
 function redo() {
-  restoreLayer(redoStack.value, history.value);
+  restoreHistory(redoStack.value, history.value);
 }
 
 function point(event: PointerEvent) {
@@ -870,14 +1103,78 @@ function rectangleBetween(start: { x: number; y: number }, end: { x: number; y: 
   return { x: Math.min(start.x, x), y: Math.min(start.y, y), width: Math.abs(x - start.x), height: Math.abs(y - start.y) };
 }
 
+function linkedLayerForRegion(regionId: string) {
+  return layers.value.find(layer => layer.regionId === regionId);
+}
+
+function isRegionHidden(item: Region) {
+  return !!(item.hidden || linkedLayerForRegion(item.id)?.hidden);
+}
+
+function isRegionLocked(item: Region) {
+  return !!(item.locked || linkedLayerForRegion(item.id)?.locked);
+}
+
+function scrollRegionCardIntoView(regionId: string) {
+  if (!regionId) return;
+  void nextTick(() => {
+    document.querySelector(`.freeCanvasDialog .regionCard[data-region-id="${regionId}"]`)?.scrollIntoView({ block: "nearest", behavior: "smooth" });
+  });
+}
+
+function syncActiveRegionToActiveLayer(scroll = false) {
+  const layer = layers.value[activeLayer.value];
+  activeRegionId.value = layer?.regionId ?? "";
+  if (scroll && activeRegionId.value) scrollRegionCardIntoView(activeRegionId.value);
+}
+
+function focusActiveRegionPrompt() {
+  const regionId = activeRegionId.value;
+  if (!regionId) return;
+  void nextTick(() => {
+    const card = document.querySelector(`.freeCanvasDialog .regionCard[data-region-id="${regionId}"]`);
+    card?.scrollIntoView({ block: "nearest", behavior: "smooth" });
+    (card?.querySelector("textarea") as HTMLTextAreaElement | null)?.focus({ preventScroll: true });
+  });
+}
+
+function createRegionLayer(rect: Rectangle, options?: { focusPrompt?: boolean }): Region | undefined {
+  try { checkDimensions(canvasWidth.value, canvasHeight.value, layers.value.length + 1 + Number(!!linkedBackground.value)); }
+  catch (error) { ElMessage.warning(error instanceof Error ? error.message : String(error)); return undefined; }
+  pushStructureHistory();
+  const region: Region = { ...normalizeRegion(rect), id: crypto.randomUUID(), prompt: "", hidden: false, locked: false };
+  regions.value.push(region);
+  const state = { width: canvasWidth.value, height: canvasHeight.value, layers: layers.value, regions: regions.value, activeLayer: activeLayer.value };
+  syncRegionLayers(state);
+  activeLayer.value = Math.max(0, layers.value.findIndex(layer => layer.regionId === region.id));
+  selectedLayerIds.value = [layers.value[activeLayer.value]!.id];
+  activeRegionId.value = region.id;
+  renderComposite();
+  if (options?.focusPrompt) focusActiveRegionPrompt();
+  return region;
+}
+
 function activateRegion(id: string) {
   activeRegionId.value = id;
-  if (tool.value !== "move") selectTool("select");
+  const layerIndex = layers.value.findIndex(layer => layer.regionId === id);
+  if (layerIndex >= 0) {
+    activeLayer.value = layerIndex;
+    selectedLayerIds.value = [layers.value[layerIndex]!.id];
+  }
+  if (tool.value !== "move" && tool.value !== "select") {
+    tool.value = "select";
+    revealBrushCursor();
+  }
 }
 
 function removeRegion(id: string) {
+  pushStructureHistory();
   regions.value = regions.value.filter(item => item.id !== id);
-  if (activeRegionId.value === id) activeRegionId.value = regions.value.at(-1)?.id ?? "";
+  const layerIndex = layers.value.findIndex(layer => layer.regionId === id);
+  if (layerIndex > 0) layers.value.splice(layerIndex, 1);
+  activeLayer.value = Math.max(0, Math.min(activeLayer.value, layers.value.length - 1));
+  if (activeRegionId.value === id) activeRegionId.value = "";
+  syncActiveRegionToActiveLayer();
 }
 
 function updateRegion(item: Region, key: keyof Rectangle, value: number | undefined) {
@@ -943,6 +1240,7 @@ function startLayoutMove(event: PointerEvent, item: Rectangle, bounds = item) {
 
 function startRegionMove(event: PointerEvent, item: Region) {
   if (tool.value !== "move") return;
+  if (isRegionLocked(item)) { ElMessage.warning("选框图层已锁定，请先解锁后再移动"); return; }
   activeRegionId.value = item.id;
   startLayoutMove(event, item);
 }
@@ -950,6 +1248,7 @@ function startRegionMove(event: PointerEvent, item: Region) {
 function startRegionResize(event: PointerEvent, item: Region, edge: ResizeEdge) {
   const viewport = stage.value;
   if (!viewport || busy.value || stageDrag || !event.isPrimary || event.button !== 0) return;
+  if (isRegionLocked(item)) { ElMessage.warning("选框图层已锁定，请先解锁后再调整大小"); return; }
   activeRegionId.value = item.id;
   event.preventDefault();
   event.stopPropagation();
@@ -1019,7 +1318,9 @@ function selectTool(value: Tool) {
   if (showResult.value && value !== "pan") toggleResult();
   tool.value = value;
   if (value !== "text") editingTextBox.value = "";
-  stage.value?.focus({ preventScroll: true });
+  const focused = document.activeElement;
+  const inTextInput = focused instanceof Element && !!focused.closest('input, textarea, select, [contenteditable="true"]');
+  if (!inTextInput) stage.value?.focus({ preventScroll: true });
   revealBrushCursor();
 }
 
@@ -1030,6 +1331,7 @@ function startStroke(event: PointerEvent) {
     const threshold = Math.max(8, 12 / Math.max(0.25, zoom.value));
     for (let i = regions.value.length - 1; i >= 0; i--) {
       const region = regions.value[i]!;
+      if (isRegionHidden(region)) continue;
       const hit = hitTestRegionEdge(local, region, threshold);
       if (hit && hit !== "inside") {
         startRegionResize(event, region, hit);
@@ -1040,6 +1342,15 @@ function startStroke(event: PointerEvent) {
         return;
       }
     }
+    const layer = layers.value[activeLayer.value];
+    if (!layer) return;
+    if (layer.locked || layer.hidden) {
+      ElMessage.warning(layer.locked ? "当前图层已固定，请先取消固定再移动" : "当前图层已隐藏，无法移动");
+      return;
+    }
+    pushStructureHistory();
+    layerDrag = { pointerId: event.pointerId, startX: event.clientX, startY: event.clientY, origX: layer.x ?? 0, origY: layer.y ?? 0, layer, moved: false };
+    (event.target as HTMLElement).setPointerCapture(event.pointerId);
     return;
   }
   if (tool.value === "pan") return;
@@ -1073,13 +1384,25 @@ function moveStroke(event: PointerEvent) {
     brushCursorPosition.value = shellPoint(event);
     brushCursorVisible.value = true;
   }
+  if (layerDrag && event.pointerId === layerDrag.pointerId) {
+    const nextX = Math.max(-8192, Math.min(8192, Math.round(layerDrag.origX + (event.clientX - layerDrag.startX) / zoom.value)));
+    const nextY = Math.max(-8192, Math.min(8192, Math.round(layerDrag.origY + (event.clientY - layerDrag.startY) / zoom.value)));
+    layerDrag.layer.x = nextX;
+    layerDrag.layer.y = nextY;
+    layerDrag.layer.edited = true;
+    layerDrag.moved = true;
+    renderComposite();
+    return;
+  }
   if (tool.value === "move" && !stageDrag && activeCanvas()) {
     const local = point(event);
     const threshold = Math.max(8, 12 / Math.max(0.25, zoom.value));
     let nextCursor = "default";
     for (let i = regions.value.length - 1; i >= 0; i--) {
-      const hit = hitTestRegionEdge(local, regions.value[i]!, threshold);
-      if (hit && hit !== "inside") { nextCursor = edgeCursorMap[hit]; break; }
+      const region = regions.value[i]!;
+      if (isRegionHidden(region)) continue;
+      const hit = hitTestRegionEdge(local, region, threshold);
+      if (hit && hit !== "inside" && !isRegionLocked(region)) { nextCursor = edgeCursorMap[hit]; break; }
       if (hit === "inside") { nextCursor = "move"; break; }
     }
     moveHoverCursor.value = nextCursor;
@@ -1109,6 +1432,11 @@ function moveStroke(event: PointerEvent) {
 
 function endStroke(event: PointerEvent) {
   if (!event.isPrimary) return;
+  if (layerDrag) {
+    if (layerDrag.moved) draft.pixelsChanged(layerDrag.layer.canvas);
+    layerDrag = undefined;
+    return;
+  }
   if (createTextDrag) {
     const drag = createTextDrag;
     createTextDrag = undefined;
@@ -1127,10 +1455,8 @@ function endStroke(event: PointerEvent) {
     const rectangle = rectangleBetween(stroke, point(event));
     marquee.value = undefined;
     if (rectangle.width >= 3 && rectangle.height >= 3) {
-      const item = { ...normalizeRegion(rectangle), id: crypto.randomUUID(), prompt: "" };
-      regions.value.push(item);
-      activeRegionId.value = item.id;
-      statusText.value = `${regions.value.length} 个选区`;
+      const createdRegion = createRegionLayer(rectangle);
+      if (createdRegion) statusText.value = `已新建选框图层（共 ${regions.value.length} 个选框图层）`;
     }
   }
   if (stroke.points.length && activeCanvas()) draft.pixelsChanged(activeCanvas()!);
@@ -1138,6 +1464,11 @@ function endStroke(event: PointerEvent) {
 }
 
 function cancelStroke() {
+  if (layerDrag) {
+    layerDrag.layer.x = layerDrag.origX;
+    layerDrag.layer.y = layerDrag.origY;
+    layerDrag = undefined;
+  }
   stroke = undefined;
   createTextDrag = undefined;
   marquee.value = undefined;
@@ -1282,36 +1613,69 @@ watch(textStyle, value => {
 }, { deep: true });
 
 function checkPaintLayer() {
-  if (editable(layers.value[activeLayer.value])) return true;
-  ElMessage.warning("请先选择可见且未锁定、未变换的图层，或新建绘制层");
+  const layer = layers.value[activeLayer.value];
+  if (editable(layer)) return true;
+  if (activeLayer.value === 0 && layer?.locked) ElMessage.warning("背景图层已锁定，不可直接编辑，请先点击图层面板中的锁定图标解锁");
+  else if (layer?.locked) ElMessage.warning("图层已锁定，请先解锁后再编辑");
+  else ElMessage.warning("请先选择可见且未锁定的图层，或新建图层");
   return false;
 }
 
-function fillSelection() {
-  if (!checkPaintLayer()) return;
-  const canvas = activeCanvas();
-  const context = canvas?.getContext("2d");
-  if (!canvas || !context || !selection.value) return;
-  pushHistory();
-  context.save();
-  context.fillStyle = color.value;
-  context.fillRect(selection.value.x, selection.value.y, selection.value.width, selection.value.height);
-  context.restore();
-  renderComposite();
+function checkTargetPaintLayer(index: number) {
+  if (!Number.isInteger(index) || index < 0 || index >= layers.value.length) return false;
+  activeLayer.value = index;
+  return checkPaintLayer();
 }
 
-function clearSelectionPixels() {
-  if (!checkPaintLayer()) return;
-  const canvas = activeCanvas();
+function targetLayerBounds(index: number, canvas: HTMLCanvasElement): Rectangle {
+  const layer = layers.value[index];
+  const linkedRegion = layer?.regionId ? regions.value.find(region => region.id === layer.regionId) : undefined;
+  if (linkedRegion) return { x: linkedRegion.x, y: linkedRegion.y, width: linkedRegion.width, height: linkedRegion.height };
+  if (!layer?.regionId && index === activeLayer.value && selection.value) return { x: selection.value.x, y: selection.value.y, width: selection.value.width, height: selection.value.height };
+  return { x: 0, y: 0, width: canvas.width, height: canvas.height };
+}
+
+function handleFillLayerPixels(index: number, hexColor: string) {
+  if (!checkTargetPaintLayer(index)) return;
+  const layer = layers.value[index];
+  const canvas = layer?.canvas;
   const context = canvas?.getContext("2d");
-  if (!canvas || !context || !selection.value) return;
+  if (!layer || !canvas || !context) return;
+  const fillHex = /^#[\da-f]{6}$/i.test(hexColor) ? hexColor : "#ff0000";
   pushHistory();
-  const { x, y, width, height } = selection.value;
-  if (activeLayer.value === 0 && linkedBackground.value) {
+  const box = targetLayerBounds(index, canvas);
+  context.save();
+  context.globalAlpha = 1;
+  context.globalCompositeOperation = "source-over";
+  context.fillStyle = fillHex;
+  context.fillRect(box.x, box.y, box.width, box.height);
+  context.restore();
+  draft.pixelsChanged(layer.canvas);
+  renderComposite();
+  statusText.value = `已用 ${fillHex} 填充选区`;
+  ElMessage({ type: "success", message: "已填充当前选区", duration: 1200 });
+}
+
+function handleEraseLayerPixels(index: number) {
+  if (!checkTargetPaintLayer(index)) return;
+  const layer = layers.value[index];
+  const canvas = layer?.canvas;
+  const context = canvas?.getContext("2d");
+  if (!layer || !canvas || !context) return;
+  pushHistory();
+  const { x, y, width, height } = targetLayerBounds(index, canvas);
+  context.save();
+  if (index === 0 && linkedBackground.value) {
     context.fillStyle = "#ffffff";
     context.fillRect(x, y, width, height);
-  } else context.clearRect(x, y, width, height);
+  } else {
+    context.clearRect(x, y, width, height);
+  }
+  context.restore();
+  draft.pixelsChanged(layer.canvas);
   renderComposite();
+  statusText.value = "已擦除当前选区像素";
+  ElMessage({ type: "success", message: "已擦除当前选区", duration: 1200 });
 }
 
 const comfyModels = ref<ComfyCanvasModel[]>([]);
@@ -1328,11 +1692,12 @@ const activeProgress = computed(() => usingMedia.value ? props.mediaProgress ?? 
 let catalogRequest: AbortController | undefined;
 let generationRequest: AbortController | undefined;
 const hasTextBoxes = computed(() => textBoxes.value.some(item => item.text.trim()));
-const hasLayout = computed(() => !!(regions.value.length || hasTextBoxes.value));
+const visibleRegions = computed(() => regions.value.filter(item => !isRegionHidden(item)));
+const hasLayout = computed(() => !!(visibleRegions.value.length || hasTextBoxes.value));
 const hasDrawing = computed(() => layers.value.some(layer => layer.edited && !layer.hidden && layer.opacity !== 0));
 const hasImageInput = computed(() => hasBaseImage.value || hasDrawing.value);
 const baseReference = computed(() => props.references?.find(item => item.key === baseImageKey.value)?.label);
-const mentionedLabels = computed(() => new Set([globalPrompt.value, ...regions.value.map(item => item.prompt)].join("\n").match(/图片[1-9]\d*/g)));
+const mentionedLabels = computed(() => new Set([globalPrompt.value, ...visibleRegions.value.map(item => item.prompt)].join("\n").match(/图片[1-9]\d*/g)));
 const requestedReferences = computed(() => (props.references ?? []).filter(item => item.label !== baseReference.value
   && mentionedLabels.value.has(item.label)));
 const availableModels = computed(() => modelsForCanvas(comfyModels.value, mediaModels.value, {
@@ -1343,7 +1708,12 @@ const availableModels = computed(() => modelsForCanvas(comfyModels.value, mediaM
 const modelGroups = computed(() => groupNodeModels(availableModels.value));
 const selectedModel = computed(() => {
   const items = availableModels.value;
-  return items.find(item => item.key === preferredModelKey.value) ?? items.find(item => item.key === modelMemory.get()) ?? items[0];
+  const preferred = items.find(item => item.key === preferredModelKey.value);
+  if (preferred) return preferred;
+  // 兜底默认模型要和图文/视频/音频节点一致：用户在「设置 → 模型选择」里置顶过时，
+  // 置顶优先于「上次手动选择」，不能直接取服务端列表的第一项。
+  const remembered = items.find(item => item.key === modelMemory.get());
+  return pickDefaultModel(items, remembered) ?? items[0];
 });
 function selectModel(value: string) {
   preferredModelKey.value = value;
@@ -1389,8 +1759,11 @@ const modelHint = computed(() => {
 const generationProblem = computed(() => {
   if (props.sourceKey && !baseImageKey.value && loadedSourceKey.value !== props.sourceKey) return "底图尚未就绪，请检查图片或重新选择底图。";
   if (baseImageKey.value && !connectedSource(baseImageKey.value)) return "底图已断开，请重新核对构图。";
-  const blank = regions.value.findIndex(item => !item.prompt.trim());
-  if (blank !== -1) return `请填写选区 ${blank + 1} 的提示词。`;
+  const blank = visibleRegions.value.findIndex(item => !item.prompt.trim());
+  if (blank !== -1) {
+    const originalIndex = regions.value.indexOf(visibleRegions.value[blank]!);
+    return `请填写选区 ${originalIndex + 1} 的提示词。`;
+  }
   const missing = [...mentionedLabels.value].find(label => !props.references?.some(item => item.label === label));
   return missing ? `请连接${missing}对应的参考图。` : "";
 });
@@ -1524,7 +1897,7 @@ async function generate() {
   const selected = selectedModel.value;
   if (!selected || !canGenerate.value) return;
   lastRun.value = { id: crypto.randomUUID(), status: "running" };
-  const boxes = regions.value.map(({ x, y, width, height, prompt, character }) => ({ x, y, width, height, prompt: prompt.trim(), character }));
+  const boxes = visibleRegions.value.map(({ x, y, width, height, prompt, character }) => ({ x, y, width, height, prompt: prompt.trim(), character }));
   const width = canvasWidth.value;
   const height = canvasHeight.value;
   const prompt = globalPrompt.value.trim();
@@ -1632,33 +2005,320 @@ async function generate() {
   }
 }
 
-function addLayer() {
-  try { checkDimensions(canvasWidth.value, canvasHeight.value, layers.value.length + 1 + Number(!!linkedBackground.value)); }
-  catch (error) { ElMessage.warning(String(error)); return; }
-  const canvas = document.createElement("canvas");
-  canvas.width = canvasWidth.value;
-  canvas.height = canvasHeight.value;
-  layers.value.push({ id: crypto.randomUUID(), name: `图层 ${layers.value.length + 1}`, canvas });
-  activeLayer.value = layers.value.length - 1;
+function currentSelectedIds() {
+  return selectedLayerIds.value.length ? selectedLayerIds.value : layers.value[activeLayer.value] ? [layers.value[activeLayer.value]!.id] : [];
 }
 
-function removeLayer() {
-  if (layers.value.length <= 1 || layers.value[activeLayer.value]?.locked) return;
-  if (activeLayer.value === 0 && hasBaseImage.value) {
-    hasBaseImage.value = false;
-    baseImageKey.value = undefined;
-    linkedBackground.value = undefined;
-    loadedSourceKey.value = props.sourceKey;
+watch(() => [layers.value.map(layer => layer.id).join("|"), activeLayer.value] as const, () => {
+  const validIds = new Set(layers.value.map(layer => layer.id));
+  const kept = selectedLayerIds.value.filter(id => validIds.has(id));
+  const activeId = layers.value[activeLayer.value]?.id;
+  selectedLayerIds.value = kept.length ? (activeId && !kept.includes(activeId) ? [...kept, activeId] : kept) : activeId ? [activeId] : [];
+}, { flush: "sync" });
+
+function handleLayerRowSelect(index: number, mode: "single" | "toggle" | "range") {
+  const layer = layers.value[index];
+  if (!layer) return;
+  stage.value?.focus({ preventScroll: true });
+  if (mode === "single") {
+    activeLayer.value = index;
+    selectedLayerIds.value = [layer.id];
+    syncActiveRegionToActiveLayer(true);
+    return;
   }
-  const [removed] = layers.value.splice(activeLayer.value, 1);
-  history.value = history.value.filter(item => item.layer !== removed);
-  redoStack.value = redoStack.value.filter(item => item.layer !== removed);
-  activeLayer.value = Math.max(0, activeLayer.value - 1);
+  if (mode === "toggle") {
+    const current = selectedLayerIds.value;
+    if (current.includes(layer.id)) {
+      if (current.length > 1) selectedLayerIds.value = current.filter(id => id !== layer.id);
+    } else selectedLayerIds.value = [...current, layer.id];
+    activeLayer.value = index;
+    syncActiveRegionToActiveLayer();
+    return;
+  }
+  const from = activeLayer.value;
+  const start = Math.min(from, index);
+  const end = Math.max(from, index);
+  selectedLayerIds.value = layers.value.slice(start, end + 1).map(item => item.id);
+  activeLayer.value = index;
+  syncActiveRegionToActiveLayer();
+}
+
+function handleSelectIndices(indices: number[]) {
+  const valid = [...new Set(indices)].filter(index => index >= 0 && index < layers.value.length);
+  if (!valid.length) return;
+  activeLayer.value = Math.max(...valid);
+  selectedLayerIds.value = valid.map(index => layers.value[index]!.id);
+}
+
+function handleAddLayer() {
+  if (busy.value) return;
+  if (showResult.value) toggleResult();
+  const w = Math.max(80, Math.round(canvasWidth.value * 0.4));
+  const h = Math.max(80, Math.round(canvasHeight.value * 0.4));
+  const offset = (regions.value.length % 5) * 28;
+  const x = Math.max(0, Math.min(canvasWidth.value - w, Math.round((canvasWidth.value - w) / 2) + offset));
+  const y = Math.max(0, Math.min(canvasHeight.value - h, Math.round((canvasHeight.value - h) / 2) + offset));
+  const createdRegion = createRegionLayer({ x, y, width: w, height: h }, { focusPrompt: true });
+  if (createdRegion) statusText.value = `已新建图层（选框 ${regions.value.indexOf(createdRegion) + 1}）`;
+}
+
+function handleDuplicateLayer() {
+  if (busy.value) return;
+  const source = layers.value[activeLayer.value];
+  if (!source) return;
+  try { checkDimensions(canvasWidth.value, canvasHeight.value, layers.value.length + 1 + Number(!!linkedBackground.value)); }
+  catch (error) { ElMessage.warning(error instanceof Error ? error.message : String(error)); return; }
+  pushStructureHistory();
+  const canvas = cloneLayerCanvas(source.canvas);
+  const duplicate: Layer = {
+    id: crypto.randomUUID(),
+    name: `${source.name} 副本`.slice(0, 120),
+    canvas,
+    x: source.x, y: source.y, width: source.width, height: source.height, rotation: source.rotation,
+    opacity: source.opacity, hidden: false, locked: false, edited: true,
+  };
+  if (source.groupId) {
+    duplicate.groupId = source.groupId;
+    duplicate.groupName = source.groupName;
+  }
+  layers.value.splice(activeLayer.value + 1, 0, duplicate);
+  activeLayer.value = activeLayer.value + 1;
+  selectedLayerIds.value = [duplicate.id];
+  draft.pixelsChanged(canvas);
   renderComposite();
+  statusText.value = `已复制图层「${duplicate.name}」`;
+}
+
+function handleRemoveLayer() {
+  if (busy.value) return;
+  const selectedIds = new Set(selectedLayerIds.value.length ? selectedLayerIds.value : (layers.value[activeLayer.value] ? [layers.value[activeLayer.value]!.id] : []));
+  const selectedIndices = layers.value.map((layer, index) => selectedIds.has(layer.id) ? index : -1).filter(index => index >= 0);
+  const removable = selectedIndices.filter(index => index > 0 && !layers.value[index]!.locked);
+  if (!removable.length) {
+    const active = layers.value[activeLayer.value];
+    if (active?.locked) ElMessage.warning("图层已锁定，请先解锁后再删除");
+    else if (selectedIndices.length && selectedIndices.every(index => index === 0)) ElMessage.warning("背景图层不可删除");
+    else ElMessage.warning("图层已锁定或不可删除，请先解锁后再删除");
+    return;
+  }
+  const removeSet = new Set(removable);
+  const removedObjects = new Set(removable.map(index => layers.value[index]!));
+  const removedRegionIds = new Set(removable.map(index => layers.value[index]!.regionId).filter(Boolean) as string[]);
+  const removedMax = Math.max(...removable);
+  prunePixelHistory(removedObjects);
+  pushStructureHistory();
+  for (let i = layers.value.length - 1; i >= 0; i--) {
+    if (removeSet.has(i)) layers.value.splice(i, 1);
+  }
+  if (removedRegionIds.size) regions.value = regions.value.filter(item => !removedRegionIds.has(item.id));
+  const nextActive = Math.max(0, Math.min(removedMax - 1, layers.value.length - 1));
+  activeLayer.value = nextActive;
+  selectedLayerIds.value = layers.value[activeLayer.value] ? [layers.value[activeLayer.value]!.id] : [];
+  if (removedRegionIds.has(activeRegionId.value)) activeRegionId.value = "";
+  syncActiveRegionToActiveLayer();
+  renderComposite();
+}
+
+function handleReorderLayer(mode: "top" | "up" | "down" | "bottom") {
+  if (busy.value) return;
+  const from = activeLayer.value;
+  const layer = layers.value[from];
+  if (!layer || from <= 0) {
+    ElMessage.warning("背景层固定在底部，不可调整顺序");
+    return;
+  }
+  if (layer.locked) {
+    ElMessage.warning("图层已固定，请先取消固定再调整顺序");
+    return;
+  }
+  const to = mode === "top" ? layers.value.length - 1 : mode === "up" ? from + 1 : mode === "down" ? from - 1 : 1;
+  if (to < 1 || to >= layers.value.length || to === from) return;
+  pushStructureHistory();
+  activeLayer.value = moveLayerTo(layers.value, from, to);
+  selectedLayerIds.value = [layer.id];
+  renderComposite();
+}
+
+function handleToggleLayerHidden(index: number) {
+  if (busy.value) return;
+  const layer = layers.value[index];
+  if (!layer) return;
+  pushStructureHistory();
+  layer.hidden = !layer.hidden;
+  if (layer.regionId) {
+    const region = regions.value.find(item => item.id === layer.regionId);
+    if (region) region.hidden = layer.hidden;
+  }
+  renderComposite();
+}
+
+function handleToggleLayerLock(index: number) {
+  const layer = layers.value[index];
+  if (!layer) return;
+  pushStructureHistory();
+  layer.locked = !layer.locked;
+  if (layer.regionId) {
+    const region = regions.value.find(item => item.id === layer.regionId);
+    if (region) region.locked = layer.locked;
+  }
+  statusText.value = index === 0
+    ? (layer.locked ? "背景图层已锁定，不可直接编辑" : "背景图层已解锁，可以编辑")
+    : (layer.locked ? `已锁定图层「${layer.name}」` : `已解锁图层「${layer.name}」`);
+}
+
+function handleRenameLayer(index: number, name: string) {
+  const layer = layers.value[index];
+  const trimmed = name.trim().slice(0, 120);
+  if (!layer || !trimmed || layer.name === trimmed) return;
+  pushStructureHistory();
+  layer.name = trimmed;
+}
+
+function handleBeginLayerAdjust() {
+  if (busy.value) return;
+  if (!adjustSnapshotActive) pushStructureHistory();
+  adjustSnapshotActive = true;
+  clearTimeout(adjustSnapshotTimer);
+  adjustSnapshotTimer = setTimeout(() => { adjustSnapshotActive = false; }, 500);
+}
+
+function handleUpdateLayerOpacity(value: number) {
+  const layer = layers.value[activeLayer.value];
+  if (!layer || !Number.isFinite(value)) return;
+  layer.opacity = Math.max(0, Math.min(1, value));
+  renderComposite();
+}
+
+function nextGroupName() {
+  const existing = new Set(layers.value.map(layer => layer.groupName).filter(Boolean));
+  let index = 1;
+  while (existing.has(`编组 ${index}`)) index++;
+  return `编组 ${index}`;
+}
+
+function groupSelectedLayers() {
+  handleGroupLayers(currentSelectedIds());
+}
+
+function handleGroupLayers(ids: string[]) {
+  if (busy.value) return;
+  const idSet = new Set(ids);
+  const count = layers.value.filter((layer, index) => index > 0 && idSet.has(layer.id)).length;
+  if (count < 2) {
+    ElMessage.warning("请先按住 Ctrl 选择至少 2 个非背景图层再进行编组");
+    return;
+  }
+  pushStructureHistory();
+  const groupName = nextGroupName();
+  const state = { layers: layers.value, activeLayer: activeLayer.value };
+  const result = groupLayersInBoard(state, [...idSet], crypto.randomUUID(), groupName);
+  activeLayer.value = result.activeLayer;
+  selectedLayerIds.value = layers.value.filter(layer => layer.groupId === result.groupId).map(layer => layer.id);
+  ElMessage.success(`已创建编组「${result.groupName}」`);
+}
+
+function ungroupSelectedLayers() {
+  const ids = new Set(currentSelectedIds());
+  const groupIds = [...new Set(layers.value.filter(layer => ids.has(layer.id) && layer.groupId).map(layer => layer.groupId!))];
+  if (!groupIds.length) {
+    ElMessage.info("所选图层不在编组中");
+    return;
+  }
+  handleUngroupLayers(groupIds);
+}
+
+function ungroupSpecificGroup(groupId: string) {
+  handleUngroupLayers([groupId]);
+}
+
+function handleUngroupLayers(groupIds: string[]) {
+  if (busy.value || !groupIds.length) return;
+  const existing = new Set(layers.value.map(layer => layer.groupId).filter(Boolean));
+  const targets = groupIds.filter(groupId => existing.has(groupId));
+  if (!targets.length) return;
+  pushStructureHistory();
+  ungroupLayersInBoard({ layers: layers.value, activeLayer: activeLayer.value }, targets);
+  ElMessage.success("已取消图层编组");
+}
+
+function handleRenameGroup(groupId: string, name: string) {
+  const trimmed = name.trim().slice(0, 120);
+  if (!trimmed) return;
+  const members = layers.value.filter(layer => layer.groupId === groupId);
+  if (!members.length) return;
+  pushStructureHistory();
+  for (const member of members) member.groupName = trimmed;
+}
+
+function handleToggleGroupHidden(groupId: string) {
+  if (busy.value) return;
+  const members = layers.value.filter(layer => layer.groupId === groupId);
+  if (!members.length) return;
+  pushStructureHistory();
+  const hideAll = members.some(layer => !layer.hidden);
+  for (const member of members) member.hidden = hideAll;
+  renderComposite();
+}
+
+function mergeLayersAtIndices(indices: number[]) {
+  const unique = [...new Set(indices)].sort((a, b) => a - b);
+  if (unique.length < 2) return false;
+  if (unique.some(index => layers.value[index]?.locked)) {
+    ElMessage.warning("包含已固定的图层，请先取消图层固定再合并");
+    return false;
+  }
+  const removedSet = new Set(unique.slice(1).map(index => layers.value[index]!).filter(Boolean));
+  prunePixelHistory(removedSet);
+  pushStructureHistory();
+  activeLayer.value = mergeLayerIndices({
+    width: canvasWidth.value, height: canvasHeight.value, layers: layers.value,
+    activeLayer: activeLayer.value, background: linkedBackground.value, regions: regions.value,
+  }, unique);
+  const mergedLayer = layers.value[activeLayer.value];
+  if (mergedLayer) {
+    draft.pixelsChanged(mergedLayer.canvas);
+    selectedLayerIds.value = [mergedLayer.id];
+  }
+  syncActiveRegionToActiveLayer();
+  renderComposite();
+  return true;
+}
+
+function handleMergeDown() {
+  if (busy.value) return;
+  if (activeLayer.value <= 0) {
+    ElMessage.warning("背景层下方没有可合并的图层");
+    return;
+  }
+  if (mergeLayersAtIndices([activeLayer.value - 1, activeLayer.value])) ElMessage.success("已向下合并图层");
+}
+
+function mergeSelectedLayers() {
+  if (busy.value) return;
+  const ids = new Set(currentSelectedIds());
+  const indices = layers.value.map((layer, index) => ids.has(layer.id) ? index : -1).filter(index => index >= 0);
+  if (indices.length < 2) {
+    ElMessage.warning("请先按住 Ctrl 选择至少 2 个图层进行合并");
+    return;
+  }
+  if (mergeLayersAtIndices(indices)) ElMessage.success("已合并所选图层");
+}
+
+function handleMergeVisible() {
+  if (busy.value) return;
+  const indices = layers.value.map((layer, index) => !layer.hidden && !layer.locked ? index : -1).filter(index => index >= 0);
+  if (indices.length < 2) {
+    ElMessage.info("可见且未固定的图层不足 2 个，无需合并");
+    return;
+  }
+  if (mergeLayersAtIndices(indices)) ElMessage.success("已合并可见图层");
 }
 
 function selectLayer(index: number) {
   activeLayer.value = index;
+  const layer = layers.value[index];
+  selectedLayerIds.value = layer ? [layer.id] : [];
+  syncActiveRegionToActiveLayer();
 }
 
 function zoomWheel(event: WheelEvent) {
@@ -1707,6 +2367,10 @@ const draft = useCanvasDraft({
     layers.value = board.layers;
     activeLayer.value = board.activeLayer;
     regions.value = board.regions;
+    syncRegionLayers({ width: board.width, height: board.height, layers: layers.value, regions: regions.value, activeLayer: activeLayer.value });
+    if (layers.value[0]) layers.value[0].locked = true; // 载入草稿时背景图层默认锁定，需手动解锁后才能编辑
+    syncActiveRegionToActiveLayer();
+    selectedLayerIds.value = layers.value[activeLayer.value] ? [layers.value[activeLayer.value]!.id] : [];
     textBoxes.value = board.texts;
     if (!selection.value) activeRegionId.value = "";
     if (!currentText.value) activeTextBox.value = "";
@@ -1723,7 +2387,7 @@ const draft = useCanvasDraft({
     renderComposite();
   },
   source: () => props.sourceKey, connected: connectedSource,
-  interacting: () => !!(generating.value || sourceLoading.value || props.parentBusy || stroke || stageDrag || createTextDrag || editingTextBox.value),
+  interacting: () => !!(generating.value || sourceLoading.value || props.parentBusy || stroke || stageDrag || layerDrag || createTextDrag || editingTextBox.value),
   error: message => ElMessage.error(`自由画布草稿保存失败：${message}`),
 });
 watch([() => props.sourceKey, () => props.sourceUrl, () => props.references, generating, draft.writing], syncNodeSource);
@@ -1940,8 +2604,27 @@ function drawTexts(context: CanvasRenderingContext2D) {
 
 <style lang="scss">
 .freeCanvasDialog {
+  padding: 0;
   .el-dialog__header { padding: 14px 16px; margin-right: 0; }
   .el-dialog__body { padding: 0; }
+  .el-dialog__footer { padding: 10px 16px; }
+
+  &.is-fullscreen {
+    width: 100% !important;
+    max-width: none;
+    height: 100dvh;
+    max-height: 100dvh;
+    margin: 0 !important;
+    border-radius: 0;
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+
+    .el-dialog__header { flex-shrink: 0; padding: 10px 16px; }
+    .el-dialog__body { flex: 1; min-height: 0; display: flex; flex-direction: column; overflow: hidden; }
+    .el-dialog__footer { flex-shrink: 0; padding: 10px 16px; border-top: 1px solid var(--el-border-color-lighter); }
+    .freeCanvasEditor { flex: 1; height: auto; min-height: 0; }
+  }
 }
 
 .dialogHeader {
@@ -1949,7 +2632,7 @@ function drawTexts(context: CanvasRenderingContext2D) {
   display: flex;
   align-items: center;
   min-height: 28px;
-  padding-right: 28px;
+  padding-right: 44px;
 
   .dialogTitle {
     flex-shrink: 0;
@@ -1966,7 +2649,7 @@ function drawTexts(context: CanvasRenderingContext2D) {
     display: flex;
     align-items: center;
     gap: 9px;
-    max-width: calc(100% - 320px);
+    max-width: calc(100% - 380px);
     overflow-x: auto;
     transform: translate(-50%, -50%);
     scrollbar-width: thin;
@@ -1992,9 +2675,36 @@ function drawTexts(context: CanvasRenderingContext2D) {
     &.active { border-color: var(--el-color-primary); box-shadow: 0 0 0 1px var(--el-color-primary); }
     &:disabled { opacity: 0.5; cursor: not-allowed; }
   }
+
+  .headerActions {
+    display: flex;
+    align-items: center;
+    flex-shrink: 0;
+    gap: 8px;
+    margin-left: auto;
+
+    .fullscreenButton {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 5px;
+      height: 28px;
+      padding: 0 10px;
+      border: 1px solid var(--el-border-color);
+      border-radius: 6px;
+      background: var(--el-bg-color);
+      color: var(--el-text-color-primary);
+      font-size: 12px;
+      cursor: pointer;
+
+      &:hover { border-color: var(--el-color-primary); color: var(--el-color-primary); }
+      &.active { border-color: var(--el-color-primary); background: var(--el-color-primary-light-9); color: var(--el-color-primary); }
+    }
+  }
 }
 
 .freeCanvasEditor {
+  position: relative;
   display: grid;
   grid-template-columns: 52px minmax(0, 1fr) 292px;
   height: min(80vh, calc(100dvh - 180px));
@@ -2101,6 +2811,14 @@ function drawTexts(context: CanvasRenderingContext2D) {
     pointer-events: none;
   }
 
+  .layerMoveOutline {
+    position: absolute;
+    box-sizing: border-box;
+    border: 1px dashed var(--el-color-primary);
+    box-shadow: 0 0 0 1px rgb(255 255 255 / 35%);
+    pointer-events: none;
+  }
+
   .regionOutline {
     position: absolute;
     box-sizing: border-box;
@@ -2154,17 +2872,6 @@ function drawTexts(context: CanvasRenderingContext2D) {
     font-size: 13px;
 
     .emptyActions { display: flex; gap: 8px; }
-  }
-
-  .stageStatus {
-    position: absolute;
-    bottom: 8px;
-    left: 8px;
-    padding: 2px 8px;
-    border-radius: 4px;
-    background: #0009;
-    color: #fff;
-    font-size: 11px;
   }
 
   .fileInput { display: none; }
@@ -2297,30 +3004,19 @@ function drawTexts(context: CanvasRenderingContext2D) {
     .el-input-number, .el-select { width: 100%; }
   }
 
-  .selectionActions, .layerActions, .textActions { display: flex; flex-wrap: wrap; gap: 6px; }
-
-  .layerList {
-    display: grid;
-    gap: 4px;
-    max-height: 180px;
-    overflow-y: auto;
-
-    .layerItem {
-      display: flex;
+  .outputSizeBlock {
+    .outputLabelsRow, .outputSelectsRow {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
       align-items: center;
       gap: 8px;
-      padding: 4px 6px;
-      border: 1px solid transparent;
-      border-radius: 4px;
-      background: transparent;
-      color: var(--el-text-color-regular);
-      font-size: 12px;
-      text-align: left;
-      cursor: pointer;
-
-      &.active { border-color: var(--el-color-primary); background: var(--el-color-primary-light-9); }
     }
+
+    .outputLabelsRow .fieldLabel { color: var(--el-text-color-secondary); font-size: 12px; }
+    .outputSelectsRow .el-select { width: 100%; min-width: 0; }
   }
+
+  .selectionActions, .textActions { display: flex; flex-wrap: wrap; gap: 6px; }
 }
 
 .dialogFooter {

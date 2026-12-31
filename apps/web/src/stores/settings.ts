@@ -3,10 +3,11 @@ import { normalizeLocale } from "@super-agent-tv/i18n";
 import { computed, nextTick, ref, watch } from "vue";
 import { ElMessage } from "element-plus";
 import { getNodeModelKey, invalidateNodeModels, readNodeModels, subscribeNodeModels } from "@super-agent-tv/nodes-scaffold/nodeAi";
-import { canvasShortcutFields, defaultCanvasShortcuts, getShortcutBindings, isShortcutAllowed, normalizeShortcut, type CanvasShortcuts } from "@/lib/canvasShortcuts";
+import { canvasShortcutFields, defaultCanvasShortcuts, getShortcutBindings, isShortcutAllowed, normalizeShortcut, normalizeFreeCanvasShortcuts, type CanvasShortcuts } from "@/lib/canvasShortcuts";
 import { resolveCanvasLayout } from "@/lib/canvasLayouts";
 import { normalizeNodeMenu, type StoredNodeMenuItem } from "@super-agent-tv/server/nodeMenu";
 import { nodeToolPermissionsSchema } from "@super-agent-tv/tool-canvas/runtime";
+import { setModelSelectionPreferences } from "@super-agent-tv/node-shared/groupNodeModels";
 import type { ReasoningEfforts, ThinkingLevel } from "@super-agent-tv/server/modelReasoning";
 import http from "@/lib/http";
 import { warmThemeConfig } from "@/lib/warmTheme";
@@ -106,6 +107,7 @@ export const generalSettings = computed(() => {
         && getShortcutBindings(savedBindings.get(other.id) ?? "").some(value => getShortcutBindings(binding).includes(value)));
       return [field.id, conflicts ? "" : binding];
     })) as CanvasShortcuts,
+    freeCanvasShortcuts: normalizeFreeCanvasShortcuts(general.freeCanvasShortcuts),
   };
 });
 
@@ -150,6 +152,7 @@ export type ModelSelectionCategory = "language" | "image" | "video" | "audio";
 export type ModelSelectionSettings = {
   hidden?: Partial<Record<ModelSelectionCategory, string[]>>;
   order?: Partial<Record<ModelSelectionCategory, string[]>>;
+  groupOrder?: Partial<Record<ModelSelectionCategory, string[]>>;
 };
 
 export const modelSelectionSettings = computed<ModelSelectionSettings>(() => {
@@ -169,11 +172,17 @@ export const modelSelectionSettings = computed<ModelSelectionSettings>(() => {
   return {
     hidden: readBucket(raw.hidden),
     order: readBucket(raw.order),
+    groupOrder: readBucket(raw.groupOrder),
   };
 });
 
+function publishModelSelectionPreferences() {
+  setModelSelectionPreferences(modelSelectionSettings.value);
+}
+
 export async function saveModelSelection(next: ModelSelectionSettings) {
   await saveSettings(() => ({ modelSelection: next }));
+  publishModelSelectionPreferences();
 }
 
 export const privacySettings = computed(() => {
@@ -220,6 +229,7 @@ export async function loadSettings() {
     throw new Error("读取设置失败");
   }
   settings.value = data.data;
+  publishModelSelectionPreferences();
   settingsRevision = headers["x-super-agent-tv-settings-revision"] === undefined ? undefined : Number(headers["x-super-agent-tv-settings-revision"]);
   await refreshModelChoices();
   // 等初始化引发的监听执行完，再允许自动保存。
@@ -286,6 +296,7 @@ export function saveSettings(update?: (current: Record<string, unknown>) => Reco
 }
 
 watch(settings, () => {
+  window.dispatchEvent(new CustomEvent("superAgentTv:settings-changed", { detail: { general: settings.value.general } }));
   if (!settingsReady || applyingSettings) return;
   void saveSettings().catch(error => {
     ElMessage.error(axios.isAxiosError(error) && error.response?.status === 409

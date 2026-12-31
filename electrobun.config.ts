@@ -11,7 +11,7 @@ export default {
   app: {
     name: "Super-Agent-TV",
     identifier: "local.superAgentTv.desktop",
-    version: process.env.appVersion ?? "1.0.0.4",
+    version: process.env.appVersion ?? "1.0.0.5",
     urlSchemes: ["super-agent-tv"],
   },
   build: {
@@ -30,6 +30,8 @@ export default {
       "build/desktop/node_modules": "bun/node_modules",
       "build/desktop/photon": "bun/node_modules/@silvia-odwyer/photon-node",
       ...(process.platform === "win32" ? {
+        "apps/server/src/utils/chatgpt/native/win-x64/Microsoft.Web.WebView2.Core.dll": "bun/native/win-x64/Microsoft.Web.WebView2.Core.dll",
+        "apps/server/src/utils/chatgpt/native/win-x64/WebView2Loader.dll": "bun/native/win-x64/WebView2Loader.dll",
         "build/desktop/protocol/startupLauncher.exe": "startupLauncher.exe",
         "build/desktop/protocol/protocolLauncher.exe": "protocolLauncher.exe",
         "build/desktop/protocol/saveFileDialog.exe": "saveFileDialog.exe",

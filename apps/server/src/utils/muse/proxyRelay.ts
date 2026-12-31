@@ -285,6 +285,7 @@ export class MuseProxyRelay {
   private readonly authHeader: string;
   private server: Server | null = null;
   private port = 0;
+  private readonly sockets = new Set<Socket>();
 
   constructor(proxy: MuseProxyConfig) {
     this.endpoint = parseProxyEndpoint(proxy);
@@ -300,6 +301,8 @@ export class MuseProxyRelay {
   async start(): Promise<string> {
     if (this.server) return this.localUrl;
     const server = net.createServer(client => {
+      this.sockets.add(client);
+      client.once("close", () => { this.sockets.delete(client); });
       void this.handleClient(client);
     });
     await new Promise<void>((resolve, reject) => {
@@ -318,7 +321,12 @@ export class MuseProxyRelay {
     const server = this.server;
     this.server = null;
     this.port = 0;
+    for (const socket of this.sockets) {
+      try { socket.destroy(); } catch {}
+    }
+    this.sockets.clear();
     if (!server) return;
+    (server as unknown as { closeAllConnections?: () => void }).closeAllConnections?.();
     await new Promise<void>(resolve => {
       server.close(() => resolve());
     });

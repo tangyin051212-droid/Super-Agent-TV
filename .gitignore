@@ -31,3 +31,5 @@ Thumbs.db
 *.keychain-db
 .tmp/
 .claude
+/.verify/
+/.verify-*

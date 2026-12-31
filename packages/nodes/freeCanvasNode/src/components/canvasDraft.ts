@@ -112,7 +112,7 @@ export function useCanvasDraft(options: {
     const width = background?.width ?? 1280;
     const height = background?.height ?? 720;
     display({ ...options.snapshot(), width, height, background, baseKey: key, sourceKey: key, hasBase: !!key,
-      layers: [{ id: crypto.randomUUID(), name: "背景", canvas: canvasWithContext(width, height).canvas }], revision: revision.value });
+      layers: [{ id: crypto.randomUUID(), name: "背景图层", locked: true, canvas: canvasWithContext(width, height).canvas }], revision: revision.value });
   }
 
   async function ensure() {

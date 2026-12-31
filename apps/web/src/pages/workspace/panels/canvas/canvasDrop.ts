@@ -5,6 +5,7 @@ import { uploadNodeFile } from "@super-agent-tv/nodes-scaffold/workspaceFiles";
 import type { NodeOutput } from "@super-agent-tv/nodes-scaffold/values";
 import useWorkspaceFiles from "@/lib/workspaceFiles";
 import { getMediaMimeType, mediaMimeTypes } from "@super-agent-tv/node-shared/mediaTypes";
+import { mergedNodeTypes } from "./canvasFiles";
 
 const assetDragType = "application/super-agent-tv-asset";
 const fileMimeTypes: Record<string, string> = {
@@ -33,7 +34,9 @@ export function getCanvasFileType(file: Pick<File, "name" | "type">) {
   const mimeType = !fileType || fileType === "application/octet-stream" ? fileMimeTypes[extension] ?? fileType : fileType;
   const kind = mimeType.startsWith("image/") ? "image" : mimeType.startsWith("audio/") ? "audio" : mimeType.startsWith("video/") ? "video"
     : mimeType.startsWith("text/") || /^application\/(json|xml|javascript|x-ndjson)$/.test(mimeType) ? "text" : undefined;
-  return { mimeType, kind, type: kind ? kind === "audio" ? "remote-audioGenerationNode" : `remote-${kind}Node` : undefined };
+  const type = kind ? kind === "audio" ? "remote-audioGenerationNode" : `remote-${kind}Node` : undefined;
+  // 素材库预判与实际导入必须落到同一种已注册节点，保留图片和视频各自的输出端口。
+  return { mimeType, kind, type: type ? mergedNodeTypes[type] ?? type : undefined };
 }
 
 function clipboardMediaName(type: string, index: number) {

@@ -10,13 +10,14 @@
     :downloadUrl="previewUrl"
     :downloadName="downloadName"
     :bottomWidth="560"
-    :mediaAspect="previewUrl ? videoAspect : 0">
+    :mediaAspect="previewUrl ? videoAspect : 0"
+    @fullscreen="player?.enterFullscreen()">
     <template #topActions>
       <el-button :icon="IconTransfer" :loading="uploading" :disabled="busy" text title="替换视频" aria-label="替换视频" @click.stop="fileInput?.click()">替换视频</el-button>
       <mediaHistory mediaType="video" :current="outputFile" :disabled="busy" @select="applyOutput" />
     </template>
     <mediaNodePreview v-model:resolution="resolution" :src="previewUrl" class="videoContent nopan">
-      <videoPlayer v-if="previewUrl" :key="previewUrl" :src="previewUrl" @loadedmetadata="resizeVideo" />
+      <videoPlayer v-if="previewUrl" ref="player" :key="previewUrl" :src="previewUrl" @loadedmetadata="resizeVideo" />
       <div v-if="!previewUrl" class="videoEmpty" role="img" aria-label="暂无视频">
         <icon-sparkles :size="46" stroke="1.25" aria-hidden="true" />
         <div class="emptyActions">
@@ -72,7 +73,7 @@ import { useNodeReferences } from "@super-agent-tv/node-shared/useNodeReferences
 import { showNodeError } from "@super-agent-tv/node-shared/showNodeError";
 import mediaHistory from "@super-agent-tv/node-shared/mediaHistory";
 import mediaNodePreview from "@super-agent-tv/node-shared/mediaNodePreview";
-import videoPlayer from "./videoPlayer.vue";
+import videoPlayer from "@super-agent-tv/node-video/videoPlayer";
 
 defineOptions({
   inheritAttrs: false,
@@ -99,6 +100,7 @@ const uploading = ref(false);
 const resolution = ref("");
 const dimensions = shallowRef<{ width: number; height: number }>();
 const videoAspect = ref(0);
+const player = ref<InstanceType<typeof videoPlayer>>();
 const fileInput = ref<HTMLInputElement>();
 const data = computed(() => node.data as { scale?: ScaleOption });
 

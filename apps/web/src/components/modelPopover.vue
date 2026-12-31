@@ -35,7 +35,7 @@
               <el-option v-for="model in provider.models" :key="model.value" :label="model.label" :value="model.value">
                 <div class="modelOption">
                   <modelIcon :model="model.modelId" :size="16" />
-                  <modelLabel class="modelOptionLabel" :label="model.label" :providerId="provider.id" />
+                  <modelLabel class="modelOptionLabel" :label="model.label" :providerId="model.providerId" />
                 </div>
               </el-option>
             </el-option-group>
@@ -63,6 +63,7 @@ import { IconChevronDown, IconChevronUp } from "@tabler/icons-vue";
 import { modelIcon } from "@super-agent-tv/model-icons";
 import { useNodeModelSelection } from "@super-agent-tv/nodes-scaffold/nodeAi";
 import modelLabel from "@super-agent-tv/node-shared/modelLabel";
+import { groupNodeModels, pickOrderedModel } from "@super-agent-tv/node-shared/groupNodeModels";
 import type { ThinkingLevel } from "@super-agent-tv/server/modelReasoning";
 import { modelChoices, refreshModelChoices } from "@/stores/settings";
 
@@ -74,22 +75,14 @@ const openSettingsPanel = inject<(id: string) => void>("openSettingsPanel");
 const reasoningId = useId();
 const reasoningLabels: Record<ThinkingLevel, string> = { off: "关闭", minimal: "最小", low: "低", medium: "中", high: "高", xhigh: "极高", max: "最高" };
 const selectedModelChoice = useNodeModelSelection(modelChoices, selectedModel);
-const modelGroups = computed(() => {
-  const groups = new Map<string, { id: string; label: string; models: Array<(typeof modelChoices.value)[number]> }>();
-  for (const model of modelChoices.value) {
-    const group = groups.get(model.providerId);
-    if (group) group.models.push(model);
-    else groups.set(model.providerId, { id: model.providerId, label: model.providerLabel, models: [model] });
-  }
-  return [...groups.values()];
-});
+const modelGroups = computed(() => groupNodeModels(modelChoices.value));
 const reasoningLevels = computed(() => selectedModelChoice.value?.reasoningLevels ?? []);
 const reasoningOptions = computed(() => [{ label: "默认", value: "" }, ...reasoningLevels.value.map(value => ({ label: reasoningLabels[value], value }))]);
 const reasoningColumns = computed(() => Math.min(4, reasoningOptions.value.length > 4 ? Math.ceil(reasoningOptions.value.length / 2) : reasoningOptions.value.length));
 const reasoningLabel = computed(() => reasoningOptions.value.find(item => item.value === reasoningEffort.value)?.label ?? "默认");
 
 watch(modelChoices, items => {
-  if (!selectedModel.value) selectedModel.value = items[0]?.value ?? "";
+  if (!selectedModel.value) selectedModel.value = pickOrderedModel(items)?.value ?? "";
 }, { immediate: true });
 watch([() => selectedModelChoice.value?.reasoningLevels, reasoningEffort], ([levels, effort]) => {
   if (levels && effort && !levels.includes(effort as ThinkingLevel)) reasoningEffort.value = "";

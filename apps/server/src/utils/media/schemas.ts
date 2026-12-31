@@ -22,9 +22,9 @@ const referenceMode = z.templateLiteral([z.enum(["image", "video", "audio"]), "R
 
 export const imageGenerationSchema = z.strictObject({
   ...sharedFields,
-  ratio: imageRatioSchema.or(z.literal("auto")).optional(),
+  ratio: imageRatioSchema.optional(),
   size: z.string().trim().min(1).max(64).optional(),
-}).refine(request => request.ratio !== "auto" || request.providerId === "doubao", { path: ["ratio"] });
+});
 export const videoGenerationSchema = z.strictObject({
   ...sharedFields,
   ratio: z.string().optional(),
@@ -51,6 +51,7 @@ export const audioGenerationSchema = z.strictObject({
   other: sharedFields.other,
   outputDirectory: sharedFields.outputDirectory,
   images: sharedFields.images,
+  videos: z.array(videoReference).max(64).optional(),
   audios: z.array(audioReference).max(64).optional(),
   voice: z.string().trim().min(1).max(256).optional(),
   speed: z.number().finite().positive().optional(),

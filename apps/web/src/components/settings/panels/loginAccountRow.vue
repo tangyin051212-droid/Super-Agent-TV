@@ -1,8 +1,15 @@
 <template>
   <article class="accountRow">
     <div class="identity">
-      <strong class="loginAccount" :title="unrecognized ? '平台尚未显示可识别的手机号或邮箱，登录或检查账号时将自动更新' : displayAccount">{{ displayAccount }}</strong>
-      <span v-if="subtitle" class="subtitle" :title="subtitle">{{ subtitle }}</span>
+      <div class="avatarWrap">
+        <img v-if="account.avatar" class="avatar" :src="account.avatar" alt="账号头像" />
+        <span v-else class="avatarFallback">{{ avatarInitial }}</span>
+      </div>
+      <div class="identityText">
+        <strong class="displayName" :title="displayName">{{ displayName }}</strong>
+        <span class="loginAccount" :title="unrecognized ? '平台尚未显示可识别的手机号或邮箱，登录或检查账号时将自动更新' : displayAccount">{{ displayAccount }}</span>
+        <span v-if="subtitle" class="subtitle" :title="subtitle">{{ subtitle }}</span>
+      </div>
     </div>
     <div class="accountInfo">
       <el-tag v-if="!account.enabled" size="small" type="info" effect="plain">已停用</el-tag>
@@ -30,7 +37,6 @@
             <slot name="more" />
             <el-dropdown-item :icon="IconEdit" @click="emit('edit', false)">编辑账号</el-dropdown-item>
             <el-dropdown-item :icon="IconCookie" @click="emit('edit', true)">更新 Cookie</el-dropdown-item>
-            <el-dropdown-item :icon="IconNetwork" @click="emit('proxy')">代理设置</el-dropdown-item>
             <el-dropdown-item divided :icon="IconTrash" :disabled="account.busy" @click="emit('remove', displayAccount)">删除账号</el-dropdown-item>
           </el-dropdown-menu>
         </template>
@@ -42,10 +48,10 @@
 <script setup lang="ts">
 import { computed } from "vue";
 import { maskedLogin } from "@/lib/loginAccount";
-import { IconCookie, IconEdit, IconNetwork, IconTrash } from "@tabler/icons-vue";
+import { IconCookie, IconEdit, IconTrash } from "@tabler/icons-vue";
 
 const props = defineProps<{
-  account: { id: string; platform?: string; loginAccount?: string; nickname?: string; label: string; enabled: boolean; busy: boolean; activeTasks: number; taskLimit: number };
+  account: { id: string; platform?: string; loginAccount?: string; nickname?: string; avatar?: string; label: string; enabled: boolean; busy: boolean; activeTasks: number; taskLimit: number };
   index: number;
   subtitle?: string;
   busyAction?: string;
@@ -57,7 +63,6 @@ const props = defineProps<{
 const emit = defineEmits<{
   toggle: [enabled: boolean];
   edit: [cookieMode: boolean];
-  proxy: [];
   remove: [displayAccount: string];
 }>();
 
@@ -74,6 +79,7 @@ const recognizedAccount = computed(() => {
   return maskedLogin(legacy ?? "");
 });
 const normalizedNickname = computed(() => props.account.nickname?.trim() || "");
+const displayName = computed(() => normalizedNickname.value || `${platformName.value} 账号`);
 const displayAccount = computed(() => {
   if (recognizedAccount.value) return recognizedAccount.value;
   if (normalizedNickname.value) return normalizedNickname.value;
@@ -81,6 +87,7 @@ const displayAccount = computed(() => {
   return `${platformName.value} · 未识别账号 ${number ?? `#${props.index + 1}`}`;
 });
 const unrecognized = computed(() => !recognizedAccount.value && !normalizedNickname.value);
+const avatarInitial = computed(() => Array.from(displayName.value.trim())[0]?.toUpperCase() || "A");
 
 function formatAmount(value?: number | null) {
   return typeof value === "number" && Number.isFinite(value) && value >= 0 ? value.toLocaleString("zh-CN") : null;
@@ -101,17 +108,53 @@ function formatAmount(value?: number | null) {
 
   .identity {
     display: grid;
+    grid-template-columns: auto minmax(0, 1fr);
     gap: 2px;
     min-width: 0;
 
-    .loginAccount, .subtitle {
+    .identityText {
+      display: flex;
+      min-width: 0;
+      flex-direction: column;
+      gap: 2px;
+    }
+
+    .displayName,
+    .loginAccount,
+    .subtitle {
       overflow: hidden;
       text-overflow: ellipsis;
       white-space: nowrap;
     }
-    .loginAccount {
+    .avatarWrap {
+      grid-row: 1 / span 3;
+      width: 36px;
+      height: 36px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      overflow: hidden;
+      border-radius: 50%;
+      background: var(--el-fill-color);
+    }
+    .avatar {
+      width: 100%;
+      height: 100%;
+      border-radius: 50%;
+      object-fit: cover;
+      background: var(--el-fill-color);
+    }
+    .avatarFallback {
+      color: var(--el-color-primary);
+      font-size: 16px;
+      font-weight: 600;
+    }
+    .displayName {
       color: var(--el-text-color-primary);
       font-weight: 600;
+    }
+    .loginAccount {
+      color: var(--el-text-color-secondary);
     }
     .subtitle {
       color: var(--el-text-color-secondary);

@@ -3,7 +3,7 @@
     <template #reference>
       <el-button class="settingsButton" text size="small" :disabled="disabled" :aria-expanded="settingsVisible" aria-label="视频生成设置">
         <span class="ratioShape" :style="ratioStyle(ratio)" aria-hidden="true" />
-        <span>{{ [ratio === 'auto' ? '自动比例' : ratio, resolution === 'auto' ? '自动分辨率' : resolution, duration && !retake ? `${duration}秒` : ''].filter(Boolean).join(' · ') }}</span>
+        <span>{{ [ratio, resolution, duration && !retake ? `${duration}秒` : ''].filter(Boolean).join(' · ') }}</span>
         <component :is="settingsVisible ? IconChevronDown : IconChevronUp" :size="14" aria-hidden="true" />
       </el-button>
     </template>
@@ -25,7 +25,7 @@
           <el-select v-if="resolutions.length > 1" v-model="resolution" :disabled="disabled" :teleported="false" aria-label="视频分辨率">
             <el-option v-for="item in resolutions" :key="item" :value="item" :label="item" />
           </el-select>
-          <div v-else class="fixedValue">{{ resolutions[0] === "auto" ? "平台自动" : resolutions[0] }}</div>
+          <div v-else class="fixedValue">{{ resolutions[0] }}</div>
         </div>
       </div>
       <div v-if="ratios.length > 1 && !retake" class="sectionLabel">视频比例</div>
@@ -33,7 +33,7 @@
         <el-button v-for="item in ratios" :key="item" class="ratioButton" :disabled="disabled" :aria-label="`比例 ${item}`" :aria-pressed="ratio === item" @click="ratio = item">
           <span class="ratioContent">
             <span class="ratioShape" :style="ratioStyle(item)" aria-hidden="true" />
-            <span>{{ item === "auto" ? "自动" : item }}</span>
+            <span>{{ item }}</span>
           </span>
         </el-button>
       </div>

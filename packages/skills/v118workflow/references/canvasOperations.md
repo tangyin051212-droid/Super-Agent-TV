@@ -73,6 +73,6 @@
 
 状态可能只属于本次打开节点后的会话。重载后 `idle` 不证明从未生成，历史输出存在也不证明本次任务成功；联合任务状态、开始/结束时间、输出路径、当前请求和选用记录判断。超时后先查状态，避免重复发起；失败保留先前采用版本，报告具体失败，不把旧图旧视频当新结果。
 
-外部 `superAgentTv` MCP 先调用 `getAppState({})` 定位页面和工作区。将本手册参数放入外层 `args`，`target` 固定真实连接、目录和画布。中断时按 `task.taskId` 或 `tasks[]` 核对本集原任务。经 `listAppOperations` 查参数，再用 `appOperation` 的 `getMediaTaskStatus` 获取进度。豆包/Dola 或 Muse 需要复查时，按对应画布、节点和类型查询 `listReviewableMediaTasks`，获准后调用 `reviewMediaTask` 并核对原任务结果。不要把回收作品当作节点已采用，也不要重发整集。
+外部 `superAgentTv` MCP 先调用 `getAppState({})` 定位页面和工作区。将本手册参数放入外层 `args`，`target` 固定真实连接、目录和画布。中断时按 `task.taskId` 或 `tasks[]` 核对本集原任务。经 `listAppOperations` 查参数，再用 `appOperation` 的 `getMediaTaskStatus` 获取进度。豆包/Dola 或 Muse 需要复查时，用原 `taskId` 调 `getMediaTaskStatus` 核对原任务结果。不要把回收作品当作节点已采用，也不要重发整集。
 
 只报告已核实层级：提示词就绪、生成中、生成成功待审、已采用、片段交付或成片交付。没有实际合成和成片文件时，不能声称已完成全片。

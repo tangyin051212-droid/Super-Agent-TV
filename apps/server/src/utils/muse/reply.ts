@@ -15,9 +15,11 @@ type Snapshot = Sources & {
   replyId?: string;
   path: string;
   matched: boolean;
+  weeklyVideo?: boolean;
   reason?: string;
-  status: "waiting" | "login" | "quota" | "busy" | "failed" | "sending" | "queued" | "generating" | "ready";
+  status: "waiting" | "login" | "quota" | "busy" | "failed" | "sending" | "queued" | "generating" | "ready" | "textOnly";
   percent?: number;
+  replyText?: string;
 };
 
 const selectors = String.raw`
@@ -67,7 +69,7 @@ const inspect = String.raw`
   if (!user) return empty('waiting', !path ? 'threadMissing' : 'userMissing');
   // 重载后临时消息 ID 可能改变。只比较该序号下的完整正文，去掉附件和发送状态。
   const body = user.cloneNode(true);
-  body.querySelectorAll(attachment + ', button, time, [role="status"], [data-testid*="delivery"], [data-testid*="message-status"], [aria-hidden="true"], span.sr-only').forEach(el => el.remove());
+  body.querySelectorAll(attachment + ', audio, video, button, time, [role="status"], [data-testid*="delivery"], [data-testid*="message-status"], [aria-hidden="true"], span.sr-only').forEach(el => el.remove());
   const sending = /(?:still sending|delivery not confirmed|sending|发送中|傳送中|尚未确认送达)[.…\s]*$/i;
   const texts = new Set([body.textContent, body.textContent.replace(sending, ''), ...[...body.querySelectorAll('p, [data-testid*="message-text"], [class*="whitespace-pre"]')].map(el => el.textContent)]);
   let matched = false;
@@ -90,19 +92,38 @@ const inspect = String.raw`
   const text = roots.map(el => el.innerText || '').join('\n').slice(-2000);
   const bar = roots.map(el => el.querySelector('[role="progressbar"][aria-valuenow]')).find(Boolean);
   const percent = Number(bar?.getAttribute('aria-valuenow') ?? [...text.matchAll(/(\d{1,3})\s*%/g)].at(-1)?.[1]);
-  const snapshot = { path, matched, replyId, reason: !path ? 'threadMissing' : !agents.length ? 'replyMissing' : !cards.length ? 'attachmentMissing' : 'bound', status: 'waiting', urls: [], downloads: 0, cards: 0 };
+  const prose = agents.map(el => {
+    const c = el.cloneNode(true);
+    c.querySelectorAll('button, [role="button"], ' + attachment).forEach(n => n.remove());
+    return c.innerText || c.textContent || '';
+  }).join(' ').replace(/\s+/g, ' ').trim();
+  const replyText = (prose || text.replace(/\s+/g, ' ')).slice(0, 600);
+  const snapshot = { path, matched, replyId, reason: !path ? 'threadMissing' : !agents.length ? 'replyMissing' : !cards.length ? 'attachmentMissing' : 'bound', status: 'waiting', urls: [], downloads: 0, cards: 0, replyText };
   if (Number.isFinite(percent) && percent >= 0 && percent <= 100) snapshot.percent = Math.round(percent);
   const composer = [...document.querySelectorAll('textarea, [contenteditable="true"]')].find(el => visible(el) && !el.closest(dialog + ', nav, aside'))
     ?.closest('form, [data-testid="hatch-composer"], [data-testid="hatch-composer-container"], [class*="composer-wrapper"]');
   const generating = !next && [...document.querySelectorAll('[data-testid="hatch-composer-stop-button"], button[aria-label]')].some(el =>
     visible(el) && !el.closest(dialog + ', nav, aside, ' + agentSelector) && (el.matches('[data-testid="hatch-composer-stop-button"]') ||
       (composer?.contains(el) && /^(stop(?: generating| generation| response)?|停止(?:生成|回答|回复|响应)?)$/i.test(el.getAttribute('aria-label').trim()))));
-  if (!agents.length && (!generating || sending.test(user.innerText))) snapshot.status = 'sending';
-  else if (/额度不足|积分不足|額度不足|積分不足|out of credits|usage limit|reached your limit|weekly limit|token limit|达到上限/i.test(text)) snapshot.status = 'quota';
+  // 周限额卡片可能出现在本轮两段回复之间。只看已匹配的助手消息，避免历史记录或提示词触发限额。
+  const weeklyVideo = kind === 'video' && agents.some(el => {
+    const body = el.cloneNode(true);
+    body.querySelectorAll('[class*="quoted"], [class*="reference"], [data-testid*="quote" i], [data-testid*="reference" i]').forEach(node => node.remove());
+    const message = (body.innerText || '').replace(/\s+/g, ' ').trim();
+    return /(?:已达(?:到)?|已達(?:到)?|超[过過]了?)\s*(?:了|你的|您的)?\s*(?:每|本)[周週]\s*(?:视频|視頻|影片)(?:生成|创建|建立)?(?:数量|數量|次数|次數)?上限|(?:每|本)[周週](?:视频|視頻|影片)(?:生成|创建|建立)?(?:数量|數量|次数|次數|额度|額度)?(?:已达|已達|已用尽|已用盡|已耗尽|已耗盡|用完)/.test(message)
+      || /(?:reached|hit|exceeded) (?:your |the |a )?weekly (?:video(?: generation| creation)? limit|limit (?:for|on|of) (?:generating |creating )?(?:\d+ )?videos?)|weekly video(?: generation| creation)? limit (?:has been )?reached/i.test(message);
+  });
+  if (weeklyVideo) { snapshot.status = 'quota'; snapshot.weeklyVideo = true; }
+  else if (!agents.length && (!generating || sending.test(user.innerText))) snapshot.status = 'sending';
+  else if (!cards.length && /额度不足|积分不足|額度不足|積分不足|out of credits|usage limit|reached your limit|weekly limit|token limit/i.test(text)) snapshot.status = 'quota';
   else if (!generating && !cards.length && /service unavailable|temporarily overloaded|too many requests|try again later|服务器繁忙|系统繁忙|服务暂时不可用/i.test(text)) snapshot.status = 'busy';
-  else if (!generating && !cards.length && /(?:无法|不能|未能|拒绝)(?:生成|创建|完成|满足)|生成失败|内容(?:违规|不符合|受限)|违反.{0,8}(?:规定|政策)|(?:can't|cannot|unable to) (?:generate|create)|generation failed|content policy|violat/i.test(text)) snapshot.status = 'failed';
+  else if (!generating && !cards.length && /(?:无法|不能|未能|没法|拒绝|不便)(?:直接|立即|马上|为你|帮您|帮你)?(?:生成|创建|制作|完成|满足)|生成失败|内容(?:违规|不符合|受限)|违反.{0,8}(?:规定|政策)|(?:can't|cannot|unable to) (?:directly |immediately )?(?:generate|create|produce)|generation failed|content policy|violat|没有收到.{0,30}(?:Image|参考图|图片)|规格.{0,12}冲突|didn't receive.{0,30}(?:image|reference)/i.test(prose || text)) snapshot.status = 'failed';
   else if (!cards.length && /\bqueued\b|in queue|排队中|正在排队/i.test(text)) snapshot.status = 'queued';
   else if (generating || roots.some(el => el.matches('[aria-busy="true"]')) || (bar && percent < 100)) snapshot.status = 'generating';
+  else if (agents.length && !cards.length && !bar) {
+    if (/正在(?:为您|为你)?(?:生成|制作|渲染)视频|正在排队生成|generating (?:your |the )?video|creating (?:your |the )?video|video generation in progress/i.test(prose)) snapshot.status = 'generating';
+    else snapshot.status = 'textOnly';
+  }
   else if (agents.length) snapshot.status = 'ready';
   if (snapshot.status !== 'ready' || !path) return { snapshot };
 
@@ -110,7 +131,7 @@ const inspect = String.raw`
   const isDownload = el => el.hasAttribute('download') || /\bdownload\b|下载|下載|保存原图|保存视频/i.test(label(el));
   const preview = /(?:^|[\W_])(?:thumb(?:nail)?|poster|preview|placeholder|avatar|ref_\d+)(?:[\W_]|$)|缩略图|预览图|参考图/i;
   const extension = kind === 'video' ? /\.(mp4|mov|webm)(?:[?#]|$)/i : /\.(png|jpe?g|webp|avif)(?:[?#]|$)/i;
-  const inputUrls = new Set([...user.querySelectorAll('img, video, source, a[href]')].flatMap(el => [el.src, el.currentSrc, el.href]).filter(Boolean));
+  const inputUrls = new Set([...user.querySelectorAll('img, video, audio, source, a[href]')].flatMap(el => [el.src, el.currentSrc, el.href]).filter(Boolean));
   const dialogs = () => [...document.querySelectorAll(dialog)].filter(el => visible(el) && !el.parentElement?.closest(dialog));
   const blocked = '[aria-busy="true"], [aria-disabled="true"], [disabled], [hidden], [aria-hidden="true"], [data-testid*="thumbnail" i], [data-testid*="poster" i]';
   const controls = [];

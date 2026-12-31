@@ -43,6 +43,7 @@ export function registerAppearance() {
     root.style.fontSize = `${(16 * fontScale) / 100}px`;
     root.style.setProperty("--ui-radius", `${radius}px`);
     root.style.setProperty("--el-color-primary", primaryColor);
+    root.style.setProperty("--nodeGenerationColor", dark ? "#cbd2dd" : primaryColor);
     const lightMixBase = warm ? warmThemeConfig.theme.surface : dark ? "#141414" : "#fff";
     const darkMixBase = warm ? warmThemeConfig.theme.ink : dark ? "#fff" : "#000";
     for (let level = 1; level <= 9; level++) {

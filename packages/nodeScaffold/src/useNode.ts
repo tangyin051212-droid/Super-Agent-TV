@@ -28,6 +28,7 @@ export function useNode<T extends NodeOutputs = NodeOutputs>(options: NodeOption
   const getNodeConfig = inject<((nodeType: string) => Record<string, unknown>) | undefined>("nodeConfig", undefined);
   const config = computed(() => readonly(getNodeConfig?.(node.type ?? "") ?? {}));
   const previewReady = useNodePreviewReady();
+  const ai = useNodeAi({ onModelsChanged: options.onModelsChanged });
   const { updateNodeInternals } = useVueFlow();
   const defaults = getCurrentInstance()?.type as Pick<NodeOptions, "handles" | "icon"> | undefined;
   const handles = ref<NodeHandle[]>(options.handles ?? structuredClone(defaults?.handles ?? []));
@@ -40,6 +41,7 @@ export function useNode<T extends NodeOutputs = NodeOutputs>(options: NodeOption
   const outputs = ref({ ...options.outputs, ...savedOutputs }) as Ref<T>;
   const nodeProps = computed(() => ({
     previewReady: previewReady.value,
+    streaming: ai.streaming.value,
     label: node.data.label ?? options.label,
     icon: options.icon ?? defaults?.icon,
     handles: handles.value,
@@ -58,7 +60,7 @@ export function useNode<T extends NodeOutputs = NodeOutputs>(options: NodeOption
     outputs,
     nodeEvent,
     nodeTools,
-    ai: useNodeAi({ onModelsChanged: options.onModelsChanged }),
+    ai,
     model: useNodeModel(),
     ffmpeg: useNodeFfmpeg(),
     asr: useNodeAsr(),

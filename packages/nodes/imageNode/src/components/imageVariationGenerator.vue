@@ -25,7 +25,7 @@ import { useNode, useVueFlow } from "@vue-flow/core";
 import { ElButton, ElOption, ElOptionGroup, ElPopover, ElSelect } from "element-plus";
 import { IconArrowUp } from "@tabler/icons-vue";
 import { getNodeModelKey, useNodeAi, useNodeModelSelection, useNodeToolsContext, type NodeMediaModel, type NodeMediaValue } from "@super-agent-tv/nodes-scaffold/runtime";
-import { groupNodeModels } from "@super-agent-tv/node-shared/groupNodeModels";
+import { groupNodeModels, pickDefaultModel } from "@super-agent-tv/node-shared/groupNodeModels";
 import { compatibleModels, type CompatibleModel } from "@super-agent-tv/node-shared/modelCompatibility";
 import modelLabel from "@super-agent-tv/node-shared/modelLabel";
 import modelSelect from "@super-agent-tv/node-shared/modelSelect";
@@ -57,7 +57,7 @@ const selectedModel = useNodeModelSelection(models, computed({ get: () => props.
 watch(visibleModels, list => {
   if (!list.length || !props.settings.model) return;
   if (list.some(item => getNodeModelKey(item) === props.settings.model)) return;
-  const fallback = list[0];
+  const fallback = pickDefaultModel(list);
   if (fallback) props.settings.model = getNodeModelKey(fallback);
 }, { flush: "sync" });
 const sizeOptions = computed(() => selectedModel.value?.imageSizes?.length ? selectedModel.value.imageSizes : ["2K"]);
@@ -112,13 +112,12 @@ async function generate() {
   const controller = generationController = new AbortController();
   generating.value = true;
   try {
-    const { nodeId, edgeId } = await createVariation({ ...props.settings, label: props.label, prompt: props.prompt }, controller.signal);
-    const createdNode = findNode(nodeId);
-    await getNodeTools().call({ nodeId, name: "node:getConfig", args: {} }, controller.signal);
-    if (!createdNode || findNode(nodeId) !== createdNode || !getEdges.value.some(edge => edge.id === edgeId && edge.source === id && edge.sourceHandle === "image" && edge.target === nodeId && edge.targetHandle === "in")) {
-      throw new Error("新节点或原图连接已变化，请在新节点中检查后生成");
+    const result = await createVariation({ ...props.settings, label: props.label, prompt: props.prompt }, controller.signal);
+    if (result.inPlace) {
+      if (result.done) await result.done;
+      emit("generated");
+      return;
     }
-    await getNodeTools().call({ nodeId, name: "node:generateImage", args: {} }, controller.signal);
     emit("generated");
   } catch (error) { if (!controller.signal.aborted && !disposed) showNodeError(error, `${props.label}失败`); }
   finally { generating.value = false; generationController = undefined; }

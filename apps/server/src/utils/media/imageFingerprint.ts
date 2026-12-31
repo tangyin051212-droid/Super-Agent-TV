@@ -12,6 +12,15 @@ async function samplePixels(data: Uint8Array, width: number, height: number) {
   }
 }
 
+// 仅用于提示透明背景未生效，不改变原件，也不把采样结果当作生成失败。
+export async function hasVisibleTransparency(data: Uint8Array) {
+  const pixels = await samplePixels(data, 64, 64);
+  for (let i = 3; i < pixels.length; i += 4) {
+    if (pixels[i]! < 255) return true;
+  }
+  return false;
+}
+
 export async function imageFingerprint(data: Uint8Array) {
   const pixels = await samplePixels(data, 9, 8);
   const sum = [0, 0, 0];

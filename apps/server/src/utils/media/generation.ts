@@ -10,9 +10,9 @@ import { getAccountProvider } from "@/utils/ai/provider";
 import { getMediaProvider, listMediaProviders, loadMediaProviderSource } from "@/utils/media/provider";
 import { safeFetch } from "@/utils/media/safeFetch";
 import { lockWorkspaceFiles, resolveWorkspacePath, writeWorkspaceFile } from "@/utils/workspace/files";
+import { createWorkspaceFfmpeg } from "@/utils/ffmpeg";
 import { beginGeneration, getProviderPrice } from "@/utils/media/billing";
 import { detectMimeType, readPriceReference } from "@/utils/media/priceReference";
-import { prepareWorkspaceFfmpeg } from "@/utils/ffmpeg";
 import { applyModelSelection } from "@/utils/media/modelSelection";
 import { modelGateway } from "@/utils/multiTenant/gateway";
 import { generateComfyMedia, listComfyMediaModels, mimeFromName } from "@/utils/comfy/generate";
@@ -34,12 +34,6 @@ type MediaGenerationTask = {
   onProgress?: (progress: ProviderProgress) => void;
   save: (patch: Partial<MediaGenerationCheckpoint>) => Promise<void>;
 };
-// 视频回执先绑定本轮消息，随后才由平台确认受理；恢复查询时沿用这一区别。
-export function resumeStage(checkpoint: MediaGenerationCheckpoint) {
-  const data = checkpoint.providerData;
-  return (data?.browserResult === "doubao" || data?.browserResult === "muse") && data.accepted !== true ? "submitting" : "generating";
-}
-
 const notSubmittedFailures = new WeakSet<object>();
 
 export function isMediaNotSubmitted(cause: unknown) {
@@ -69,17 +63,17 @@ function record(value: unknown): Record<string, unknown> {
   return value && typeof value === "object" && !Array.isArray(value) ? value as Record<string, unknown> : {};
 }
 
-function imageOptions(value: unknown, pattern: RegExp, allowAuto = false) {
-  return Array.isArray(value) ? [...new Set(value.filter((item): item is string => typeof item === "string" && item.length <= 64 && item === item.trim() && (pattern.test(item) || (allowAuto && item === "auto"))))] : undefined;
+function imageOptions(value: unknown, pattern: RegExp) {
+  return Array.isArray(value) ? [...new Set(value.filter((item): item is string => typeof item === "string" && item.length <= 64 && item === item.trim() && pattern.test(item)))] : undefined;
 }
 
 export async function listMediaModels(options?: { includeHidden?: boolean }): Promise<MediaModel[]> {
   const comfy = await listComfyMediaModels().catch(() => []);
   if (modelGateway.enabled()) return [...comfy, ...await modelGateway.catalog(["image", "video", "audio"])];
   const installedProviders = await listMediaProviders();
-  installedProviders.sort((left, right) => Number(right.id === "superAgentTv") - Number(left.id === "superAgentTv"));
+  installedProviders.sort((left, right) => Number(right.id === "toonflow") - Number(left.id === "toonflow"));
   // ACT: 模型能力以已安装源码为准，读取目录不请求在线预设；旧源码需更新后才能获得新增能力。
-  const all: MediaModel[] = [...comfy, ...installedProviders.filter(provider => provider.id !== "superAgentTv" || !!getAccountProvider()).flatMap(provider => provider.models.flatMap(model => {
+  const all: MediaModel[] = [...comfy, ...installedProviders.filter(provider => provider.id !== "toonflow" || !!getAccountProvider()).flatMap(provider => provider.models.flatMap(model => {
     if (model.type !== "image" && model.type !== "video" && model.type !== "audio") return [];
     return [{
       providerId: provider.id, providerLabel: provider.label, modelId: model.id, label: model.label, type: model.type,
@@ -92,7 +86,7 @@ export async function listMediaModels(options?: { includeHidden?: boolean }): Pr
       ...(model.type === "audio" ? { voices: model.voices } : {}),
       ...(model.type === "image" ? {
         imageSizes: imageOptions(model.imageSizes, /^[^\u0000-\u001f\u007f]+$/),
-        imageRatios: imageOptions(model.imageRatios, aspectRatioPattern, provider.id === "doubao"),
+        imageRatios: imageOptions(model.imageRatios, aspectRatioPattern),
       } : {}),
     } as MediaModel];
   }))];
@@ -189,6 +183,31 @@ async function assetBytes(asset: MediaAsset, mediaType: "image" | "video" | "aud
   return { bytes, mimeType };
 }
 
+async function constrainVideoDuration(directory: string, bytes: Uint8Array, duration: number, signal?: AbortSignal) {
+  const token = crypto.randomUUID().replaceAll("-", "");
+  const input = join(directory, `.gemini-video-trim-${token}.mp4`);
+  const output = join(directory, `.gemini-video-trim-${token}-out.mp4`);
+  try {
+    await writeWorkspaceFile(input, bytes, true);
+    const ffmpeg = await createWorkspaceFfmpeg(directory, signal);
+    await new Promise<void>((resolve, reject) => {
+      ffmpeg(input)
+        .setStartTime(0)
+        .duration(duration)
+        .videoCodec("libx264")
+        .audioCodec("aac")
+        .format("mp4")
+        .on("end", () => resolve())
+        .on("error", reject)
+        .save(output);
+    });
+    return new Uint8Array(await readFile(output, { signal }));
+  } finally {
+    await unlink(input).catch(() => {});
+    await unlink(output).catch(() => {});
+  }
+}
+
 function resumableAssets(assets: MediaAsset[], mediaType: "image" | "video" | "audio") {
   for (const asset of assets) {
     if (!asset || asset.mediaType !== mediaType || !["url", "base64", "binary"].includes(asset.type)) invalid("供应商返回的媒体类型不正确");
@@ -203,7 +222,7 @@ function resumableAssets(assets: MediaAsset[], mediaType: "image" | "video" | "a
 async function prepareRequest<T>(directory: string | undefined, mediaType: "image" | "video" | "audio", request: MediaGenerationRequest,
   read: (cwd: string, reference: MediaReference, type: string, signal?: AbortSignal) => Promise<T>, signal?: AbortSignal) {
   // ACT: 仅向已适配引用映射的内置供应商传递，其他第三方适配器仍接收原有公共参数。
-  const referenceOrder = mediaType === "video" && ["superAgentTv", "apiMart", "metaso", "compshare", "agnes", "muse", "doubao"].includes(request.providerId) ? request.referenceOrder : undefined;
+  const referenceOrder = mediaType === "video" && ["toonflow", "apiMart", "metaso", "compshare", "agnes", "muse", "doubao"].includes(request.providerId) ? request.referenceOrder : undefined;
   if (referenceOrder) {
     const media = { image: request.images, video: request.videos, audio: request.audios };
     for (const [index, reference] of referenceOrder.entries()) {
@@ -226,7 +245,7 @@ async function prepareRequest<T>(directory: string | undefined, mediaType: "imag
   };
   const images = await references(request.images, "image");
   if (mediaType === "audio") return {
-    type: "audio" as const, model: request.modelId, text: request.prompt, images, audios: await references(request.audios, "audio"), other: request.other,
+    type: "audio" as const, model: request.modelId, text: request.prompt, images, videos: await references(request.videos, "video"), audios: await references(request.audios, "audio"), other: request.other,
     voice: request.voice, speed: request.speed, volume: request.volume, pitch: request.pitch, language: request.language, format: request.format, sampleRate: request.sampleRate,
   };
   if (mediaType === "image") return { type: "image" as const, model: request.modelId, prompt: request.prompt, images, ratio: request.ratio, size: request.size, other: request.other };
@@ -378,11 +397,13 @@ async function executeMedia(
       // completed：继续走下方通用的取回流程。
     }
     const { provider } = await configuredProvider(request, mediaType, signal, directory, data => task!.save({ providerData: data }), true, modelRouteCipher, report);
-    if (!checkpoint?.providerData || !provider.resumeTask) invalid("该任务没有可恢复的供应商凭据，不能重新提交生成");
+    if (!checkpoint?.providerData || !provider.resumeTask) {
+      throw Object.assign(new Error("该任务没有可恢复的供应商凭据，将自动重新提交生成"), { code: "MEDIA_RESUME_UNAVAILABLE" });
+    }
     requireGenerationMode(task);
     finish();
     if (!modelRouteCipher) finish = beginGeneration(provider);
-    report({ stage: resumeStage(checkpoint), percent: 20, message: "正在恢复查询任务进度…" });
+    report({ stage: "generating", percent: 20, message: "正在恢复查询任务进度…" });
     // 恢复只使用已保存的凭据，不重新读取参考文件、预处理或提交生成。
     return provider.resumeTask(checkpoint.providerData);
   };
@@ -391,7 +412,10 @@ async function executeMedia(
   try {
     signal?.throwIfAborted();
     let assets: MediaAsset[] | undefined;
-    if (task?.resume) {
+    if (checkpoint?.assets?.length && !task?.resume) {
+      // 前次已拿到供应商成品地址、仅下载/保存中断：直接复用地址取回，不重复提交生成。
+      assets = checkpoint.assets;
+    } else if (task?.resume && (checkpoint?.assets?.length || checkpoint?.providerData || checkpoint?.assetCount !== undefined)) {
       assets = checkpoint?.assets ?? await resumeAssets();
     } else if (request.providerId === "comfyui") {
       signal?.throwIfAborted();
@@ -408,11 +432,9 @@ async function executeMedia(
       const generate = mediaType === "image" ? provider.generateImage : mediaType === "video" ? provider.generateVideo : provider.generateAudio;
       if (typeof generate !== "function") invalid(t`此供应商不支持${translateMessage({ image: "图片", video: "视频", audio: "音频" }[mediaType])}生成`);
       const rules = Array.isArray(provider.rules) ? provider.rules : [];
-      if (provider.id !== "superAgentTv" && rules.some(rule => rule.field === "apiKey")
+      if (provider.id !== "toonflow" && rules.some(rule => rule.field === "apiKey")
         && (typeof provider.config.apiKey !== "string" || !provider.config.apiKey.trim())
         && (typeof provider.config.backupApiKeys !== "string" || !provider.config.backupApiKeys.trim())) invalid("请先在媒体模型设置中配置供应商 API Key");
-      // 先确认本地能验收视频，避免平台生成后才发现缺少解码工具。
-      if (mediaType === "video" && (provider.id === "doubao" || provider.id === "muse")) await prepareWorkspaceFfmpeg(signal);
       const hasRefs = Boolean(
         upstreamRequest.images?.length
         || ("videos" in upstreamRequest && upstreamRequest.videos?.length)
@@ -431,7 +453,7 @@ async function executeMedia(
         : type === "image" ? await provider.generateImage!(parameters as ImageRequest) : await provider.generateVideo!(parameters as VideoRequest);
     }
     if (!Array.isArray(assets) || !assets.length) invalid("供应商未返回生成结果");
-    if (checkpoint?.assetCount !== undefined && checkpoint.assetCount !== assets.length) invalid("恢复任务的结果数量发生变化");
+    if (task?.resume && checkpoint?.assetCount !== undefined && checkpoint.assetCount !== assets.length) invalid("恢复任务的结果数量发生变化");
     // ACT: 只持久化下载地址；二进制直接落盘，避免把大媒体复制进任务 JSON。未落盘部分由 resumeTask 重新取回。
     await task?.save({ assetCount: assets.length, assets: resumableAssets(assets, mediaType) });
     let refreshed = false;
@@ -464,7 +486,15 @@ async function executeMedia(
         await task!.save({ assets: resumableAssets(assets, mediaType) });
         content = await assetBytes(assets[index]!, mediaType, signal, onRatio);
       }
-      const { bytes, mimeType } = content;
+      let { bytes, mimeType } = content;
+      // Gemini's webpage can return its native 10/20 second clip even when the
+      // prompt asked for a shorter duration.  Keep the requested node setting
+      // authoritative by trimming the downloaded MP4 before it reaches the
+      // canvas.  Other media types and providers keep their original bytes.
+      if (mediaType === "video" && request.providerId === "geminiWeb" && request.duration && request.duration > 0 && mimeType === "video/mp4") {
+        bytes = await constrainVideoDuration(directory, bytes, request.duration, signal);
+        mimeType = "video/mp4";
+      }
       signal?.throwIfAborted();
       report({ stage: "saving", percent: 99, exact: true, message: "正在保存到画布…" });
       const output = await resolveWorkspacePath(directory, outputDirectory, true);

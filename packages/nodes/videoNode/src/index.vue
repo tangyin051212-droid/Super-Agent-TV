@@ -3,7 +3,7 @@
     v-bind="nodeProps"
     :titleDetail="resolution"
     :processing="task"
-    :progress="taskProgress ?? (actions?.processing ? { stage: 'preparing', text: actions.processingText || '正在分离音频', indeterminate: true, elapsedSec: actions.processingElapsedSec || 0 } : null)"
+    :progress="taskProgress ?? (actions?.processing ? { stage: 'processing', text: actions.processingText || '正在分离音频', indeterminate: true, elapsedSec: actions.processingElapsedSec || 0 } : null)"
     :topVisible="node.selected && !task"
     topWidth="max-content"
     :downloadUrl="!exporting && outputFile ? previewUrl : ''"

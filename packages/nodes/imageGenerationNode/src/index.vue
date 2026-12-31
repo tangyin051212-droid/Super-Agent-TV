@@ -3,7 +3,6 @@
     v-bind="nodeProps"
     :titleDetail="resolution"
     :processing="running || uploading"
-    :taskActive="!!(creatingVariation || editor?.busy || lighting?.generating || multiAngle?.generating || gridSplit?.splitting || panorama?.busy || toolDialog?.busy)"
     :progress="running ? progress : null"
     v-model:bottomVisible="node.selected"
     :topVisible="node.selected"
@@ -53,13 +52,19 @@
         <input ref="fileInput" class="fileInput" type="file" accept="image/*" aria-label="选择图片" :disabled="uploading || generating || deleting" @change="uploadImage" />
       </div>
     </mediaNodePreview>
+    <div v-if="inlineGenerationError && !generating" class="nodeErrorOverlay nodrag nopan" role="alert" @pointerdown.stop @mousedown.stop>
+      <div class="nodeErrorOverlayBody">
+        <errorNotice :message="inlineGenerationError" source="node" />
+      </div>
+      <button type="button" class="nodeErrorDismiss" aria-label="关闭提示" @click.stop="dismissInlineError">×</button>
+    </div>
     <template v-if="editor?.mode !== 'mark'" #bottom>
       <div v-if="lightingVisible" ref="lightingTarget" />
       <div v-else-if="multiAngleVisible" ref="multiAngleTarget" />
       <el-card v-else class="promptCard" shadow="never" :bodyStyle="{ padding: '14px 16px 12px' }">
         <header class="composerHeader">
           <div><icon-sparkles :size="15" /><strong>{{ editor?.mode === 'inpaint' ? '局部重绘' : outputFile ? '编辑此图' : '生成图片' }}</strong></div>
-          <span>{{ editor?.mode === 'inpaint' ? '只替换涂抹区域，保留区域外像素' : outputFile ? '生成新版本 · 原图保留' : '生成后可继续编辑' }}</span>
+          <span>{{ editor?.mode === 'inpaint' ? '只替换涂抹区域，保留区域外像素' : outputFile ? '在当前节点生成新版本 · 原图保留在历史记录' : '生成后可继续编辑' }}</span>
         </header>
         <el-button v-if="inpaintGuideUrl && editor?.mode !== 'inpaint'" class="inpaintInfo" text :icon="IconBrush" @click="inpaintPreviewVisible = true">查看重绘标注</el-button>
         <imageEditComposer :disabled="generating || deleting || uploading || editor?.busy" />
@@ -99,23 +104,24 @@
           <imageGenerationSettings
             v-if="editor?.mode !== 'inpaint'"
             v-model:size="data.size"
-            v-model:ratio="data.ratio"
+            :ratio="data.ratio"
             v-model:other="data.other"
             :model="selectedModel"
             :sizes="sizeOptions"
             :ratios="ratioOptions"
             :disabled="generating || deleting || !selectedModel"
-            @update:size="sizeCustomized = true" />
+            @update:size="sizeCustomized = true"
+            @update:ratio="chooseRatio" />
           <el-button v-if="editor?.mode === 'inpaint'" class="confirmButton" type="primary" :icon="IconArrowUp" :loading="editor.busy" :disabled="deleting || uploading || !generationPrompt" @click="confirmInpaint().catch(error => showNodeError(error, '重绘节点创建失败'))">生成局部重绘</el-button>
           <div v-else class="generationActions">
             <mediaPrice v-if="priceInput" :quote="mediaQuote" />
             <el-button
               class="sendButton"
               :icon="running ? IconPlayerStop : IconArrowUp"
-              :disabled="costBlocked || toolDialog?.busy || cancelling || deleting || uploading || (!generating && (editor?.busy || (!pendingRecovery && (!generationPrompt || !selectedModel))))"
+              :disabled="costBlocked || toolDialog?.busy || cancelling || deleting || uploading || (!generating && (editor?.busy || (!generationPrompt || !selectedModel)))"
               :loading="creatingVariation"
-              :title="running ? '停止生成' : pendingRecovery ? '复查任务' : outputFile ? '生成编辑版本' : '生成图片'"
-              :aria-label="running ? '停止生成' : pendingRecovery ? '复查任务' : outputFile ? '生成编辑版本' : '生成图片'"
+              :title="running ? '停止生成' : outputFile ? '编辑此图' : '生成图片'"
+              :aria-label="running ? '停止生成' : outputFile ? '编辑此图' : '生成图片'"
               @click="running ? generationState.cancel().catch(error => showNodeError(error, '停止生成失败')) : submitGeneration().catch((error) => showNodeError(error, '图片生成失败'))" />
           </div>
         </div>
@@ -137,11 +143,11 @@
 
 <script setup lang="ts">
 import mediaNodePreview from "@super-agent-tv/node-shared/mediaNodePreview";
-import { computed, nextTick, onMounted, onScopeDispose, ref, shallowRef, watch } from "vue";
+import { computed, nextTick, onMounted, onScopeDispose, provide, ref, shallowRef, watch } from "vue";
 import { ElButton, ElCard, ElOption, ElOptionGroup, ElImageViewer, ElDropdown, ElDropdownItem, ElDropdownMenu, ElSwitch } from "element-plus";
 import { IconPhotoAi, IconSparkles, IconArrowUp, IconPlayerStop, IconTransfer, IconLayoutGrid, IconBrush, IconPencil, IconSun, IconCameraRotate, IconPanoramaHorizontal, IconUpload, IconFolder, IconDots } from "@tabler/icons-vue";
-import { findNodeModel, getNodeModelIdentity, getNodeModelKey, nodeSkeleton, nodeTools, useNode, useNodeModelMemory, useNodeModelSelection, useNodeToolsContext, z, type NodeMediaModel, type NodeImageRequest, type NodeHandle } from "@super-agent-tv/nodes-scaffold/runtime";
-import { groupNodeModels } from "@super-agent-tv/node-shared/groupNodeModels";
+import { findNodeModel, getNodeModelIdentity, getNodeModelKey, nodeSkeleton, nodeTools, useNode, useNodeModelMemory, useNodeModelSelection, useNodeToolsContext, z, type NodeMediaModel, type NodeImageRequest, type NodeImageResult, type NodeHandle } from "@super-agent-tv/nodes-scaffold/runtime";
+import { groupNodeModels, pickDefaultModel } from "@super-agent-tv/node-shared/groupNodeModels";
 import { compatibleModels, noCompatibleModelText, type ReferenceCounts } from "@super-agent-tv/node-shared/modelCompatibility";
 import { defaultImageSize, defaultMediaRatio, pickImageSize, pickRatio, readMediaAspect } from "@super-agent-tv/node-shared/smartMediaDefaults";
 import { getMediaMimeType } from "@super-agent-tv/node-shared/mediaTypes";
@@ -152,6 +158,7 @@ import { imageTools, runImageTool } from "@super-agent-tv/node-image/imageTools"
 import modelLabel from "@super-agent-tv/node-shared/modelLabel";
 import modelSelect from "@super-agent-tv/node-shared/modelSelect";
 import { showNodeError } from "@super-agent-tv/node-shared/showNodeError";
+import errorNotice from "@super-agent-tv/node-shared/errorNotice";
 import { useNodeGeneration } from "@super-agent-tv/node-shared/useNodeGeneration";
 import { useNodeReferences } from "@super-agent-tv/node-shared/useNodeReferences";
 import { getModelFormValues, useImageModelForm } from "@super-agent-tv/node-shared/useModelForm";
@@ -167,7 +174,7 @@ import imagePanorama from "@super-agent-tv/node-image/imagePanorama";
 import imageMultiAngle from "@super-agent-tv/node-image/imageMultiAngle";
 import imageGenerationSettings from "@super-agent-tv/node-shared/imageGenerationSettings";
 import imageEditComposer from "@super-agent-tv/node-image/imageEditComposer";
-import { useImageVariationNode } from "@super-agent-tv/node-image/useImageVariationNode";
+import { InPlaceImageRunnerKey, type ImageVariationInput } from "@super-agent-tv/node-image/useImageVariationNode";
 
 defineOptions({
   inheritAttrs: false,
@@ -203,8 +210,6 @@ const toolDialog = ref<InstanceType<typeof mediaToolDialog>>();
 const toolsDisabled = computed(() => !!(generating.value || deleting.value || uploading.value || editor.value?.busy || lighting.value?.generating || multiAngle.value?.generating || gridSplit.value?.splitting || panorama.value?.busy));
 const gridSplit = ref<InstanceType<typeof imageGridSplit>>();
 const editor = ref<InstanceType<typeof imageEditor>>();
-const getNodeTools = useNodeToolsContext();
-const createVariation = useImageVariationNode();
 const creatingVariation = ref(false);
 const generateInpaint = useImageInpaint((input, signal, recoveryData) => generationState.generate("image", input, signal, recoveryData));
 const paintToolbar = ref<HTMLElement>();
@@ -227,12 +232,24 @@ let modelsRequest: Promise<void> | undefined;
 const selectedModel = useNodeModelSelection(models, computed({ get: () => data.value.model, set: value => { data.value.model = value; } }));
 const modelMemory = useNodeModelMemory("image");
 const { sizeOptions, ratioOptions } = useImageModelForm(data, selectedModel);
+// ACT: 用户在面板里选过比例、或 Agent 用 setConfig 指定比例后视为明确意图，不再被参考图比例覆盖；起作用的参考图换成另一张时才恢复智能跟随。
+let ratioExplicit = false;
+function chooseRatio(ratio: string) {
+  ratioExplicit = true;
+  if (ratio !== data.value.ratio) data.value.ratio = ratio;
+}
 // 参考图存在时按参考图比例出图；没有参考图时固定 16:9，分辨率默认 1K。
 const referenceImage = computed(() => {
   const first = refList.value.find(item => item.dataType === "IMAGE" && item.value?.url);
   return first?.dataType === "IMAGE" ? first.value : undefined;
 });
 const referenceImageUrl = files.useFileUrl(referenceImage, () => {});
+// ACT: 预览 URL 会随节点取消选中、移出可视区而被释放并重新签发（nodeScaffold/src/workspaceFiles.ts 的 useFileUrl 依赖 previewReady），
+// 因此只能用参考图的真实文件路径判断「换了一张参考图」。若跟着 URL 重置，重新选中会把手动选定或 setConfig 指定的比例当成未选择，回退成参考图比例。
+const referenceFileKey = computed(() => referenceImage.value?.url ?? "");
+watch(referenceFileKey, (url, previous) => {
+  if (url !== previous) ratioExplicit = false;
+}, { flush: "post" });
 const referenceAspect = ref(0);
 let aspectRequest = 0;
 watch(referenceImageUrl, async url => {
@@ -248,7 +265,8 @@ watch(referenceImageUrl, async url => {
 
 watch([referenceAspect, sizeOptions, ratioOptions, selectedModel], ([aspect]) => {
   if (!selectedModel.value) return;
-  const ratio = pickRatio(aspect || undefined, ratioOptions.value, aspect ? undefined : data.value.ratio);
+  const explicitRatio = ratioExplicit && data.value.ratio && ratioOptions.value.includes(data.value.ratio);
+  const ratio = explicitRatio ? data.value.ratio : pickRatio(aspect || undefined, ratioOptions.value, aspect ? undefined : data.value.ratio);
   if (ratio !== data.value.ratio) data.value.ratio = ratio;
   if (!sizeCustomized || !data.value.size || (sizeOptions.value.length && !sizeOptions.value.includes(data.value.size))) {
     const size = pickImageSize(sizeOptions.value);
@@ -283,13 +301,13 @@ const modelGroups = computed(() => groupNodeModels(visibleModels.value));
 watch(visibleModels, list => {
   if (!data.value.model || !models.value.length) return;
   if (findNodeModel(list, data.value.model)) return;
-  const fallback = findNodeModel(list, modelMemory.get()) ?? list[0];
+  const fallback = pickDefaultModel(list, findNodeModel(list, modelMemory.get()));
   data.value.model = fallback ? getNodeModelKey(fallback) : "";
 }, { flush: "sync" });
 const generationPrompt = computed(() =>
   [
     (editor.value?.mode === "inpaint" ? data.value.inpaintPrompt : data.value.prompt).trim(),
-    ...refList.value.flatMap((item, index) => (item.dataType === "STRING" && item.value?.trim() ? [`参考 ${index + 1}：\n${item.value.trim()}`] : [])),
+    ...refList.value.flatMap((item, index) => (item.dataType === "STRING" && item.value?.trim() ? [`Reference ${index + 1} text:\n${item.value.trim()}`] : [])),
   ]
     .filter(Boolean)
     .join("\n\n")
@@ -335,8 +353,16 @@ const generationState = useNodeGeneration(outputs, () => generationController?.a
     return generateInpaint(recovery.input, recovery.inpaint, signal, results.filter(result => result.mediaType === "image"));
   },
 });
-const { generating, running, progress, costBlocked, pendingRecovery, cancelling } = generationState;
-watch(generating, value => { if (!value && !disposed && !deleting.value && !models.value.length) void loadModels().catch(error => showNodeError(error, "模型读取失败")); });
+const { generating, running, progress, costBlocked, cancelling, error: generationError } = generationState;
+const dismissedErrorAt = ref("");
+const inlineGenerationError = computed(() => (generationError.value && generationError.value !== dismissedErrorAt.value ? generationError.value : ""));
+function dismissInlineError() {
+  dismissedErrorAt.value = generationError.value;
+}
+watch(generating, value => {
+  if (value) dismissedErrorAt.value = "";
+  if (!value && !disposed && !deleting.value && !models.value.length) void loadModels().catch(error => showNodeError(error, "模型读取失败"));
+});
 const outputFile = computed(() => outputs.value.image?.dataType === "IMAGE" ? outputs.value.image.value : undefined);
 const inpaintGuideUrl = files.useFileUrl(
   () => data.value.inpaint?.guide ? { url: data.value.inpaint.guide, mimeType: "image/png" } : undefined,
@@ -348,20 +374,27 @@ const previewUrl = files.useFileUrl(
 );
 const imagePreviewUrl = computed(() => editor.value?.previewSrc || previewUrl.value);
 
+// ACT: 改名过渡期两套事件名并存（superAgentTv:* 和 toonflow:*），两边都监听；
+// 只留一套会让另一端派发的事件收不到，节点装完插件或改完供应商配置就不再刷新模型列表。
+const providerRefreshEvents = [
+  "superAgentTv:plugin-installed",
+  "toonflow:plugin-installed",
+  "superAgentTv:provider-config-changed",
+  "toonflow:provider-config-changed",
+];
+
 onMounted(() => {
-  window.addEventListener("superAgentTv:plugin-installed", refreshProviderModels);
-  window.addEventListener("superAgentTv:provider-config-changed", refreshProviderModels);
+  for (const eventName of providerRefreshEvents) window.addEventListener(eventName, refreshProviderModels);
   void loadModels().catch(error => { if (!disposed) showNodeError(error, "模型读取失败"); });
 });
 onScopeDispose(() => {
   disposed = true;
-  window.removeEventListener("superAgentTv:plugin-installed", refreshProviderModels);
-  window.removeEventListener("superAgentTv:provider-config-changed", refreshProviderModels);
+  for (const eventName of providerRefreshEvents) window.removeEventListener(eventName, refreshProviderModels);
   generationController?.abort();
 });
 
 async function refreshProviderModels(event?: Event) {
-  if (event?.type === "superAgentTv:plugin-installed" && (event as CustomEvent<{ type?: string }>).detail?.type !== "provider") return;
+  if (event?.type.endsWith(":plugin-installed") && (event as CustomEvent<{ type?: string }>).detail?.type !== "provider") return;
   try {
     await generation;
     if (!disposed && !deleting.value) await loadModels();
@@ -404,9 +437,9 @@ function loadModels() {
     // 不在通用图片节点的模型列表里出现，避免用户误选导致参数不匹配。
     const dedicated = /restore$|image-upscale$/i;
     models.value = items.filter((item) => item.type === "image" && !dedicated.test(item.modelId));
-    // ACT: 只给空配置选默认模型（优先上次手动选择的），保留暂时不可用的旧选择及其参数。
+    // ACT: 只给空配置选默认模型（设置里置顶过就取置顶项，没置顶才用上次手动选择的），保留暂时不可用的旧选择及其参数。
     if (!data.value.model) {
-      const choice = findNodeModel(visibleModels.value, modelMemory.get()) ?? modelGroups.value[0]?.models[0];
+      const choice = pickDefaultModel(visibleModels.value, findNodeModel(visibleModels.value, modelMemory.get()));
       data.value.model = choice ? getNodeModelKey(choice) : "";
     }
   }).finally(() => {
@@ -439,33 +472,124 @@ async function confirmInpaint() {
   if (inpaintEditor.busy || generating.value || deleting.value || uploading.value) return;
   if (!generationPrompt.value) throw new Error("请输入重绘提示词");
   if (refList.value.some(item => item.value === undefined)) throw new Error("引用节点暂无内容，请先补充引用内容");
-  let prompt = generationPrompt.value.replace(/\{\{ref (\d+)\}\}/g, "重绘参考 $1").replace(/^参考 (\d+)：/gm, "重绘参考 $1：");
+  let prompt = generationPrompt.value.replace(/\{\{ref (\d+)\}\}/g, "reference $1").replace(/^Reference (\d+) text:/gm, "Reference $1 text:");
   const images = refList.value.flatMap(item => item.dataType === "IMAGE" && item.value ? [{ path: item.value.url, mimeType: item.value.mimeType }] : []);
   const imageReferences = refList.value.flatMap((item, index) => item.dataType === "IMAGE" && item.value ? [index + 1] : []);
-  if (imageReferences.length) prompt += `\n重绘参考编号对应关系（前两张为原图和区域引导图）：${imageReferences.map((reference, index) => `重绘参考 ${reference} 对应第 ${index + 3} 张图`).join("；")}。`;
-  await inpaintEditor.createInpaint({ prompt, images, generate: true }, new AbortController().signal);
+  if (imageReferences.length) prompt += `\nReference numbering for inpainting (the first two attached images are the base image and the red mask guide): ${imageReferences.map((reference, index) => `reference ${reference} is attached image ${index + 3}`).join("; ")}.`;
+  inpaintEditor.createInpaint({ prompt, images, generate: true }, new AbortController().signal).catch(error => showNodeError(error, "局部重绘未完成"));
 }
 
-async function submitGeneration() {
-  if (pendingRecovery.value || !outputFile.value || data.value.inpaint || creatingVariation.value) return startGeneration();
+async function runInPlaceImageVariation(task: ImageVariationInput, onSuccess?: () => void): Promise<{ done: Promise<void> }> {
+  if (generating.value || deleting.value || uploading.value) throw new Error("当前节点正在生成图片，请稍候再试");
+  if (!models.value.length) await loadModels().catch(() => {});
+  const currentImage = outputFile.value;
+  if (!currentImage) throw new Error("当前节点暂无原图可供编辑");
+
+  const referenceImageItems = refList.value.flatMap(item =>
+    item.dataType === "IMAGE" && item.value && typeof item.value === "object" && "url" in item.value && item.value.url !== currentImage.url
+      ? [{ path: item.value.url, mimeType: item.value.mimeType }]
+      : [],
+  );
+  const textNotesList = refList.value.flatMap(item =>
+    item.dataType === "STRING" && typeof item.value === "string" && item.value.trim() ? [item.value.trim()] : [],
+  );
+
+  let prompt = task.prompt.trim();
+  let images: { path: string; mimeType: string }[];
+
+  if (task.inpaint) {
+    images = task.inpaint.images?.length ? task.inpaint.images : referenceImageItems;
+  } else {
+    // 当前原图放第 1 张（reference image 1），其余参考按顺序排后，保证光线/视角/全景里的 {{ref 1}} 指向原图
+    images = [{ path: currentImage.url, mimeType: currentImage.mimeType }, ...referenceImageItems];
+    const isToolPrompt = /reference image \{\{\s*ref\s*1\s*\}\}/i.test(prompt);
+    if (isToolPrompt) {
+      prompt = prompt.replace(/\{\{\s*ref\s*(\d+)\s*\}\}/gi, "reference image $1");
+    } else {
+      // 底部「编辑此图」：用户的 {{ref k}} 对应 refList[k-1]；若它是图片，换算到 images 中的序号
+      const refPosMap = new Map<number, number>();
+      let imgSlot = 1; // images[0] 是原图 = reference image 1
+      refList.value.forEach((item, idx) => {
+        if (item.dataType === "IMAGE" && item.value && typeof item.value === "object" && "url" in item.value) {
+          imgSlot += 1;
+          refPosMap.set(idx + 1, imgSlot);
+        }
+      });
+      prompt = prompt.replace(/\{\{\s*ref\s*(\d+)\s*\}\}/gi, (_m, raw: string) => {
+        const pos = refPosMap.get(Number(raw));
+        return pos ? `reference image ${pos}` : `reference ${raw}`;
+      }).replace(/参考图\s*(\d+)/g, "reference image $1").replace(/参考\s*(\d+)/g, "reference $1");
+    }
+    const textNotes = textNotesList.map((txt, idx) => `Reference text ${idx + 1}:\n${txt}`);
+    prompt = [prompt, `Base image to edit is reference image 1.`, ...textNotes].filter(Boolean).join("\n\n");
+  }
+
+  // 选择兼容当前图片数量与参考模式的模型
+  const imageCount = task.inpaint ? 2 + images.length : images.length;
+  const compatible = compatibleModels(models.value, { image: imageCount, video: 0, audio: 0 }, "image");
+  const choice =
+    (task.model ? (findNodeModel(compatible, task.model) ?? findNodeModel(models.value, task.model)) : undefined)
+    ?? (selectedModel.value && compatible.some(m => getNodeModelKey(m) === getNodeModelKey(selectedModel.value!)) ? selectedModel.value : undefined)
+    ?? pickDefaultModel(compatible.length ? compatible : models.value);
+  if (!choice) throw new Error("请选择支持图像编辑的图片模型");
+
+  const size = task.size || data.value.size || "2K";
+  const ratio = task.ratio || data.value.ratio || "16:9";
+  const baseInput: Omit<NodeImageRequest, "directory"> = {
+    ...getNodeModelIdentity(choice),
+    prompt,
+    size,
+    ratio,
+    other: task.other ? { ...task.other } : Object.keys(data.value.other).length ? { ...data.value.other } : undefined,
+    outputDirectory: files.nodeMediaOutputDirectory(id, "image"),
+    // generateInpaint -> buildInpaintRequest 会自行合并 inpaint.images；非重绘时直接传 images。
+    images: task.inpaint ? [] : images,
+  };
+
   const controller = new AbortController();
   generationController = controller;
   creatingVariation.value = true;
-  try {
-    const result = await createVariation({
-      label: "编辑图片", prompt: data.value.prompt,
-      model: data.value.model, size: data.value.size, ratio: data.value.ratio,
-      references: refList.value.map(item => ({ source: item.source, sourceHandle: item.sourceHandle, dataType: item.dataType })),
-    }, controller.signal);
-    await getNodeTools().call({ nodeId: result.nodeId, name: "node:getConfig", args: {} }, controller.signal);
-    await getNodeTools().call({ nodeId: result.nodeId, name: "node:generateImage", args: {} }, controller.signal);
-    data.value.prompt = "";
-    data.value.promptModel = [];
-    return { status: "generating", nodeId: result.nodeId };
-  } finally {
+  const taskPromise = generationState.run(async directory => {
+    let results: NodeImageResult[];
+    if (task.inpaint) {
+      results = await generateInpaint({ ...JSON.parse(JSON.stringify(baseInput)), directory }, task.inpaint, controller.signal);
+    } else {
+      results = await generationState.generate("image", { ...JSON.parse(JSON.stringify(baseInput)), directory }, controller.signal);
+    }
+    controller.signal.throwIfAborted();
+    const result = results?.[0];
+    if (!result) throw new Error("供应商未返回图片");
+    outputs.value.image = { dataType: "IMAGE", value: { url: result.path, mimeType: result.mimeType } };
+    onSuccess?.();
+  }).catch(error => {
+    if (!controller.signal.aborted) showNodeError(error, `${task.label || "图片生成"}未完成`);
+    throw error;
+  }).finally(() => {
     if (generationController === controller) generationController = undefined;
     creatingVariation.value = false;
-  }
+  });
+
+  generation = taskPromise.then(() => undefined, () => undefined);
+  return { done: taskPromise };
+}
+
+const provideSymbol = provide as unknown as (key: symbol, value: unknown) => void;
+provideSymbol(InPlaceImageRunnerKey, async (task: ImageVariationInput) => runInPlaceImageVariation(task));
+
+async function submitGeneration() {
+  if (!outputFile.value || data.value.inpaint) return startGeneration();
+  if (!generationPrompt.value) throw new Error("请输入编辑提示词");
+  const { done } = await runInPlaceImageVariation({
+    label: "编辑图片",
+    prompt: data.value.prompt,
+    model: data.value.model,
+    size: data.value.size,
+    ratio: data.value.ratio,
+  }, () => {
+    data.value.prompt = "";
+    data.value.promptModel = [];
+  });
+  return { status: "generating", done };
 }
 
 async function startGeneration() {
@@ -478,11 +602,8 @@ async function startGeneration() {
   if (lightingVisible.value) throw new Error("请先退出打光，再启动图片生成");
   if (multiAngleVisible.value) throw new Error("请先退出多角度，再启动图片生成");
   if (editor.value?.busy || editor.value?.mode === "mark") throw new Error("请先完成图片标记");
-  if (editor.value?.mode === "inpaint") throw new Error("请先确认局部重绘，再到子节点生成");
-  if (pendingRecovery.value) {
-    generation = generationState.resume().catch(error => showNodeError(error, "图片任务复查失败"));
-    return { status: "generating" };
-  }
+  if (editor.value?.mode === "inpaint") throw new Error("请先点击「生成局部重绘」或退出局部重绘");
+
   const input = generationInput.value;
   if (!generationPrompt.value) throw new Error("请输入生成提示词");
   const references = refList.value.filter(item => !data.value.inpaint || item.dataType !== "IMAGE" || item.value?.url !== data.value.inpaint.source);
@@ -491,18 +612,20 @@ async function startGeneration() {
   const controller = new AbortController();
   const inpaintData: ImageInpaint | undefined = data.value.inpaint && JSON.parse(JSON.stringify(data.value.inpaint));
   generationController = controller;
-  // ACT: 工具立即返回；任务身份先保存，卸载只停止等待，重新打开后复查。
   generation = generationState.run(async directory => {
     const [result] = inpaintData
       ? await generateInpaint({ ...JSON.parse(JSON.stringify(input)), directory }, inpaintData, controller.signal)
-      : await generationState.generate("image", { ...input, directory }, controller.signal);
+      : await generationState.generate("image", { ...input, directory, outputDirectory: files.nodeMediaOutputDirectory(id, "image") }, controller.signal);
     controller.signal.throwIfAborted();
     if (!result) throw new Error("供应商未返回图片");
     outputs.value.image = { dataType: "IMAGE", value: { url: result.path, mimeType: result.mimeType } };
+    if (data.value.inpaint) data.value.inpaint = undefined;
   })
-    .catch((error) => showNodeError(error, "图片生成失败"))
+    .catch((error) => {
+      if (!controller.signal.aborted) showNodeError(error, "图片生成未完成");
+    })
     .finally(() => {
-      generationController = undefined;
+      if (generationController === controller) generationController = undefined;
     });
   return { status: "generating" };
 }
@@ -659,7 +782,10 @@ nodeTools.register({
     }
     data.value.model = getNodeModelKey(choice);
     if (args.size !== undefined) data.value.size = args.size;
-    if (args.ratio !== undefined) data.value.ratio = args.ratio;
+    if (args.ratio !== undefined) {
+      ratioExplicit = true;
+      data.value.ratio = args.ratio;
+    }
     if (args.mjStyle !== undefined) data.value.mjStyle = args.mjStyle;
     data.value.other = other;
     return getConfig();
@@ -690,6 +816,41 @@ nodeTools.register({
 </script>
 
 <style scoped lang="scss">
+.nodeErrorOverlay {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  position: absolute;
+  left: 14px;
+  right: 14px;
+  bottom: 22px;
+  z-index: 8;
+  max-height: 42%;
+  overflow: auto;
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: var(--el-bg-color-overlay);
+  border: 1px solid var(--el-color-danger-light-5);
+  box-shadow: 0 6px 20px rgb(0 0 0 / 16%);
+  font-size: 12px;
+  line-height: 1.55;
+  color: var(--el-text-color-primary);
+  user-select: text;
+}
+
+.nodeErrorOverlayBody { flex: 1; min-width: 0; }
+.nodeErrorDismiss {
+  flex-shrink: 0;
+  border: 0;
+  background: transparent;
+  color: var(--el-text-color-secondary);
+  font-size: 16px;
+  line-height: 1;
+  cursor: pointer;
+  padding: 0 2px;
+}
+.nodeErrorDismiss:hover { color: var(--el-text-color-primary); }
+
 .panoramaButton {
   &[aria-expanded="true"] .menuChevron { transform: rotate(180deg); }
 }

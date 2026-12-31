@@ -53,29 +53,31 @@ type Context = {
         videos?: MediaInput[];
         audios?: MediaInput[];
       }): Promise<MediaAsset[]>;
+      resumeTask?(data: Record<string, unknown>): Promise<MediaAsset[]>;
     };
   };
 };
 
-function mapMusePrompt(prompt: string, referenceOrder: ReferenceOrderItem[] | undefined): string {
-  if (!referenceOrder?.length) return prompt;
+function mapMusePrompt(prompt: string, { referenceOrder, firstFrame, lastFrame }: VideoRequest): string {
+  if (!referenceOrder?.length) return prompt.replace(/\{\{\s*ref\s*(\d+)\s*\}\}/gi, "reference $1");
+  const frameCount = Number(!!firstFrame) + Number(!!lastFrame);
   return prompt.replace(/\{\{ref (\d+)\}\}/g, (match, rawIndex: string) => {
     const target = referenceOrder[Number(rawIndex) - 1];
     if (!target) return match;
-    if (target.type === "image") return `[图${target.index + 1}]`;
-    if (target.type === "video") return `[视频${target.index + 1}]`;
-    if (target.type === "audio") return `[音频${target.index + 1}]`;
-    if (target.type === "firstFrame") return "[图1]";
-    if (target.type === "lastFrame") return "[图2]";
+    if (target.type === "image") return `[Image ${frameCount + target.index + 1}]`;
+    if (target.type === "video") return `[Video ${target.index + 1}]`;
+    if (target.type === "audio") return `[Audio ${target.index + 1}]`;
+    if (target.type === "firstFrame") return "[Image 1]";
+    if (target.type === "lastFrame") return firstFrame ? "[Image 2]" : "[Image 1]";
     return match;
   });
 }
 
 export default {
   id: "muse",
-  label: "Muse (内置)",
-  version: "3.0.0",
-  readme: "内置 Muse (`muse.ai`) 生图与生视频引擎，不依赖外部 `muse2api` 服务。\n\n- **账号管理**：请打开左上角 **「设置 → Muse 账号」** 直接通过内置浏览器一键登录或导入 Cookie，支持多账号轮换、单账号代理、词元额度查询。\n- **支持能力**：生图（`muse-image`，最多 10 张参考图）与生视频（`muse-video`，支持文生视频、图生视频、首尾帧及最多 10 张图片参考；不支持视频或音频参考）。",
+  label: "Muse",
+  version: "3.2.2",
+  readme: "内置 Muse (`muse.ai`) 生图与生视频引擎，不依赖外部 `muse2api` 服务。\n\n- **账号管理**：请打开左上角 **「设置 → Muse 账号」** 直接通过内置浏览器一键登录或导入 Cookie，支持多账号轮换、单账号代理、词元额度查询。\n- **Muse Image**（`muse-image`）：最多 10 张参考图。\n- **Muse Video 2**（`muse-video`）：支持文生视频、图生视频、首尾帧和混合参考。时长 4–30 秒（整秒，默认 10 秒），720p、24 fps、MP4（H.264 + AAC），支持 16:9、9:16、1:1、4:3、3:4、21:9。\n- **视频生成参考**：最多 20 张图片、5 段音频（合计不超过 128 MiB，人声建议每段 10–12 秒）、5 段视频（每段至少 4 秒，合计不超过 30 秒）。参考视频须为 MP4 或 MOV、24 fps、无旋转元数据，尺寸与目标输出一致。",
   rules: [],
   models: [
     {
@@ -88,20 +90,21 @@ export default {
     },
     {
       id: "muse-video",
-      label: "Muse Video",
+      label: "Muse Video 2",
       type: "video",
       mode: [
         "text",
         "singleImage",
         "endFrameOptional",
-        ["imageReference:10"],
+        ["imageReference:20", "videoReference:5", "audioReference:5"],
       ],
       audio: true,
+      defaultDuration: 10,
       durationResolutionMap: [
         {
-          duration: [5, 6, 8, 10],
-          resolution: ["720p", "1080p"],
-          ratio: ["16:9", "9:16", "1:1", "4:3", "3:4"],
+          duration: [4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30],
+          resolution: ["720p"],
+          ratio: ["16:9", "9:16", "1:1", "4:3", "3:4", "21:9"],
         },
       ],
     },
@@ -110,7 +113,7 @@ export default {
   async generateImage(this: Context, request: ImageRequest): Promise<MediaAsset[]> {
     this.signal?.throwIfAborted();
     if (!this.tool.muse) throw new Error("当前运行环境不支持内置 Muse 引擎");
-    const prompt = request.prompt?.trim();
+    const prompt = request.prompt?.trim().replace(/\{\{\s*ref\s*(\d+)\s*\}\}/gi, "reference image $1");
     if (!prompt) throw new Error("请输入图片生成提示词");
     const images = request.images ?? [];
     if (images.length > 10) throw new Error("Muse 参考图最多支持 10 张");
@@ -125,35 +128,40 @@ export default {
     if (!rawPrompt) throw new Error("请输入视频生成提示词");
 
     const images: MediaInput[] = [];
-    let extra = "";
-    if (request.firstFrame || request.lastFrame) {
-      if (request.firstFrame) images.push(request.firstFrame);
-      if (request.lastFrame) images.push(request.lastFrame);
-      if (request.firstFrame && request.lastFrame) {
-        extra = "以第 1 张参考图作为首帧画面，第 2 张参考图作为尾帧目标画面平滑过渡";
-      } else if (request.lastFrame) {
-        extra = "以参考图作为视频尾帧目标画面";
-      }
-    } else if (request.images?.length) {
-      images.push(...request.images);
-    }
+    if (request.firstFrame) images.push(request.firstFrame);
+    if (request.lastFrame) images.push(request.lastFrame);
+    images.push(...(request.images ?? []));
     const videos = request.videos ?? [];
     const audios = request.audios ?? [];
-    // Muse 引擎按图片参考提交；不把视频/音频参考悄悄映射成文字，避免用户误以为模型支持这些输入。
-    if (videos.length || audios.length) throw new Error("Muse Video 不支持视频或音频参考，请改用支持相应参考的视频模型");
-    const totalRefs = images.length;
-    if (totalRefs > 10) throw new Error(`Muse 参考素材总数最多支持 10 个（当前 ${totalRefs} 个）`);
+    if (images.length > 20) throw new Error("Muse Video 参考图最多支持 20 张（含首尾帧）");
+    if (videos.length > 5) throw new Error("Muse Video 参考视频最多支持 5 段");
+    if (audios.length > 5) throw new Error("Muse Video 参考音频最多支持 5 段");
+    const duration = request.duration ?? 10;
+    const aspectRatio = request.ratio?.trim() || "16:9";
+    const resolution = request.resolution?.trim().toLowerCase() || "720p";
+    if (!Number.isInteger(duration) || duration < 4 || duration > 30) throw new Error("Muse Video 时长须为 4–30 秒的整数");
+    if (resolution !== "720p") throw new Error("Muse Video 仅支持 720p");
+    if (!["16:9", "9:16", "1:1", "4:3", "3:4", "21:9"].includes(aspectRatio)) throw new Error("Muse Video 不支持该画幅比例");
 
-    const prompt = mapMusePrompt(rawPrompt, request.referenceOrder);
+    let extra = "";
+    if (request.firstFrame && request.lastFrame) extra = "Use reference image 1 ([Image 1]) as the first frame and reference image 2 ([Image 2]) as the target last frame, transitioning smoothly.";
+    else if (request.firstFrame) extra = "Use reference image 1 ([Image 1]) as the first frame of the video.";
+    else if (request.lastFrame) extra = "Use reference image 1 ([Image 1]) as the target last frame of the video.";
     return this.tool.muse.generateVideo({
-      prompt,
-      duration: Math.round(request.duration ?? 6),
-      aspectRatio: request.ratio?.trim() || undefined,
-      resolution: request.resolution?.trim() || undefined,
+      prompt: mapMusePrompt(rawPrompt, request),
+      duration,
+      aspectRatio,
+      resolution,
       extra: extra || undefined,
       images,
       videos,
       audios,
     });
+  },
+
+  async resumeTask(this: Context, data: Record<string, unknown>): Promise<MediaAsset[]> {
+    this.signal?.throwIfAborted();
+    if (!this.tool.muse?.resumeTask) throw new Error("当前运行环境不支持 Muse 原任务续取，将自动重新提交");
+    return this.tool.muse.resumeTask(data);
   },
 };

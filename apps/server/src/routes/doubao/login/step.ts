@@ -7,6 +7,7 @@ import { success } from "@/lib/responseFormat";
 export default Router().post(
   "/",
   validateFields({
+    platform: z.enum(["doubao", "dola"]).optional(),
     values: z.record(z.string(), z.string().max(1000)).optional(),
     checks: z.record(z.string(), z.boolean()).optional(),
     clickActionId: z.string().max(80).optional(),

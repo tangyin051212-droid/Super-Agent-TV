@@ -2,7 +2,7 @@
   <main class="workspacePage" :class="{ sideToolbar: activePanel === 'canvas' && canvasLayout.side }"
     :data-canvas-layout="activePanel === 'canvas' ? generalSettings.canvasLayoutMode : undefined"
     :data-agent-position="activePanel === 'canvas' ? canvasLayout.agent : undefined"
-    :inert="workspaceStore.projectLoadingVisible" :style="{ '--agentWidth': `${agentVisible ? agentWidth : 0}px` }">
+    :inert="workspaceStore.projectLoadingVisible" :style="{ '--agentWidth': `${agentVisible && !agentAnimating ? agentWidth : 0}px` }">
     <canvasPanel
       :key="workspaceStore.project?.directory"
       v-model:selectedTool="selectedTool"
@@ -56,9 +56,11 @@
               @search="canvasPanelRef?.openNodeSearch()" />
           </div>
         </el-card>
-        <el-tooltip v-if="!agentVisible" content="KuKu" :placement="activePanel === 'canvas' && canvasLayout.agent === 'topRight' ? 'bottom' : 'top'" :showArrow="false" :hideAfter="0">
+        <el-tooltip v-if="!agentVisible || agentAnimating" :disabled="agentAnimating" content="KuKu" :placement="activePanel === 'canvas' && canvasLayout.agent === 'topRight' ? 'bottom' : 'top'" :showArrow="false" :hideAfter="0">
           <el-button
+            ref="agentButton"
             class="agentButton"
+            :inert="agentVisible"
             :class="{ standalone: activePanel !== 'canvas' }"
             :aria-expanded="agentVisible"
             aria-label="KuKu"
@@ -70,7 +72,7 @@
         </el-tooltip>
       </div>
     </div>
-    <floatingAgent v-model="agentVisible" :inert="workspaceStore.projectLoadingVisible" @resize="agentWidth = $event" />
+    <floatingAgent ref="agentPanel" v-model="agentVisible" :animating="agentAnimating" :inert="workspaceStore.projectLoadingVisible || !agentVisible" @resize="agentWidth = $event" />
     <settings ref="settingsDialog" v-model="settingsVisible" />
     <modelInstallDialog ref="modelInstaller" />
   </main>
@@ -82,7 +84,7 @@ import { computed, defineAsyncComponent, nextTick, onMounted, onScopeDispose, pr
 import { onBeforeRouteLeave } from "vue-router";
 import axios from "axios";
 import { IconVector, IconFileText } from "@tabler/icons-vue";
-import { ElMessage, ElMessageBox } from "element-plus";
+import { ElMessage, ElMessageBox, type ButtonInstance } from "element-plus";
 import settings from "@/components/settings/index.vue";
 import modelInstallDialog from "@/components/settings/panels/pluginMarket/modelInstallDialog.vue";
 import { generalSettings } from "@/stores/settings";
@@ -97,6 +99,7 @@ import type { DocumentNodeOptions } from "./panels/canvas/canvasFiles";
 import workspaceMenu from "./components/workspaceMenu.vue";
 import canvasToolButtons, { type CanvasPointerTool } from "./components/canvasToolButtons.vue";
 import floatingAgent from "./components/floatingAgent.vue";
+import { createAgentMotion } from "./components/agentMotion";
 
 const documentPanel = defineAsyncComponent(() => import("./panels/document/index.vue"));
 
@@ -121,6 +124,48 @@ const panelOptions = [
 ];
 const agentVisible = ref(true);
 const agentWidth = ref(0);
+const agentButton = ref<ButtonInstance>();
+const agentPanel = ref<InstanceType<typeof floatingAgent>>();
+const agentAnimating = ref(false);
+const reducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)");
+let agentAnimations: Animation[] = [];
+
+function finishAgentMotion() {
+  for (const animation of agentAnimations) {
+    animation.onfinish = null;
+    animation.cancel();
+  }
+  agentAnimations = [];
+  agentAnimating.value = false;
+}
+
+watch(agentVisible, async open => {
+  const keyboard = open ? agentButton.value?.ref?.matches(":focus-visible") : agentPanel.value?.panel?.querySelector(":focus-visible");
+  // 开合期间保留两端，按收起后的全宽布局测量头像；关闭仍立即停用对话输入。
+  agentAnimating.value = !reducedMotion.matches && !!Element.prototype.animate;
+  await nextTick();
+  const button = agentButton.value?.ref;
+  const panel = agentPanel.value?.panel;
+  if (keyboard) (open ? panel : button)?.focus({ preventScroll: true });
+  if (!agentAnimating.value || !button || !panel) return finishAgentMotion();
+  if (agentAnimations.length) {
+    for (const animation of agentAnimations) animation.reverse();
+    return;
+  }
+  agentAnimations = createAgentMotion(panel, button, open);
+  const [motion] = agentAnimations;
+  if (!motion) return finishAgentMotion();
+  motion.onfinish = finishAgentMotion;
+});
+watch([activePanel, canvasLayout, () => workspaceStore.projectLoadingVisible], finishAgentMotion);
+window.addEventListener("resize", finishAgentMotion);
+reducedMotion.addEventListener("change", finishAgentMotion);
+onScopeDispose(() => {
+  finishAgentMotion();
+  window.removeEventListener("resize", finishAgentMotion);
+  reducedMotion.removeEventListener("change", finishAgentMotion);
+});
+
 const settingsVisible = ref(false);
 const settingsDialog = ref<InstanceType<typeof settings>>();
 const modelInstaller = ref<InstanceType<typeof modelInstallDialog>>();

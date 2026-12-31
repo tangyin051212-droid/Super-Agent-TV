@@ -82,15 +82,16 @@ async function selectAction(command: string) {
   if (!props.source) return;
   creating.value = true;
   try {
-    await createVariation({
+    const result = await createVariation({
       label: mode.value === "sphere" ? "720°全景图" : "360°环绕图",
       prompt: buildPanoramaPrompt(mode.value),
       model: typeof node.data.model === "string" ? node.data.model : "",
       size: typeof node.data.size === "string" ? node.data.size : "",
       ratio: mode.value === "sphere" ? "2:1" : "4:1",
     });
+    if (result.done) await result.done;
   } catch (error) {
-    showNodeError(error, "全景节点创建失败");
+    showNodeError(error, "全景图生成未完成");
   } finally {
     creating.value = false;
   }

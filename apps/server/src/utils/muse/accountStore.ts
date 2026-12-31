@@ -1,9 +1,12 @@
 import { randomBytes } from "node:crypto";
 import { maskedLogin } from "@super-agent-tv/providers/loginAccount";
+import type { AccountReadStatus } from "@/utils/media/errorNotice";
+import { cleanNickname, cleanSubscriptionLabel, hasMojibakeText, repairMojibakeText } from "@/utils/media/loginIdentity";
 import { dirname, join } from "node:path";
 import { existsSync, mkdir, readFile, writeAtomic } from "@super-agent-tv/file";
 import conf from "@/utils/conf";
 import { normalizeProxy, publicProxy } from "./proxyRelay";
+import { MuseQuotaError, quotaState, weeklyResetAt } from "./quota";
 import type {
   MuseAccountRecord,
   MuseConfig,
@@ -15,8 +18,6 @@ import type {
 } from "./types";
 
 export const museEssentialCookie = "hatch_sess";
-export const museVmlCookie = "hatch_vml";
-export const museVmlTtlSeconds = 2 * 86400;
 
 const defaultConfig: MuseConfig = {
   chromiumPath: "",
@@ -238,20 +239,19 @@ export function parseBatchCookieLines(text: string): Array<{ label: string; cook
 }
 
 export function computeAccountExpiry(account: MuseAccountRecord): { expiresAt: number | null; expiresSource: MuseExpirySource } {
-  const expMap = account.cookiesExp ?? {};
-  const vmlExp = Number(expMap[museVmlCookie] ?? 0);
-  if (Number.isFinite(vmlExp) && vmlExp > 0) {
-    return { expiresAt: vmlExp, expiresSource: "real" };
+  // hatch_vml 是工作区的短期 Cookie。只有主会话有明确有效期时才判断登录过期。
+  const expiresAt = account.cookiesExp[museEssentialCookie];
+  if (!expiresAt || !Number.isFinite(expiresAt) || expiresAt <= 0
+    || (account.status === "ok" && !account.lastError && account.lastCheckedAt >= expiresAt)) {
+    return { expiresAt: null, expiresSource: "none" };
   }
-  const anchor = Number(account.expiryAnchor || account.createdAt || 0);
-  if (anchor > 0 && Boolean(account.cookies[museEssentialCookie])) {
-    return { expiresAt: anchor + museVmlTtlSeconds, expiresSource: "estimated" };
-  }
-  const positives = Object.values(expMap).filter(value => Number.isFinite(value) && value > 0);
-  if (positives.length > 0) {
-    return { expiresAt: Math.min(...positives), expiresSource: "real" };
-  }
-  return { expiresAt: null, expiresSource: "none" };
+  return { expiresAt, expiresSource: "real" };
+}
+
+function loginStatus(account: MuseAccountRecord, now: number) {
+  const { expiresAt } = computeAccountExpiry(account);
+  if (!account.cookies[museEssentialCookie] || (expiresAt != null && expiresAt <= now)) return "expired";
+  return account.status;
 }
 
 function buildCookiePreview(cookies: Record<string, string>): string {
@@ -349,9 +349,20 @@ class MuseAccountStore {
     } catch {
       proxy = null;
     }
-    const status = raw.status === "ok" || raw.status === "error" || raw.status === "unknown" ? raw.status : "unknown";
+    const lastError = typeof raw.lastError === "string" ? raw.lastError : "";
+    // 旧版曾把额度失败记成永久登录异常。旧记录没有媒体类型，保留查到的实际额度。
+    const legacyQuotaError = lastError === "Muse 账号额度不足";
+    const legacyAuthError = raw.status === "error" && /^(?:Muse 登录已失效|页面已跳转至登录页，Cookie 已失效|会话已失效 \(HTTP 401\))/.test(lastError);
+    const status = legacyQuotaError ? "unknown" : legacyAuthError ? "expired"
+      : raw.status === "ok" || raw.status === "error" || raw.status === "expired" ? raw.status : "unknown";
     const createdAt = Number(raw.createdAt) > 0 ? Number(raw.createdAt) : now;
-    const expiryAnchor = Number(raw.expiryAnchor) > 0 ? Number(raw.expiryAnchor) : createdAt;
+    const limitedUntil: MuseAccountRecord["limitedUntil"] = {};
+    if (raw.limitedUntil && typeof raw.limitedUntil === "object") {
+      for (const key of ["image", "video", "weeklyVideo"] as const) {
+        const until = Number((raw.limitedUntil as Record<string, unknown>)[key]);
+        if (Number.isFinite(until) && until > now) limitedUntil[key] = until;
+      }
+    }
     const rawQuota = raw.quota && typeof raw.quota === "object" && !Array.isArray(raw.quota) ? raw.quota as Record<string, unknown> : null;
     const quota: MuseQuotaInfo | null = rawQuota
       ? {
@@ -371,16 +382,25 @@ class MuseAccountStore {
       id: typeof raw.id === "string" && raw.id.trim() ? raw.id.trim() : createAccountId(),
       label: typeof raw.label === "string" && raw.label.trim() ? raw.label.trim() : "Muse 账号",
       loginAccount: typeof raw.loginAccount === "string" ? raw.loginAccount.trim() || undefined : undefined,
+      nickname: cleanNickname(typeof raw.nickname === "string" ? raw.nickname : undefined) || undefined,
+      avatar: typeof raw.avatar === "string" && (/^https:\/\//i.test(raw.avatar) || /^data:image\/(?:jpeg|png|webp|gif);base64,/i.test(raw.avatar)) ? raw.avatar.trim().slice(0, 1_500_000) : undefined,
+      avatarSource: typeof raw.avatarSource === "string" && /^https:\/\//i.test(raw.avatarSource) ? raw.avatarSource.trim().slice(0, 2048) : undefined,
+      subscriptionLabel: typeof raw.subscriptionLabel === "string" ? raw.subscriptionLabel.trim().slice(0, 80) || undefined : undefined,
+      profileStatus:
+        raw.profileStatus === "ok" || raw.profileStatus === "unavailable" || raw.profileStatus === "reauth" || raw.profileStatus === "empty"
+          ? (raw.profileStatus as AccountReadStatus)
+          : undefined,
+      profileNotice: typeof raw.profileNotice === "string" ? raw.profileNotice.trim().slice(0, 300) || undefined : undefined,
       cookies,
       cookiesExp,
-      expiryAnchor,
       enabled: raw.enabled !== false,
       status,
-      lastError: typeof raw.lastError === "string" ? raw.lastError : "",
+      lastError: legacyQuotaError ? "" : lastError,
       lastUsedAt: Number(raw.lastUsedAt) || 0,
       lastCheckedAt: Number(raw.lastCheckedAt) || 0,
       createdAt,
-      failCount: Math.max(0, Number(raw.failCount) || 0),
+      limitedUntil,
+      failCount: legacyQuotaError ? 0 : Math.max(0, Number(raw.failCount) || 0),
       totalCalls: Math.max(0, Number(raw.totalCalls) || 0),
       notes: typeof raw.notes === "string" ? raw.notes : "",
       proxy,
@@ -416,15 +436,21 @@ class MuseAccountStore {
     for (const wake of list) wake();
   }
 
-  toPublic(account: MuseAccountRecord): MusePublicAccount {
+  toPublic(account: MuseAccountRecord, now = Date.now() / 1000): MusePublicAccount {
     const { expiresAt, expiresSource } = computeAccountExpiry(account);
+    const { quota, videoLimit, imageLimited } = quotaState(account, now);
     const cookieKeys = Object.keys(account.cookies);
     return {
       id: account.id,
       label: account.label,
       loginAccount: publicLoginAccount(account),
+      nickname: account.nickname,
+      avatar: account.avatar,
+      subscriptionLabel: account.subscriptionLabel || account.quota?.plan || undefined,
+      profileStatus: account.profileStatus,
+      profileNotice: account.profileNotice,
       enabled: account.enabled,
-      status: account.status,
+      status: loginStatus(account, now),
       lastError: account.lastError,
       lastUsedAt: account.lastUsedAt,
       lastCheckedAt: account.lastCheckedAt,
@@ -439,9 +465,11 @@ class MuseAccountStore {
       expiresAt,
       expiresSource,
       proxy: publicProxy(account.proxy),
-      tokenRemaining: account.quota?.tokenRemaining,
-      tokenTotal: account.quota?.tokenTotal,
-      quota: account.quota,
+      tokenRemaining: quota?.tokenRemaining,
+      tokenTotal: quota?.tokenTotal,
+      quota,
+      videoLimit,
+      imageLimited,
       busy: this.busyIds.has(account.id),
       activeTasks: this.busyIds.get(account.id) ?? 0,
       taskLimit: this.limit(account),
@@ -468,9 +496,30 @@ class MuseAccountStore {
     return this.accounts.map(account => structuredClone(account));
   }
 
+  private orderedAccounts(kind: "image" | "video") {
+    const now = Date.now() / 1000;
+    return this.accounts.map(account => {
+      const info = this.toPublic(account, now);
+      const limited = kind === "video" ? !!info.videoLimit : info.imageLimited;
+      const rank = !info.enabled ? 5 : info.status === "expired" ? 4 : limited ? 3
+        : info.status === "error" ? 2 : info.status === "unknown" ? 1 : 0;
+      return { account, info, limited, rank };
+    }).sort((a, b) => {
+      const left = a.info;
+      const right = b.info;
+      // 同状态先分散并发。视频优先本周用量低的账号，图片只比较词元。未知额度保留作候选。
+      return a.rank - b.rank
+        || left.activeTasks - right.activeTasks
+        || left.failCount - right.failCount
+        || (kind === "video" ? (left.quota?.weeklyUsedPct ?? 101) - (right.quota?.weeklyUsedPct ?? 101) : 0)
+        || (right.tokenRemaining ?? -1) - (left.tokenRemaining ?? -1)
+        || left.lastUsedAt - right.lastUsedAt;
+    });
+  }
+
   async listPublicAccounts(): Promise<MusePublicAccount[]> {
     await this.ensureLoaded();
-    return this.accounts.map(account => this.toPublic(account));
+    return this.orderedAccounts("video").map(item => item.info);
   }
 
   async getAccount(id: string): Promise<MuseAccountRecord | null> {
@@ -490,14 +539,13 @@ class MuseAccountStore {
     let expired = 0;
     for (const account of this.accounts) {
       if (account.enabled) enabled++;
-      if (account.status === "ok") ok++;
-      else if (account.status === "error") error++;
-      else unknown++;
+      const status = loginStatus(account, now);
+      if (status === "ok") ok++;
+      else if (status === "unknown") unknown++;
+      else error++;
       const { expiresAt } = computeAccountExpiry(account);
-      if (expiresAt != null) {
-        if (expiresAt <= now) expired++;
-        else if (expiresAt - now < 12 * 3600) expiringSoon++;
-      }
+      if (status === "expired") expired++;
+      else if (expiresAt != null && expiresAt - now < 12 * 3600) expiringSoon++;
     }
     return {
       total: this.accounts.length,
@@ -518,6 +566,9 @@ class MuseAccountStore {
   async addAccount(params: {
     label?: string;
     loginAccount?: string;
+    nickname?: string;
+    avatar?: string;
+    subscriptionLabel?: string;
     cookies: Record<string, string>;
     cookiesExp?: Record<string, number>;
     notes?: string;
@@ -537,9 +588,11 @@ class MuseAccountStore {
         id: createAccountId(),
         label: params.label?.trim() || defaultLabel,
         loginAccount: params.loginAccount?.trim() || undefined,
+        nickname: params.nickname?.trim().slice(0, 64) || undefined,
+        avatar: params.avatar && (/^https:\/\//i.test(params.avatar) || /^data:image\/(?:jpeg|png|webp|gif);base64,/i.test(params.avatar)) ? params.avatar.trim().slice(0, 1_500_000) : undefined,
+        subscriptionLabel: params.subscriptionLabel?.trim().slice(0, 80) || undefined,
         cookies: { ...params.cookies },
         cookiesExp: { ...(params.cookiesExp ?? {}) },
-        expiryAnchor: now,
         enabled: params.enabled !== false,
         status: params.status ?? "unknown",
         lastError: "",
@@ -564,6 +617,12 @@ class MuseAccountStore {
     patch: {
       label?: string;
       loginAccount?: string;
+      nickname?: string;
+      avatar?: string;
+      avatarSource?: string;
+      subscriptionLabel?: string;
+      profileStatus?: AccountReadStatus;
+      profileNotice?: string;
       enabled?: boolean;
       notes?: string;
       cookies?: Record<string, string>;
@@ -596,17 +655,41 @@ class MuseAccountStore {
         if (!patch.cookies[museEssentialCookie]) {
           throw Object.assign(new Error(`更新的 Cookie 缺少核心字段 "${museEssentialCookie}"`), { status: 400 });
         }
+        if (patch.cookies[museEssentialCookie] !== account.cookies[museEssentialCookie]) {
+          account.quota = null;
+          account.limitedUntil = undefined;
+        }
         account.cookies = { ...patch.cookies };
         account.cookiesExp = { ...(patch.cookiesExp ?? {}) };
-        account.expiryAnchor = Date.now() / 1000;
+        account.lastCheckedAt = 0;
         account.status = "unknown";
         account.lastError = "";
         account.failCount = 0;
       }
 
-      if (typeof patch.loginAccount === "string" && patch.loginAccount.trim() !== publicLoginAccount(account)) {
-        account.loginAccount = patch.loginAccount.trim() || undefined;
+      if (typeof patch.loginAccount === "string" && patch.loginAccount.trim()) {
+        const nextLogin = patch.loginAccount.trim();
+        if (nextLogin !== publicLoginAccount(account)) account.loginAccount = nextLogin;
       }
+      if (typeof patch.nickname === "string") {
+        const nextNick = cleanNickname(patch.nickname);
+        if (nextNick) account.nickname = nextNick;
+      }
+      if (typeof patch.avatar === "string") {
+        const nextAvatar = patch.avatar.trim();
+        if (/^https:\/\//i.test(nextAvatar) || /^data:image\/(?:jpeg|png|webp|gif);base64,/i.test(nextAvatar)) {
+          account.avatar = nextAvatar.slice(0, 1_500_000);
+        }
+      }
+      if (typeof patch.avatarSource === "string" && /^https:\/\//i.test(patch.avatarSource.trim())) {
+        account.avatarSource = patch.avatarSource.trim().slice(0, 2048);
+      }
+      if (typeof patch.subscriptionLabel === "string" && patch.subscriptionLabel.trim()) {
+        const nextSub = cleanSubscriptionLabel(repairMojibakeText(patch.subscriptionLabel));
+        if (nextSub && !hasMojibakeText(nextSub)) account.subscriptionLabel = nextSub.slice(0, 80);
+      }
+      if (patch.profileStatus) account.profileStatus = patch.profileStatus;
+      if (typeof patch.profileNotice === "string") account.profileNotice = patch.profileNotice.trim().slice(0, 300) || undefined;
       await this.saveAccountsLocked();
       this.notifyWaiters();
       return this.toPublic(account);
@@ -617,26 +700,35 @@ class MuseAccountStore {
     id: string,
     cookies: Record<string, string>,
     cookiesExp: Record<string, number> = {},
-    options: { replaceAll?: boolean; resetAnchor?: boolean; markOk?: boolean } = {},
+    options: { replaceAll?: boolean; markOk?: boolean } = {},
   ): Promise<MusePublicAccount | null> {
     await this.ensureLoaded();
     return this.serialize(async () => {
       const account = this.accounts.find(item => item.id === id);
       if (!account) return null;
-      const prevVml = account.cookies[museVmlCookie];
-      const prevSess = account.cookies[museEssentialCookie];
       if (options.replaceAll && cookies[museEssentialCookie]) {
-        account.cookies = { ...cookies };
-      } else {
-        Object.assign(account.cookies, cookies);
+        if (account.cookies[museEssentialCookie] !== cookies[museEssentialCookie]) {
+          account.quota = null;
+          account.limitedUntil = undefined;
+        }
+        account.cookies = {};
+        account.cookiesExp = {};
+        account.status = "unknown";
+        account.lastCheckedAt = 0;
+        account.lastError = "";
+        account.failCount = 0;
       }
-      for (const [key, exp] of Object.entries(cookiesExp)) {
-        if (Number.isFinite(exp) && exp > 0) account.cookiesExp[key] = exp;
+      if (cookies[museEssentialCookie] && cookies[museEssentialCookie] !== account.cookies[museEssentialCookie] && account.status === "expired") {
+        account.status = "unknown";
+        account.lastError = "";
+        account.failCount = 0;
+        account.lastCheckedAt = 0;
       }
-      const nextVml = account.cookies[museVmlCookie];
-      const nextSess = account.cookies[museEssentialCookie];
-      if (options.resetAnchor || (nextVml && nextVml !== prevVml) || (nextSess && nextSess !== prevSess)) {
-        account.expiryAnchor = Date.now() / 1000;
+      for (const [key, value] of Object.entries(cookies)) {
+        const exp = cookiesExp[key];
+        if (exp && Number.isFinite(exp) && exp > 0) account.cookiesExp[key] = exp;
+        else if (value !== account.cookies[key]) delete account.cookiesExp[key];
+        account.cookies[key] = value;
       }
       if (options.markOk) {
         account.status = "ok";
@@ -646,6 +738,19 @@ class MuseAccountStore {
       }
       await this.saveAccountsLocked();
       return this.toPublic(account);
+    });
+  }
+
+  async recordProfileCheck(id: string, profileStatus: AccountReadStatus, profileNotice?: string): Promise<void> {
+    await this.ensureLoaded();
+    await this.serialize(async () => {
+      const account = this.accounts.find(item => item.id === id);
+      if (!account) return;
+      account.profileStatus = profileStatus;
+      account.profileNotice = profileStatus === "ok" ? undefined : (profileNotice || undefined);
+      account.lastCheckedAt = Date.now() / 1000;
+      await this.saveAccountsLocked();
+      this.notifyWaiters();
     });
   }
 
@@ -676,10 +781,10 @@ class MuseAccountStore {
       account.lastError = reason.slice(0, 500);
       account.lastCheckedAt = now;
       account.failCount += 1;
-      if (options.permanentAuth || account.failCount >= 2) {
-        account.status = "error";
-      }
+      if (options.permanentAuth) account.status = "expired";
+      else if (account.failCount >= 2 && account.status !== "expired") account.status = "error";
       await this.saveAccountsLocked();
+      this.notifyWaiters();
     });
   }
 
@@ -688,8 +793,35 @@ class MuseAccountStore {
     await this.serialize(async () => {
       const account = this.accounts.find(item => item.id === id);
       if (!account) return;
-      account.quota = quota;
+      const limits = account.limitedUntil;
+      if (limits) {
+        // 只查到词元余额时，不能据此解除视频次数限制。
+        if (quota.weeklyUsedPct != null && quota.weeklyUsedPct < 100) delete limits.weeklyVideo;
+        if (quota.tokenRemaining != null && quota.tokenRemaining > 0) {
+          delete limits.image;
+          delete limits.video;
+        }
+      }
+      const prevPlan = cleanSubscriptionLabel(account.quota?.plan) || cleanSubscriptionLabel(account.subscriptionLabel);
+      const safePlan = cleanSubscriptionLabel(quota.plan) || prevPlan || "免费版";
+      account.quota = { ...quota, plan: safePlan };
       await this.saveAccountsLocked();
+      this.notifyWaiters();
+    });
+  }
+
+  async markLimited(id: string, kind: "image" | "video" | "weeklyVideo"): Promise<void> {
+    await this.ensureLoaded();
+    await this.serialize(async () => {
+      const account = this.accounts.find(item => item.id === id);
+      if (!account) return;
+      const now = Date.now() / 1000;
+      const resetAt = weeklyResetAt(account.quota);
+      // ACT: 无明确重置日时，周限额最多保留七天，普通额度拒绝短暂降级至下次查额度或一小时后。
+      const limits = account.limitedUntil ??= {};
+      limits[kind] = kind === "weeklyVideo" ? (resetAt > now ? resetAt : now + 7 * 86400) : now + 3600;
+      await this.saveAccountsLocked();
+      this.notifyWaiters();
     });
   }
 
@@ -708,77 +840,68 @@ class MuseAccountStore {
     });
   }
 
-  private pickCandidate(excludeIds: Set<string>, accountId?: string): MuseAccountRecord | null {
-    const candidates = this.accounts.filter(
-      account =>
-        account.enabled
-        && Boolean(account.cookies[museEssentialCookie])
-        && (!accountId || account.id === accountId)
-        && !excludeIds.has(account.id)
-        && this.hasRoom(account),
-    );
-    if (!candidates.length) return null;
-    candidates.sort((left, right) => {
-      const statusRank = (s: string) => (s === "ok" ? 0 : s === "unknown" ? 1 : 2);
-      const diffStatus = statusRank(left.status) - statusRank(right.status);
-      if (diffStatus !== 0) return diffStatus;
-      const load = (this.busyIds.get(left.id) ?? 0) - (this.busyIds.get(right.id) ?? 0);
-      if (load) return load;
-      if (left.failCount !== right.failCount) return left.failCount - right.failCount;
-      return left.lastUsedAt - right.lastUsedAt;
-    });
-    return candidates[0] ?? null;
+  private pickCandidate(kind: "image" | "video", resumeId?: string, excludeIds?: ReadonlySet<string>): MuseAccountRecord | null {
+    const enabled = this.orderedAccounts(kind).filter(({ info }) => info.enabled && (!resumeId || info.id === resumeId) && !excludeIds?.has(info.id));
+    if (!enabled.length) throw new Error("未配置可用的 Muse 账号。请打开「设置 → Muse 账号」完成登录或导入 Cookie。");
+    const signedIn = enabled.filter(({ info }) => info.status !== "expired");
+    if (!signedIn.length) {
+      throw Object.assign(new Error("Muse 登录已失效，请在设置中重新登录"), { status: 422, code: "MEDIA_TASK_FAILED" });
+    }
+    // 复查只在原账号取回已提交的结果，不消耗新的生成次数。
+    const eligible = resumeId ? signedIn : signedIn.filter(item => !item.limited);
+    if (!eligible.length) throw new MuseQuotaError(kind === "video" && signedIn.every(item => item.info.videoLimit === "weekly"));
+    if (this.activeSlots >= this.config.concurrency) return null;
+    return eligible.find(({ account }) => this.hasRoom(account))?.account ?? null;
   }
 
-  async acquireForTask(excludeIds: Set<string>, signal?: AbortSignal, accountId?: string): Promise<{ account: MuseAccountRecord; release: () => void }> {
+  async acquireForTask(kind: "image" | "video", signal?: AbortSignal, resumeId?: string, options?: { excludeIds?: ReadonlySet<string>; nonBlocking?: false }): Promise<{ account: MuseAccountRecord; release: () => void }>;
+  async acquireForTask(kind: "image" | "video", signal: AbortSignal | undefined, resumeId: string | undefined, options: { excludeIds?: ReadonlySet<string>; nonBlocking: true }): Promise<{ account: MuseAccountRecord; release: () => void } | null>;
+  async acquireForTask(kind: "image" | "video", signal?: AbortSignal, resumeId?: string, options?: { excludeIds?: ReadonlySet<string>; nonBlocking?: boolean }): Promise<{ account: MuseAccountRecord; release: () => void } | null> {
     await this.ensureLoaded();
-    const enabledCount = this.accounts.filter(item => item.enabled && Boolean(item.cookies[museEssentialCookie])).length;
-    if (enabledCount === 0) {
-      throw new Error("未配置可用的 Muse 账号。请打开「设置 → Muse 账号」完成登录或导入 Cookie。");
-    }
-
     while (true) {
       signal?.throwIfAborted();
-      const maxSlots = Math.max(1, this.config.concurrency);
-      if (this.activeSlots < maxSlots) {
-        const picked = this.pickCandidate(excludeIds, accountId);
-        if (picked) {
-          this.busyIds.set(picked.id, (this.busyIds.get(picked.id) ?? 0) + 1);
-          this.activeSlots += 1;
-          const snapshot = structuredClone(picked);
-          let released = false;
-          return {
-            account: snapshot,
-            release: () => {
-              if (released) return;
-              released = true;
-              const remaining = (this.busyIds.get(snapshot.id) ?? 1) - 1;
-              if (remaining > 0) this.busyIds.set(snapshot.id, remaining);
-              else this.busyIds.delete(snapshot.id);
-              this.activeSlots = Math.max(0, this.activeSlots - 1);
-              this.notifyWaiters();
-            },
-          };
-        }
-        // 所有剩余非排除账号都不可用且没有其他正在跑的任务
-        const remainingPotential = this.accounts.some(
-          item => item.enabled && Boolean(item.cookies[museEssentialCookie]) && (!accountId || item.id === accountId) && !excludeIds.has(item.id),
-        );
-        if (!remainingPotential) {
-          throw new Error("所有已启用的 Muse 账号均已尝试失败，请在「设置 → Muse 账号」检查账号状态或重新登录。");
-        }
+      let picked: MuseAccountRecord | null = null;
+      try {
+        picked = this.pickCandidate(kind, resumeId, options?.excludeIds);
+      } catch (error) {
+        if (options?.nonBlocking) return null;
+        throw error;
       }
+      if (picked) {
+        this.busyIds.set(picked.id, (this.busyIds.get(picked.id) ?? 0) + 1);
+        this.activeSlots += 1;
+        const snapshot = structuredClone(picked);
+        let released = false;
+        return {
+          account: snapshot,
+          release: () => {
+            if (released) return;
+            released = true;
+            const remaining = (this.busyIds.get(snapshot.id) ?? 1) - 1;
+            if (remaining > 0) this.busyIds.set(snapshot.id, remaining);
+            else this.busyIds.delete(snapshot.id);
+            this.activeSlots = Math.max(0, this.activeSlots - 1);
+            this.notifyWaiters();
+          },
+        };
+      }
+      if (options?.nonBlocking) return null;
 
       await new Promise<void>((resolve, reject) => {
+        const onWake = () => {
+          clearTimeout(timer);
+          signal?.removeEventListener("abort", onAbort);
+          const idx = this.waiters.indexOf(onWake);
+          if (idx !== -1) this.waiters.splice(idx, 1);
+          resolve();
+        };
         const onAbort = () => {
+          clearTimeout(timer);
           const idx = this.waiters.indexOf(onWake);
           if (idx !== -1) this.waiters.splice(idx, 1);
           reject(signal?.reason ?? new Error("操作已取消"));
         };
-        const onWake = () => {
-          signal?.removeEventListener("abort", onAbort);
-          resolve();
-        };
+        const timer = setTimeout(onWake, 5000);
         this.waiters.push(onWake);
         signal?.addEventListener("abort", onAbort, { once: true });
       });

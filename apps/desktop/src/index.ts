@@ -108,8 +108,7 @@ async function start() {
       ? resolve(Utils.paths.appData, "super-agent-tv/data") : resolve(installDirectory, "data"));
     // ACT: 在任何服务端模块加载前锁定数据目录，防止 conf 回退到相对源码路径。
     process.env.SUPER_AGENT_TV_DATA_DIR = resolve(dataDirectory);
-    // ACT: 启动自愈。上次异常终止（含未捕获异常、强杀、断电或旧版本崩溃）可能留下残留浏览器进程与
-    // worker_<deadPid>_* profile 目录（重装安装包无法修复）。先做确定性清理，再落盘运行标记。
+    // 记录异常退出；登录浏览器的数据目录由各账号独立持有，启动时不扫描、清理用户浏览器。
     const { installFatalGuards, markRunning, readCrashMarker, readRunningMarker, clearMarkers } = await import("@super-agent-tv/server/crashGuard");
     const appVersion = (await file(resolve(PATHS.RESOURCES_FOLDER, "version.json")).json().catch(() => ({}))) as { version?: string };
     installFatalGuards(dataDirectory, appVersion.version);
@@ -118,17 +117,8 @@ async function start() {
     if (previousCrash) {
       console.warn(`检测到上次异常终止（${previousCrash.at}）：${previousCrash.reason}`);
     } else if (previousRunning && previousRunning.pid !== process.pid) {
-      console.warn(`检测到上次未正常退出（PID=${previousRunning.pid}, 启动于 ${previousRunning.startedAt}），将执行残留清理`);
+      console.warn(`检测到上次未正常退出（PID=${previousRunning.pid}, 启动于 ${previousRunning.startedAt}）`);
     }
-    const { cleanupStaleDoubaoWorkers } = await import("@super-agent-tv/server/doubao");
-    const cleaned = await cleanupStaleDoubaoWorkers({ removeDirectories: true }).catch(error => {
-      console.error("启动自愈清理残留浏览器失败：", error);
-      return null;
-    });
-    if (cleaned && (cleaned.killedProcesses || cleaned.removedProfiles || cleaned.removedLocks)) {
-      console.warn(`启动自愈完成：结束残留进程 ${cleaned.killedProcesses} 个，清理 profile ${cleaned.removedProfiles} 个，删除锁文件 ${cleaned.removedLocks} 个`);
-    }
-    // 自愈完成后才写入运行标记；正常退出时 clearMarkers 会清除它。
     markRunning(dataDirectory, appVersion.version);
     // ACT: 先显示原生动画，再加载服务，避免初始化期间没有反馈。
     const startupSettings = await file(resolve(dataDirectory, "settings.json")).json().catch((error) => {
@@ -196,6 +186,10 @@ async function start() {
     });
     const { shutdownMuseRuntime } = await import("@super-agent-tv/server/muse");
     const { shutdownDoubaoRuntime } = await import("@super-agent-tv/server/doubao");
+    const { startGeminiQuotaTimer, stopGeminiQuotaTimer } = await import("@super-agent-tv/server/gemini");
+    startGeminiQuotaTimer();
+    const { closeBrowsers: closeChatGptBrowsers, startChatGptQuotaTimer, stopChatGptQuotaTimer } = await import("@super-agent-tv/server/chatgpt");
+    startChatGptQuotaTimer();
     const hostSecret = randomBytes(32).toString("hex");
     const { registerHostClient } = await import("@super-agent-tv/server/multiTenant");
     registerHostClient(app, hostSecret);
@@ -570,6 +564,9 @@ async function start() {
       void closeBrowsers().catch(error => console.error("浏览器关闭失败：", error));
       void shutdownMuseRuntime().catch(error => console.error("Muse 运行时关闭失败：", error));
       void shutdownDoubaoRuntime().catch(error => console.error("豆包运行时关闭失败：", error));
+      stopGeminiQuotaTimer();
+      stopChatGptQuotaTimer();
+      void closeChatGptBrowsers().catch(error => console.error("ChatGPT 浏览器关闭失败：", error));
       deliverInstall = undefined;
       pendingInstalls.length = 0;
       splash?.close();

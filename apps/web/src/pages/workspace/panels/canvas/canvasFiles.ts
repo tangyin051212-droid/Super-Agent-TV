@@ -13,7 +13,7 @@ type Files = ReturnType<typeof useWorkspaceFiles>;
 type CanvasFile = { superAgentTvCanvas: true; nodes: Node[]; edges: Edge[]; viewport: ViewportTransform };
 
 /** 旧的独立图片/视频节点已并入对应的生成节点，读取画布时就地改写节点类型与端口。 */
-const mergedNodeTypes: Record<string, string> = {
+export const mergedNodeTypes: Readonly<Record<string, string>> = {
   "remote-imageNode": "remote-imageGenerationNode",
   "remote-videoNode": "remote-videoGenerationNode",
 };

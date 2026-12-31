@@ -1,6 +1,7 @@
 import logger from "morgan";
 import express from "express";
 import cors from "cors";
+import { createHash } from "node:crypto";
 import { dirname, resolve } from "node:path";
 import { lstat, mkdir, readdir, readFile, unlink, writeAtomic } from "@super-agent-tv/file";
 import type { Request, Response, NextFunction } from "express";
@@ -19,10 +20,11 @@ function extractProviderVersion(source: string): string {
   return match?.[1]?.trim() ?? "";
 }
 
-/** 同步内置 doubao.ts 供应商文件：当数据目录中的版本落后或缺失时原子覆盖升级，确保旧用户的模型选项与额度估算立即生效。 */
-export async function syncBuiltinDoubaoProvider(targetProvidersDir: string, builtinProvidersDir: string): Promise<boolean> {
-  const sourcePath = resolve(builtinProvidersDir, "doubao.ts");
-  const targetPath = resolve(targetProvidersDir, "doubao.ts");
+// 内置供应商统一按版本号升级并在覆盖前留存 .bak 备份。
+
+async function syncBuiltinProvider(targetProvidersDir: string, builtinProvidersDir: string, name: "doubao" | "muse" | "geminiWeb" | "chatgptWeb"): Promise<boolean> {
+  const sourcePath = resolve(builtinProvidersDir, `${name}.ts`);
+  const targetPath = resolve(targetProvidersDir, `${name}.ts`);
   let sourceText: string;
   try {
     sourceText = await readFile(sourcePath, "utf8");
@@ -30,19 +32,30 @@ export async function syncBuiltinDoubaoProvider(targetProvidersDir: string, buil
     return false;
   }
   const sourceVersion = extractProviderVersion(sourceText);
-  let targetVersion = "";
-  let targetExists = false;
+  let existing: string | undefined;
   try {
-    const existing = await readFile(targetPath, "utf8");
-    targetExists = true;
-    targetVersion = extractProviderVersion(existing);
+    const info = await lstat(targetPath);
+    if (!info.isFile() || info.isSymbolicLink()) return false;
+    existing = await readFile(targetPath, "utf8");
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code !== "ENOENT") return false;
   }
-  if (targetExists && sourceVersion && targetVersion === sourceVersion) return false;
+  if (existing !== undefined) {
+    if (sourceVersion && extractProviderVersion(existing) === sourceVersion) return false;
+    const revision = createHash("sha256").update(existing.replaceAll("\r\n", "\n")).digest("hex");
+    // 内置供应商升级时先备份旧文件为非可执行 .bak，再原子覆盖，既不丢失用户自定义副本又能保证内置链路修复生效。
+    const copy = resolve(targetProvidersDir, `${name}${revision}.bak`);
+    await writeAtomic(copy, existing, { exclusive: true }).catch(async cause => {
+      if (cause.code !== "EEXIST" || await readFile(copy, "utf8") !== existing) throw cause;
+    });
+  }
   await mkdir(targetProvidersDir, { recursive: true });
   await writeAtomic(targetPath, sourceText);
   return true;
+}
+
+export function syncBuiltinDoubaoProvider(targetProvidersDir: string, builtinProvidersDir: string) {
+  return syncBuiltinProvider(targetProvidersDir, builtinProvidersDir, "doubao");
 }
 
 export async function createApp({
@@ -104,6 +117,9 @@ export async function createApp({
     const targetProvidersDir = resolve(dataDirectory, "providers");
     await initializePlugins(targetProvidersDir, providersRoot, /^[a-z][a-zA-Z0-9]*\.ts$/);
     await syncBuiltinDoubaoProvider(targetProvidersDir, providersRoot);
+    await syncBuiltinProvider(targetProvidersDir, providersRoot, "muse");
+    await syncBuiltinProvider(targetProvidersDir, providersRoot, "geminiWeb");
+    await syncBuiltinProvider(targetProvidersDir, providersRoot, "chatgptWeb");
   }
   const app = express();
   app.locals.appVersion = appVersion;

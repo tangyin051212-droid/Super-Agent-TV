@@ -1,3 +1,5 @@
+type NetworkListener = (method: string, params: Record<string, unknown>) => void;
+
 type PendingCall = {
   resolve: (value: Record<string, unknown>) => void;
   reject: (error: Error) => void;
@@ -8,6 +10,7 @@ export class MuseCdpClient {
   private ws: WebSocket | null = null;
   private nextId = 0;
   private pending = new Map<number, PendingCall>();
+  private networkListeners = new Set<NetworkListener>();
   private closed = false;
 
   async connect(wsUrl: string, timeoutMs = 15000): Promise<this> {
@@ -39,27 +42,42 @@ export class MuseCdpClient {
       });
 
       ws.addEventListener("message", event => {
-        try {
-          const text = typeof event.data === "string" ? event.data : Buffer.from(event.data as ArrayBuffer).toString("utf8");
-          const message = JSON.parse(text) as { id?: number; result?: Record<string, unknown>; error?: { message?: string } };
-          if (typeof message.id !== "number") return;
-          const entry = this.pending.get(message.id);
-          if (!entry) return;
-          this.pending.delete(message.id);
-          clearTimeout(entry.timer);
-          if (message.error) {
-            entry.reject(new Error(`CDP 错误: ${message.error.message || JSON.stringify(message.error)}`));
-          } else {
-            entry.resolve(message.result ?? {});
+        void (async () => {
+          try {
+            const raw = event.data;
+            const text = typeof raw === "string"
+              ? raw
+              : raw instanceof Blob
+                ? await raw.text()
+                : ArrayBuffer.isView(raw)
+                  ? Buffer.from(raw.buffer, raw.byteOffset, raw.byteLength).toString("utf8")
+                  : Buffer.from(raw as ArrayBuffer).toString("utf8");
+            const message = JSON.parse(text) as { id?: number; method?: string; params?: Record<string, unknown>; result?: Record<string, unknown>; error?: { message?: string } };
+            if (typeof message.id !== "number") {
+              if (message.method?.startsWith("Network.") && message.params) {
+                for (const listener of this.networkListeners) listener(message.method, message.params);
+              }
+              return;
+            }
+            const entry = this.pending.get(message.id);
+            if (!entry) return;
+            this.pending.delete(message.id);
+            clearTimeout(entry.timer);
+            if (message.error) {
+              entry.reject(new Error(`CDP 错误: ${message.error.message || JSON.stringify(message.error)}`));
+            } else {
+              entry.resolve(message.result ?? {});
+            }
+          } catch {
+            // 忽略非 JSON 或事件帧
           }
-        } catch {
-          // 忽略非 JSON 或事件帧
-        }
+        })();
       });
 
       ws.addEventListener("close", () => {
         this.closed = true;
         this.ws = null;
+        this.networkListeners.clear();
         for (const [id, entry] of this.pending) {
           clearTimeout(entry.timer);
           entry.reject(new Error("浏览器 CDP 连接已关闭"));
@@ -72,6 +90,11 @@ export class MuseCdpClient {
 
   get isOpen(): boolean {
     return Boolean(this.ws && !this.closed && this.ws.readyState === WebSocket.OPEN);
+  }
+
+  onNetworkEvent(listener: NetworkListener) {
+    this.networkListeners.add(listener);
+    return () => this.networkListeners.delete(listener);
   }
 
   send(method: string, params?: Record<string, unknown>, timeoutMs = 30000): Promise<Record<string, unknown>> {

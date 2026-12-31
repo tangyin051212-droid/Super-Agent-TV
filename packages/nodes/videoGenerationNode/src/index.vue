@@ -3,7 +3,6 @@
     v-bind="nodeProps"
     :titleDetail="resolution"
     :processing="nodeProcessing"
-    :taskActive="!!(actions?.creatingAnalysis || player?.capturing)"
     :progress="running ? displayProgress : actions?.processing ? { stage: 'preparing', text: actions.processingText || '正在分离音频', indeterminate: true, elapsedSec: actions.processingElapsedSec || 0 } : null"
     v-model:bottomVisible="node.selected"
     :topVisible="node.selected"
@@ -117,7 +116,7 @@
           <generationSettings
             v-model:duration="data.duration"
             v-model:resolution="data.resolution"
-            v-model:ratio="data.ratio"
+            :ratio="data.ratio"
             v-model:mode="data.mode"
             v-model:generateAudio="data.generateAudio"
             v-model:other="data.other"
@@ -125,15 +124,16 @@
             :retake="data.retake"
             :matchedModes="matchingModes"
             :model="selectedModel"
-            :disabled="generating || deleting || !selectedModel" />
+            :disabled="generating || deleting || !selectedModel"
+            @update:ratio="chooseRatio" />
           <div class="generationActions">
             <mediaPrice v-if="priceInput" :quote="mediaQuote" />
             <el-button
               class="sendButton"
               :icon="running ? IconPlayerStop : IconArrowUp"
-              :disabled="costBlocked || actions?.processing || cancelling || deleting || uploading || (!generating && !pendingRecovery && (!selectedModel || (data.retake ? !retakeReady : !generationPrompt)))"
-              :title="running ? '停止生成' : pendingRecovery ? '复查任务' : data.retake ? '重拍所选片段' : '生成视频'"
-              :aria-label="running ? '停止生成' : pendingRecovery ? '复查任务' : data.retake ? '重拍所选片段' : '生成视频'"
+              :disabled="costBlocked || actions?.processing || cancelling || deleting || uploading || (!generating && (!selectedModel || (data.retake ? !retakeReady : !generationPrompt)))"
+              :title="running ? '停止生成' : data.retake ? '重拍所选片段' : '生成视频'"
+              :aria-label="running ? '停止生成' : data.retake ? '重拍所选片段' : '生成视频'"
               @click="running ? generationState.cancel().catch(error => showNodeError(error, '停止生成失败')) : startGeneration().catch((error) => showNodeError(error, '视频生成失败'))" />
           </div>
         </div>
@@ -150,7 +150,7 @@ import { computed, nextTick, onMounted, onScopeDispose, ref, shallowRef, watch }
 import { ElButton, ElCard, ElOption, ElOptionGroup, ElDropdown, ElDropdownMenu, ElDropdownItem } from "element-plus";
 import { IconCameraAi, IconSparkles, IconArrowUp, IconPlayerStop, IconPlayerPlay, IconPlayerPause, IconTrash, IconTransfer, IconMusic, IconLayersSubtract, IconScissors, IconMovie, IconPhotoScan, IconPlayerSkipBack, IconPlayerSkipForward, IconUpload, IconFolder } from "@tabler/icons-vue";
 import { findNodeModel, getNodeModelIdentity, getNodeModelKey, nodeSkeleton, nodeTools, useNode, useNodeModelMemory, useNodeModelSelection, z, type NodeMediaModel, type NodeMediaResult, type NodeVideoRequest, type NodeHandle } from "@super-agent-tv/nodes-scaffold/runtime";
-import { groupNodeModels } from "@super-agent-tv/node-shared/groupNodeModels";
+import { groupNodeModels, pickDefaultModel } from "@super-agent-tv/node-shared/groupNodeModels";
 import { compatibleModels, matchingModes as computeMatchingModes, noCompatibleModelText, type ReferenceCounts } from "@super-agent-tv/node-shared/modelCompatibility";
 import { defaultMediaRatio, defaultVideoDuration, defaultVideoResolution, pickDuration, pickRatio, pickResolution, readMediaAspect } from "@super-agent-tv/node-shared/smartMediaDefaults";
 import { getVideoRatios } from "@super-agent-tv/providers";
@@ -430,6 +430,12 @@ let generation: Promise<void> | undefined;
 let modelsRequest: Promise<void> | undefined;
 const selectedModel = useNodeModelSelection(models, computed({ get: () => data.value.model, set: value => { data.value.model = value; } }));
 const ratioOptions = computed(() => getVideoRatios(selectedModel.value?.durationResolutionMap, data.value.duration, data.value.resolution));
+// ACT: 用户在面板里选过比例、或 Agent 用 setConfig 指定比例后视为明确意图，不再被参考图/原素材比例覆盖；接入新参考图时恢复智能跟随。
+let ratioExplicit = false;
+function chooseRatio(ratio: string) {
+  ratioExplicit = true;
+  if (ratio !== data.value.ratio) data.value.ratio = ratio;
+}
 const modelMemory = useNodeModelMemory("video");
 useModelForm(data, selectedModel);
 const selectedMode = computed(() => selectedModel.value?.mode?.find((item) => JSON.stringify(item) === data.value.mode) as NodeVideoRequest["mode"]);
@@ -497,6 +503,12 @@ const referenceImage = computed(() => {
 const referenceImageUrl = files.useFileUrl(referenceImage, () => {});
 const referenceAspect = ref(0);
 let aspectRequest = 0;
+// 只有“换成另一张参考图”才恢复智能跟随；同一个文件重新挂载时 useFileUrl 会重新签发预览地址，
+// 若据此复位就会把手动选好的画幅抹掉，所以这里比较的是文件本身而不是预览地址。
+const referenceFileKey = computed(() => referenceImage.value?.url ?? "");
+watch(referenceFileKey, (url, previous) => {
+  if (url !== previous) ratioExplicit = false;
+}, { flush: "post" });
 watch(referenceImageUrl, async url => {
   const request = ++aspectRequest;
   const reference = referenceImage.value;
@@ -516,7 +528,11 @@ watch([selectedModel, () => data.value.duration, () => data.value.resolution, ()
   else if (!durations.includes(data.value.duration!)) data.value.duration = pickDuration(durations);
   const resolutions = getResolutions(choice, data.value.duration);
   if (!resolutions.includes(data.value.resolution)) data.value.resolution = pickResolution(resolutions);
+  const explicitRatio = ratioExplicit && !data.value.retake && data.value.ratio && ratioOptions.value.includes(data.value.ratio)
+    ? data.value.ratio
+    : undefined;
   data.value.ratio = (data.value.retake && sourceRatio(ratioOptions.value))
+    || explicitRatio
     || pickRatio(referenceAspect.value || sourceAspect.value, ratioOptions.value, data.value.ratio);
   if (choice.audio !== "optional") data.value.generateAudio = choice.audio === true;
 }, { flush: "sync" });
@@ -525,7 +541,7 @@ const modelGroups = computed(() => groupNodeModels(visibleModels.value));
 watch(visibleModels, list => {
   if (!data.value.model || !models.value.length) return;
   if (findNodeModel(list, data.value.model)) return;
-  const fallback = findNodeModel(list, modelMemory.get()) ?? list[0];
+  const fallback = pickDefaultModel(list, findNodeModel(list, modelMemory.get()));
   data.value.model = fallback ? getNodeModelKey(fallback) : "";
 }, { flush: "sync" });
 function getGenerationPrompt(prompt: string, references = refList.value) {
@@ -572,7 +588,7 @@ const generationState = useNodeGeneration(outputs, () => generationController?.a
     return clips.every(clip => typeof clip?.source === "string") ? applyRetake(results, clips as RetakeRecovery[], signal) : Promise.resolve(results[0] ?? []);
   },
 });
-const { generating, running, progress, costBlocked, pendingRecovery, cancelling } = generationState;
+const { generating, running, progress, costBlocked, cancelling } = generationState;
 // 重拍从点击开始到拼接完成都遮罩节点并说明当前阶段；遮罩时底部面板隐藏，改由标题栏停止。
 const retakeStage = ref("");
 watch(generating, value => { if (!value) retakeStage.value = ""; });
@@ -675,20 +691,27 @@ async function togglePreview(mode: PreviewMode) {
   }
 }
 
+// ACT: 改名过渡期两套事件名并存（superAgentTv:* 和 toonflow:*），两边都监听；
+// 只留一套会让另一端派发的事件收不到，节点装完插件或改完供应商配置就不再刷新模型列表。
+const providerRefreshEvents = [
+  "superAgentTv:plugin-installed",
+  "toonflow:plugin-installed",
+  "superAgentTv:provider-config-changed",
+  "toonflow:provider-config-changed",
+];
+
 onMounted(() => {
-  window.addEventListener("superAgentTv:plugin-installed", refreshProviderModels);
-  window.addEventListener("superAgentTv:provider-config-changed", refreshProviderModels);
+  for (const eventName of providerRefreshEvents) window.addEventListener(eventName, refreshProviderModels);
   void loadModels().catch(error => { if (!disposed) showNodeError(error, "模型读取失败"); });
 });
 onScopeDispose(() => {
   disposed = true;
-  window.removeEventListener("superAgentTv:plugin-installed", refreshProviderModels);
-  window.removeEventListener("superAgentTv:provider-config-changed", refreshProviderModels);
+  for (const eventName of providerRefreshEvents) window.removeEventListener(eventName, refreshProviderModels);
   generationController?.abort();
 });
 
 async function refreshProviderModels(event?: Event) {
-  if (event?.type === "superAgentTv:plugin-installed" && (event as CustomEvent<{ type?: string }>).detail?.type !== "provider") return;
+  if (event?.type.endsWith(":plugin-installed") && (event as CustomEvent<{ type?: string }>).detail?.type !== "provider") return;
   try {
     await generation;
     if (!disposed && !deleting.value) await loadModels();
@@ -739,10 +762,10 @@ function loadModels() {
   modelsLoading.value = true;
   modelsRequest = ai.getMediaModels().then((items) => {
     if (disposed || generating.value || deleting.value) return;
-    models.value = items.filter(item => item.type === "video" && (!data.value.retake || (item.providerId.toLowerCase() === "superagenttv" && item.modelId === "Seedance 2.5")));
-    // ACT: 只给空配置选默认模型（优先上次手动选择的），保留暂时不可用的旧选择及其参数。
+    models.value = items.filter(item => item.type === "video" && (!data.value.retake || (item.providerId.toLowerCase() === "toonflow" && item.modelId === "Seedance 2.5")));
+    // ACT: 只给空配置选默认模型（设置里置顶过就取置顶项，没置顶才用上次手动选择的），保留暂时不可用的旧选择及其参数。
     if (!data.value.model || (data.value.retake && !findNodeModel(models.value, data.value.model))) {
-      const choice = findNodeModel(visibleModels.value, modelMemory.get()) ?? modelGroups.value[0]?.models[0];
+      const choice = pickDefaultModel(visibleModels.value, findNodeModel(visibleModels.value, modelMemory.get()));
       data.value.model = choice ? getNodeModelKey(choice) : "";
     }
   }).finally(() => {
@@ -763,10 +786,7 @@ async function startGeneration() {
   if (generating.value) throw new Error("视频正在生成，请等待完成");
   if (uploading.value) throw new Error("视频正在替换，请等待完成");
   if (deleting.value) throw new Error("节点正在删除");
-  if (pendingRecovery.value) {
-    generation = generationState.resume().catch(error => showNodeError(error, "视频任务复查失败"));
-    return { status: "generating" };
-  }
+
   const choice = selectedModel.value;
   if (!choice) throw new Error("请先选择视频模型");
   if (data.value.retake && !retakeReady.value) throw new Error("请连接一个原视频，选择不超出原片的 4–30 秒片段，并为每个片段填写提示词");
@@ -939,7 +959,10 @@ nodeTools.register({
     const resolution = args.resolution ?? (resolutions.includes(data.value.resolution) ? data.value.resolution : pickResolution(resolutions));
     const ratios = getVideoRatios(choice.durationResolutionMap, duration, resolution);
     if (args.ratio !== undefined && !ratios.includes(args.ratio)) throw new Error(`当前模型不支持比例 ${args.ratio}，可选：${ratios.join("、")}`);
-    const ratio = args.ratio ?? pickRatio(referenceAspect.value || sourceAspect.value, ratios, data.value.ratio);
+    const ratio = args.ratio
+      ?? (ratioExplicit && data.value.ratio && ratios.includes(data.value.ratio)
+        ? data.value.ratio
+        : pickRatio(referenceAspect.value || sourceAspect.value, ratios, data.value.ratio));
     if (args.mode !== undefined && !getMatchingModes(choice).some((item) => JSON.stringify(item) === JSON.stringify(args.mode))) throw new Error("所选模式不受当前模型支持或不适用于当前引用，请根据模型能力及已连接素材选择");
     if (args.generateAudio !== undefined && choice.audio !== "optional" && args.generateAudio !== (choice.audio === true)) throw new Error("当前模型不支持切换声音，请查看 getConfig 返回的 audio 能力");
     const other = getModelFormValues(choice, choice === selectedModel.value ? data.value.other : {}, args.other);
@@ -947,6 +970,7 @@ nodeTools.register({
     data.value.duration = duration;
     data.value.resolution = resolution;
     data.value.ratio = ratio;
+    if (args.ratio !== undefined) ratioExplicit = true;
     if (args.mode !== undefined) data.value.mode = JSON.stringify(args.mode);
     if (args.generateAudio !== undefined) data.value.generateAudio = args.generateAudio;
     data.value.other = other;

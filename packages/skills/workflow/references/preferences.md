@@ -40,7 +40,7 @@ AGENTS.md 里固定四节：画风、模型、画幅、生产偏好。
 | 项 | 建议 |
 |---|---|
 | 图片模型 | 优先选用已配置的豆包/Dola（Seedream 系列）、Muse（Muse Image）、ComfyUI 本地（Qwen Image 2.1 / Ming Image 0.2 / MOSS-Image）或云端 API 图片模型，分辨率从较低档起步 |
-| 视频模型 | 优先选用已配置的豆包/Dola（Seedance 2.5 / 2.5 Flash / 2.0 系列）、Muse（Muse Video）、ComfyUI 本地（MiniMax H3，百万像素档位如 `0.9MP`）或云端 API 视频模型，分辨率从较低档起步 |
+| 视频模型 | 优先选用已配置的豆包/Dola（按账号权益选择 Seedance 2.6 / 2.5 / 2.0 系列或 Dola Dreamina）、Muse（Muse Video）、ComfyUI 本地（MiniMax H3，百万像素档位如 `0.9MP`）或云端 API 视频模型，分辨率从较低档起步 |
 | 语音配音 | 统一语音节点（`remote-audioGenerationNode`）支持云端音频及本地 Breeze-TTS-2（音色设计/声音克隆/声音替换） |
 
 最低档是起点：成片需要更高画质时再升（或使用 SeedVR2 3B 图片/视频放大与老照片修复节点增强），不默认升。

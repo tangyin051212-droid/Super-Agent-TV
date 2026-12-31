@@ -31,6 +31,52 @@ export const defaultCanvasShortcuts = {
 export type CanvasShortcutAction = keyof typeof defaultCanvasShortcuts;
 export type CanvasShortcuts = Record<CanvasShortcutAction, string>;
 
+export const defaultFreeCanvasShortcuts = {
+  group: `${primaryModifier}+KeyG`,
+  ungroup: isMac ? "Shift+Meta+KeyG" : "Ctrl+Shift+KeyG",
+  mergeDown: `${primaryModifier}+KeyE`,
+  mergeSelected: isMac ? "Alt+Meta+KeyE" : "Ctrl+Alt+KeyE",
+  mergeVisible: isMac ? "Shift+Meta+KeyE" : "Ctrl+Shift+KeyE",
+};
+export type FreeCanvasShortcutAction = keyof typeof defaultFreeCanvasShortcuts;
+export type FreeCanvasShortcuts = Record<FreeCanvasShortcutAction, string>;
+
+export const freeCanvasShortcutFields: { id: FreeCanvasShortcutAction; label: string; hint: string }[] = [
+  { id: "group", label: "图层编组", hint: "将选中图层编为一组" },
+  { id: "ungroup", label: "取消编组", hint: "解散所选图层所在编组" },
+  { id: "mergeDown", label: "向下合并图层", hint: "合并到紧邻的下一图层" },
+  { id: "mergeSelected", label: "合并所选图层", hint: "合并多选的图层" },
+  { id: "mergeVisible", label: "合并可见图层", hint: "合并所有可见图层" },
+];
+
+export function normalizeFreeCanvasShortcuts(raw: unknown): FreeCanvasShortcuts {
+  const source = raw && typeof raw === "object" && !Array.isArray(raw) ? raw as Record<string, unknown> : {};
+  const explicit = new Map<FreeCanvasShortcutAction, string>();
+  const accepted: string[] = [];
+  for (const field of freeCanvasShortcutFields) {
+    const value = source[field.id];
+    if (typeof value !== "string") continue;
+    const binding = normalizeShortcut(value);
+    if (binding === undefined || !isShortcutAllowed({}, binding)) continue;
+    const bindings = getShortcutBindings(binding);
+    if (bindings.some(item => accepted.includes(item))) continue;
+    explicit.set(field.id, binding);
+    accepted.push(...bindings);
+  }
+  const result = { ...defaultFreeCanvasShortcuts };
+  for (const field of freeCanvasShortcutFields) {
+    if (explicit.has(field.id)) {
+      result[field.id] = explicit.get(field.id)!;
+      continue;
+    }
+    const binding = defaultFreeCanvasShortcuts[field.id];
+    const bindings = getShortcutBindings(binding);
+    result[field.id] = bindings.some(item => accepted.includes(item)) ? "" : binding;
+    if (result[field.id]) accepted.push(...bindings);
+  }
+  return result;
+}
+
 export const canvasShortcutFields: {
   id: CanvasShortcutAction;
   label: string;
@@ -100,7 +146,7 @@ export function isModifierShortcut(binding: string) {
   return !!binding && binding.split("+").every(part => modifiers.includes(part));
 }
 
-export function isShortcutAllowed(field: typeof canvasShortcutFields[number], binding: string) {
+export function isShortcutAllowed(field: { hold?: boolean; allowNone?: boolean; gesture?: "drag" | "wheel" | "click" }, binding: string) {
   return getShortcutBindings(binding).every(value => value === "None" ? field.allowNone === true : field.gesture === "drag" || field.gesture === "click"
     ? isModifierShortcut(value) : field.hold || !isModifierShortcut(value));
 }

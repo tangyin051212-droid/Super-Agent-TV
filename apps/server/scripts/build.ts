@@ -31,3 +31,4 @@ await cp(resolve(projectDir, "packages/skills"), skillsOutput, { recursive: true
 const providersOutput = resolve(projectDir, "build/providers");
 await rm(providersOutput, { recursive: true, force: true });
 await cp(resolve(projectDir, "packages/providers/builtin"), providersOutput, { recursive: true });
+await cp(resolve(projectDir, "apps/server/src/utils/chatgpt/native"), resolve(outputDirectory, "native"), { recursive: true });

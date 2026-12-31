@@ -23,6 +23,7 @@
 | `resize` / `reset` | `width,height`。resize 缩放现有图层与布局，字号单独调整。reset 仅在明确要求清空时用 `discard:true`。单边不超过 8192，单层不超过 16777216 像素，最多 32 层，总像素另有限制。 |
 | `base` / `prompt` | `key` 取当前 sourceKey 或连入图片的 key，null 移除连线底图，保留绘制层。`prompt` 修改全局提示词。 |
 | `addLayer` / `updateLayer` / `selectLayer` / `deleteLayer` | 新增可传工作区图片 `path`，省略即透明层。按 `id` 改 `name,x,y,width,height,rotation,opacity,hidden,locked,index`；角度绕图层中心，透明度 0–1；顺序从底部 0 开始，背景层不可重排或删除。 |
+| `groupLayers` / `ungroupLayers` / `mergeLayers` | `groupLayers` 传非背景图层 `ids`（至少 2 个）与可选 `name` 编组，保持相邻与相对叠放次序；`ungroupLayers` 传 `groupIds` 取消编组；`mergeLayers` 传 `ids`（至少 2 个、未锁定图层）按从底到顶顺序合并进最底层目标图层并继承其分组。 |
 | `addRegion` / `updateRegion` / `deleteRegion` | 添加给 `x,y,width,height,prompt`；MOSS 布局可设 `character:true`。修改或删除用 `id`。空提示词的选框可用于编辑，但发起生成前要填好。 |
 | `addText` / `updateText` / `deleteText` | 坐标尺寸、`text`、`autoWidth` 和 `style`。按 `id` 局部更新。样式支持 `fontSize,fontFamily,lineHeight,letterSpacing,align,color,bold`。颜色为 #RRGGBB，行距为倍数。 |
 | `stroke` / `fill` / `erase` | 只作用于可绘制的活动层或指定 `layerId`。笔迹 `tool` 为 brush 或 eraser，`points` 每条 1–2048 点，每批至多 8192 点，`brushSize` 1–200。填充和擦除传已有 `regionId`，填充另传 `color`。变换后要绘制请另建透明层。 |

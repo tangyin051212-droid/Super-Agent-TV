@@ -362,15 +362,15 @@ async function saveMark() {
 async function createInpaint(input: InpaintDraftInput, signal: AbortSignal) {
   if (busy.value || mode.value !== "inpaint") throw new Error("请先进入局部重绘");
   if (!input.prompt.trim()) throw new Error("请输入重绘提示词");
-  if (!nodeTypes?.value?.["remote-imageGenerationNode"]) throw new Error("请先启用图片生成节点插件");
   const layer = paintCanvas.value;
   if (!layer || !layer.getContext("2d")?.getImageData(0, 0, layer.width, layer.height).data.some((value, index) => index % 4 === 3 && value)) throw new Error("请先涂抹需要重绘的区域");
   const workspace = files.getWorkspaceFiles();
   const controller = operation = new AbortController();
   const requestSignal = AbortSignal.any([signal, controller.signal]);
-  const nodeId = crypto.randomUUID();
+  const currentNodeId = (node as { id?: string }).id || crypto.randomUUID();
+  const inpaintDir = `${files.nodeMediaOutputDirectory(currentNodeId, "image")}/inpaint`;
   busy.value = true;
-  let committed = false;
+  let uploaded = false;
   let canvas: HTMLCanvasElement | undefined;
   try {
     requestSignal.throwIfAborted();
@@ -378,39 +378,53 @@ async function createInpaint(input: InpaintDraftInput, signal: AbortSignal) {
     canvas = drawing.canvas;
     const context = drawing.context;
     context.drawImage(sourceImage.value!, 0, 0);
-    const original = await uploadNodeFile(workspace, nodeId, await toFile(canvas));
+    const originalUploaded = await uploadNodeFile(workspace, currentNodeId, await toFile(canvas));
     requestSignal.throwIfAborted();
     context.globalAlpha = 0.55;
     context.drawImage(layer, 0, 0);
     context.globalAlpha = 1;
-    const guide = await uploadNodeFile(workspace, nodeId, await toFile(canvas));
+    const guideUploaded = await uploadNodeFile(workspace, currentNodeId, await toFile(canvas));
     requestSignal.throwIfAborted();
-    const mask = await uploadNodeFile(workspace, nodeId, await toFile(layer));
+    const maskUploaded = await uploadNodeFile(workspace, currentNodeId, await toFile(layer));
     requestSignal.throwIfAborted();
-    // ACT: 编辑素材放入子目录，避免混入只扫描节点目录顶层的生成历史。
-    const directory = `${files.nodeMediaOutputDirectory(nodeId, "image")}/inpaint`;
-    await workspace.mkdir(directory);
-    const paths = [original, guide, mask].map(path => `${directory}/${path.split("/").at(-1)}`);
-    for (const [index, path] of [original, guide, mask].entries()) {
+    // 重绘辅助素材放到 inpaint 子目录，避免混入只扫描节点目录顶层的生成历史。
+    await workspace.mkdir(inpaintDir).catch(() => {});
+    const paths = [originalUploaded, guideUploaded, maskUploaded].map(path => `${inpaintDir}/${path.split("/").at(-1)}`);
+    for (const [index, path] of [originalUploaded, guideUploaded, maskUploaded].entries()) {
       requestSignal.throwIfAborted();
       await workspace.rename(path, paths[index]!);
     }
+    uploaded = true;
     const result = await createVariation({
-      label: translate("涂抹重画"), nodeId, prompt: buildInpaintPrompt(input.prompt),
+      label: translate("局部重绘"),
+      nodeId: currentNodeId,
+      prompt: input.prompt.trim(),
       model: typeof node.data.model === "string" ? node.data.model : "",
       size: typeof node.data.size === "string" ? node.data.size : "",
-      ratio: typeof node.data.ratio === "string" ? node.data.ratio : "16:9",
-      inpaint: { source: node.data.outputs?.image?.value?.url ?? "", original: paths[0]!, guide: paths[1]!, mask: paths[2]!, images: input.images ?? [] },
+      ratio: typeof node.data.ratio === "string" && node.data.ratio !== "auto" ? node.data.ratio : "16:9",
+      inpaint: {
+        source: (node.data.outputs as Record<string, { value?: { url?: string } }> | undefined)?.image?.value?.url ?? "",
+        original: paths[0]!,
+        guide: paths[1]!,
+        mask: paths[2]!,
+        images: input.images ?? [],
+      },
     }, requestSignal);
-    if (input.generate) await getNodeTools().call({ nodeId, name: "node:generateImage", args: {} }, requestSignal);
-    committed = true;
+    uploaded = false; // 生命周期交由 result.done 结束时清理 inpaint 子目录
+    if (result.done) {
+      void result.done.finally(() => {
+        void workspace.remove(inpaintDir, true).catch(() => {});
+      });
+    } else {
+      await workspace.remove(inpaintDir, true).catch(() => {});
+    }
     cancel();
     return result;
   } finally {
     if (canvas) canvas.width = canvas.height = 0;
-    if (!committed) await workspace.remove(files.nodeMediaOutputDirectory(nodeId, "image"), true).catch(error => {
-      if (error?.response?.data?.data?.code !== "ENOENT") showNodeError(error, "重绘临时文件清理失败");
-    });
+    if (uploaded) {
+      await workspace.remove(inpaintDir, true).catch(() => {});
+    }
     operation = undefined;
     busy.value = false;
   }

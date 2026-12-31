@@ -1,9 +1,19 @@
 import { imageFingerprint, imageFingerprintPattern, nearlySameImage } from "@/utils/media/imageFingerprint";
 import { validateVideo } from "@/utils/media/validateVideo";
 import { captureTurn, inspectReply, threadPath } from "./reply";
+import { MuseQuotaError } from "./quota";
+import { maxMuseAudioBytes, maxMuseVideoSeconds, maxRefFiles, maxVideoImages, MuseReferenceError, readReferenceSeconds, validateMuseCounts } from "./references";
 import { z } from "zod";
 import { withTaskTab, withNativeDownload, withForeground } from "@/utils/media/taskTabs";
-import { visibleLogin, loginFromProfile, readAccountPanel } from "@/utils/media/loginIdentity";
+import { applyConsistentHeadlessUserAgent } from "@/utils/media/browserHeadless";
+import { ensureEnglishPrompt } from "@/utils/media/promptEnglish";
+import { visibleLogin, loginFromProfile, readAccountPanel, cacheAvatar, cleanSubscriptionLabel, hasMojibakeText, repairMojibakeText } from "@/utils/media/loginIdentity";
+import {
+  accountErrorNotice,
+  accountReadNotice,
+  classifyAccountError,
+  type AccountReadStatus,
+} from "@/utils/media/errorNotice";
 import { maskedLogin } from "@super-agent-tv/providers/loginAccount";
 import { createHash, randomBytes, randomUUID } from "node:crypto";
 import net, { type AddressInfo } from "node:net";
@@ -29,6 +39,7 @@ import {
   type LoginPromptStepPayload,
 } from "./loginPrompt";
 import { fetchWithProxy, MuseProxyRelay, normalizeProxy } from "./proxyRelay";
+import { resolveLiveProxy } from "@/utils/chatgpt/apiClient";
 import type {
   MuseAccountRecord,
   MuseGeneratedAsset,
@@ -43,24 +54,33 @@ import type {
 const museOrigin = "https://muse.ai";
 const museLoginUrl = "https://muse.ai/";
 const museNewThreadUrl = "https://muse.ai/thread/new";
+
+// 本机直连 muse.ai 常被网络阻断（ECONNRESET），当账号未显式配置代理时自动使用系统/本地可用代理，
+// 保证后台无头生成、会话归档与 5 小时额度复查均能正常连通，不弹任何窗口。
+let cachedSystemProxy: { value: MuseProxyConfig | null; expiresAt: number } | null = null;
+async function resolveEffectiveMuseProxy(accountProxy?: MuseProxyConfig | null): Promise<MuseProxyConfig | null> {
+  if (accountProxy?.server) return accountProxy;
+  if (cachedSystemProxy && cachedSystemProxy.expiresAt > Date.now()) return cachedSystemProxy.value;
+  const live = await resolveLiveProxy().catch(() => "");
+  const value: MuseProxyConfig | null = live ? { server: live, username: "", password: "" } : null;
+  cachedSystemProxy = { value, expiresAt: Date.now() + 2 * 60 * 1000 };
+  return value;
+}
 const defaultUserAgent =
   "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/136.0.0.0 Safari/537.36";
 
-const maxRefFiles = 10;
-const maxSingleRefBytes = 40 * 1024 * 1024;
-const maxTotalRefBytes = 100 * 1024 * 1024;
+const maxImageRefs = 10;
+const videoRatios = z.enum(["16:9", "9:16", "1:1", "4:3", "3:4", "21:9"]);
+const videoDuration = z.int().min(4).max(30);
+const maxSingleImageBytes = 40 * 1024 * 1024;
+const maxTotalImageBytes = 100 * 1024 * 1024;
 
 export class MuseAuthError extends Error {
+  readonly status = 401;
+  readonly code = "AUTH_EXPIRED";
   constructor(message: string) {
     super(message);
     this.name = "MuseAuthError";
-  }
-}
-
-export class MuseQuotaError extends Error {
-  constructor(message: string) {
-    super(message);
-    this.name = "MuseQuotaError";
   }
 }
 
@@ -198,6 +218,16 @@ export async function renewSessionHttp(
   const mergedExp: Record<string, number> = { ...account.cookiesExp };
   let rotated = false;
 
+  const applySetCookies = (headers: Headers) => {
+    const { cookies, cookiesExp } = parseSetCookieHeaders(headers);
+    for (const [name, value] of Object.entries(cookies)) {
+      rotated = true;
+      mergedCookies[name] = value;
+      if (cookiesExp[name]) mergedExp[name] = cookiesExp[name];
+      else delete mergedExp[name];
+    }
+  };
+
   const callSession = async () => {
     const signal = options.signal
       ? AbortSignal.any([AbortSignal.timeout(20000), options.signal])
@@ -216,16 +246,9 @@ export async function renewSessionHttp(
         redirect: "manual",
         signal,
       },
-      account.proxy,
+      await resolveEffectiveMuseProxy(account.proxy),
     );
-    const setCookies = parseSetCookieHeaders(response.headers);
-    if (Object.keys(setCookies.cookies).length > 0) {
-      rotated = true;
-      Object.assign(mergedCookies, setCookies.cookies);
-    }
-    if (Object.keys(setCookies.cookiesExp).length > 0) {
-      Object.assign(mergedExp, setCookies.cookiesExp);
-    }
+    applySetCookies(response.headers);
     return response;
   };
 
@@ -234,7 +257,11 @@ export async function renewSessionHttp(
     await museStore.mergeCookies(account.id, mergedCookies, mergedExp);
   }
 
-  if (response.status === 401 || response.status === 302 || response.status === 307) {
+  const location = response.headers.get("location");
+  const redirect = location && URL.canParse(location, museOrigin) ? new URL(location, museOrigin) : null;
+  const loginRedirect = response.status >= 300 && response.status < 400 && redirect?.origin === museOrigin
+    && /^\/(?:login|signin|sign-in|auth|oauth)(?:\/|$)/i.test(redirect.pathname);
+  if (response.status === 401 || loginRedirect) {
     if (persist && account.id) {
       await museStore.markError(account.id, `会话已失效 (HTTP ${response.status})，请重新登录或更新 Cookie`, {
         permanentAuth: true,
@@ -299,16 +326,9 @@ export async function renewSessionHttp(
           redirect: "manual",
           signal: wakeSignal,
         },
-        account.proxy,
+        await resolveEffectiveMuseProxy(account.proxy),
       );
-      const wakeCookies = parseSetCookieHeaders(wakeResp.headers);
-      if (Object.keys(wakeCookies.cookies).length > 0) {
-        rotated = true;
-        Object.assign(mergedCookies, wakeCookies.cookies);
-      }
-      if (Object.keys(wakeCookies.cookiesExp).length > 0) {
-        Object.assign(mergedExp, wakeCookies.cookiesExp);
-      }
+      applySetCookies(wakeResp.headers);
       if (vmState.toUpperCase() !== "RUNNING") {
         for (let attempt = 0; attempt < 3; attempt++) {
           await sleep(1500, options.signal);
@@ -422,12 +442,12 @@ async function ensureHeadlessBrowser(): Promise<HeadlessBrowserHandle> {
       detected.path,
       "--headless=new",
       "--no-sandbox",
-      "--disable-gpu",
       "--disable-dev-shm-usage",
       "--disable-background-networking",
       "--disable-sync",
       "--no-first-run",
       "--no-default-browser-check",
+      "--disable-blink-features=AutomationControlled",
       "--autoplay-policy=no-user-gesture-required",
       "--disable-background-timer-throttling",
       "--disable-backgrounding-occluded-windows",
@@ -443,6 +463,7 @@ async function ensureHeadlessBrowser(): Promise<HeadlessBrowserHandle> {
       stdout: "ignore",
       stderr: "ignore",
       stdin: "ignore",
+      windowsHide: true,
     });
 
     try {
@@ -490,6 +511,7 @@ async function openAccountWindow<T>(
   signal?: AbortSignal,
 ): Promise<T> {
   signal?.throwIfAborted();
+  // 1. 确保宿主浏览器以可用的出口代理启动（账号级代理在 BrowserContext 层覆盖）
   const browser = await ensureHeadlessBrowser();
   const browserCdp = await new MuseCdpClient().connect(browser.browserWsUrl);
   let proxyRelay: MuseProxyRelay | null = null;
@@ -501,8 +523,9 @@ async function openAccountWindow<T>(
 
   try {
     const contextParams: Record<string, unknown> = { disposeOnDetach: true };
-    if (account.proxy?.server) {
-      proxyRelay = new MuseProxyRelay(account.proxy);
+    const effectiveProxy = await resolveEffectiveMuseProxy(account.proxy);
+    if (effectiveProxy?.server) {
+      proxyRelay = new MuseProxyRelay(effectiveProxy);
       const localProxy = await proxyRelay.start();
       contextParams.proxyServer = localProxy;
       contextParams.proxyBypassList = "<-loopback>";
@@ -525,6 +548,8 @@ async function openAccountWindow<T>(
     await pageCdp.send("Page.enable");
     await pageCdp.send("Runtime.enable");
     await pageCdp.send("DOM.enable");
+    await applyConsistentHeadlessUserAgent((method, params, timeout) => pageCdp!.send(method, params, timeout));
+    await pageCdp.send("Emulation.setFocusEmulationEnabled", { enabled: true }).catch(() => {});
     await pageCdp.send("Emulation.setDeviceMetricsOverride", {
       width: 1440,
       height: 2400,
@@ -628,9 +653,11 @@ async function waitForMuseReady(page: MuseCdpClient, timeoutMs = 90000, signal?:
       const connecting = /connecting\\.\\.\\.|正在连接|連線中/i.test(bodyText);
       const connected = /已连接|已連線|\\bconnected\\b/i.test(bodyText)
         || Boolean(document.querySelector('[data-testid="hatch-composer-send-button"], button[aria-label*="语音"], button[aria-label*="voice" i]'));
-      const isLoginPage =
-        /\\/(login|signin|sign-in|auth|oauth)/i.test(location.pathname) ||
-        (/登录或创建账户|continue with google|sign in|log in/i.test(bodyText) && !ta);
+      const loginControl = [...document.querySelectorAll('button, [role="button"], input[type="email"], input[type="tel"]')].some(el =>
+        el.getClientRects().length && !el.closest('aside,nav,article,[hidden],[aria-hidden=true],.hatch-chat-groupable-bubble') &&
+        (el.matches('input') || /^(?:登录|登入|continue with google|sign in|log in)$/i.test(el.innerText?.trim())));
+      const isLoginPage = !ta && (/^\\/(login|signin|sign-in|auth|oauth)(?:\\/|$)/i.test(location.pathname) ||
+        (loginControl && /登录或创建账户|continue with google|sign in|log in/i.test(bodyText)));
       return {
         url,
         readyState: document.readyState,
@@ -690,13 +717,34 @@ async function waitForMuseReady(page: MuseCdpClient, timeoutMs = 90000, signal?:
     await sleep(600, signal);
   }
 
+  if (lastStage === "networkError") {
+    throw Object.assign(new Error("Muse 网络问题，工作台无法打开，请检查网络连接或代理。"), { code: "NETWORK_ERROR", status: 503 });
+  }
   throw Object.assign(new Error("Muse 工作台未就绪，本次未提交。"), { code: "MEDIA_TASK_FAILED" });
 }
 
 async function navigateMuseWorkspace(page: MuseCdpClient, signal?: AbortSignal) {
   // 新标签默认置后，工作台首次初始化需要可见；仅导航阶段短暂占用前台。
-  const result = await withForeground(page, () => page.send("Page.navigate", { url: museNewThreadUrl }, 25000), signal);
-  if (result.errorText) console.warn("[Muse 页面]", String(result.errorText).match(/ERR_[A-Z_]+/)?.[0] ?? "navigationFailed");
+  // 慢代理下 25s CDP 超时会导致整次任务直接失败（CDP 调用超时: Page.navigate），改为 60s 超时并自动重试 3 次。
+  let lastErr: unknown;
+  for (let attempt = 0; attempt < 3; attempt++) {
+    signal?.throwIfAborted();
+    try {
+      const result = await withForeground(page, () => page.send("Page.navigate", { url: museNewThreadUrl }, 60000), signal);
+      if (result.errorText) console.warn("[Muse 页面]", String(result.errorText).match(/ERR_[A-Z_]+/)?.[0] ?? "navigationFailed");
+      if (result.errorText && !/ERR_ABORTED/i.test(String(result.errorText))) {
+        throw new Error(`Muse 页面导航失败：${String(result.errorText)}`);
+      }
+      return;
+    } catch (error) {
+      signal?.throwIfAborted();
+      lastErr = error;
+      const href = await page.js<string>("location.href || ''", { timeoutMs: 5000 }).catch(() => "");
+      if (href.startsWith(museOrigin) && !href.startsWith("chrome-error:")) return;
+      await sleep(2000 * (attempt + 1), signal);
+    }
+  }
+  throw lastErr instanceof Error ? lastErr : new Error(String(lastErr || "Muse 页面导航失败"));
 }
 
 async function openNewThread(page: MuseCdpClient, signal?: AbortSignal): Promise<void> {
@@ -720,6 +768,10 @@ type ActiveLoginRuntime = {
   stopped: boolean;
   lastSyncedAt: number;
   loginIdentity: string;
+  savedAccountId: string | null;
+  lastCapturedCookies: Record<string, string> | null;
+  lastCapturedExp: Record<string, number> | null;
+  finalizing: boolean;
 };
 
 let activeLogin: ActiveLoginRuntime | null = null;
@@ -812,6 +864,10 @@ async function finalizeLoginCapture(runtime: ActiveLoginRuntime, force: boolean)
     const cookies = read.cookies;
     const cookiesExp = read.cookiesExp;
     const currentSess = cookies[museEssentialCookie] ?? "";
+    if (currentSess) {
+      runtime.lastCapturedCookies = { ...cookies };
+      runtime.lastCapturedExp = { ...cookiesExp };
+    }
     const isSessionMode = runtime.state.mode === "session";
 
     if (isSessionMode) {
@@ -830,13 +886,11 @@ async function finalizeLoginCapture(runtime: ActiveLoginRuntime, force: boolean)
             if (runtime.stopped) return false;
             if (identity) await museStore.updateAccount(runtime.state.targetAccountId, { loginAccount: identity });
           }
-          await museStore.mergeCookies(runtime.state.targetAccountId, cookies, cookiesExp, {
-            replaceAll: false,
-            markOk: true,
-          }).catch(() => {});
+          // 窗口会先读到预注入的 Cookie，不能据此清除平台确认的登录失效。
+          await museStore.mergeCookies(runtime.state.targetAccountId, cookies, cookiesExp).catch(() => {});
           runtime.lastSyncedAt = Date.now();
           updateLoginState({
-            message: "已打开 Muse 账号会话（最新 Cookie 已同步），操作完成后点击「已完成，同步并关闭」或直接关闭窗口。",
+            message: "已打开 Muse 官方页面，可在窗口内完成登录或安全码验证；完成后关闭窗口或点击「已完成，同步并关闭」自动识别账号。",
           });
         }
         return false;
@@ -908,8 +962,9 @@ async function finalizeLoginCapture(runtime: ActiveLoginRuntime, force: boolean)
     if (!force) await sleep(1000);
 
     const latest = await runtime.browser.readDomainCookies(["muse.ai"], [`${museOrigin}/`]).catch(() => read);
-    const finalCookies = Object.keys(latest.cookies).length >= Object.keys(cookies).length ? latest.cookies : cookies;
-    const finalExp = { ...cookiesExp, ...latest.cookiesExp };
+    const snapshot = latest.cookies[museEssentialCookie] ? latest : read;
+    const finalCookies = snapshot.cookies;
+    let finalExp = snapshot.cookiesExp;
 
     let verifiedOk = false;
     try {
@@ -918,7 +973,6 @@ async function finalizeLoginCapture(runtime: ActiveLoginRuntime, force: boolean)
         label: runtime.state.label,
         cookies: finalCookies,
         cookiesExp: finalExp,
-        expiryAnchor: Date.now() / 1000,
         enabled: true,
         status: "unknown",
         lastError: "",
@@ -933,10 +987,10 @@ async function finalizeLoginCapture(runtime: ActiveLoginRuntime, force: boolean)
       };
       const session = await renewSessionHttp(tempRecord, { wakeVm: true, persist: false });
       Object.assign(finalCookies, session.cookies);
-      Object.assign(finalExp, session.cookiesExp);
+      finalExp = session.cookiesExp;
       verifiedOk = session.ok;
     } catch (error) {
-      if (error instanceof MuseAuthError && !force) {
+      if (error instanceof MuseAuthError) {
         updateLoginState({
           status: "waiting",
           message: "等待 Muse 账号完成登录验证中…",
@@ -946,15 +1000,22 @@ async function finalizeLoginCapture(runtime: ActiveLoginRuntime, force: boolean)
       verifiedOk = false;
     }
 
-    let savedId = "";
-    if ((runtime.state.mode === "relogin" || runtime.state.mode === "session") && runtime.state.targetAccountId) {
-      const updated = await museStore.mergeCookies(runtime.state.targetAccountId, finalCookies, finalExp, {
+    let savedId = runtime.state.targetAccountId ?? runtime.savedAccountId ?? null;
+    if (!savedId && runtime.state.mode === "add") {
+      // 顶栏登录若登录的是已存在的 Muse 账号，按核心会话 Cookie 去重合并到原卡片，不制造重复卡片。
+      const sessValue = finalCookies[museEssentialCookie];
+      const all = await museStore.listAccounts().catch(() => []);
+      const duplicate = sessValue ? all.find(item => item.cookies?.[museEssentialCookie] === sessValue) : undefined;
+      if (duplicate) savedId = duplicate.id;
+    }
+    if (savedId) {
+      const updated = await museStore.mergeCookies(savedId, finalCookies, finalExp, {
         replaceAll: runtime.state.mode === "relogin",
-        resetAnchor: true,
         markOk: verifiedOk,
       });
-      savedId = updated?.id ?? runtime.state.targetAccountId;
-    } else {
+      if (!updated) savedId = null;
+    }
+    if (!savedId) {
       const created = await museStore.addAccount({
         label: runtime.state.label || undefined,
         cookies: finalCookies,
@@ -964,9 +1025,26 @@ async function finalizeLoginCapture(runtime: ActiveLoginRuntime, force: boolean)
       });
       savedId = created.id;
     }
+    runtime.savedAccountId = savedId;
 
     const identity = (await loginFromProfile(await runtime.browser.listPages().catch(() => latest.pages), "muse.ai")) || runtime.loginIdentity;
     if (identity && savedId) await museStore.updateAccount(savedId, { loginAccount: identity });
+    runtime.finalizing = true;
+    updateLoginState({
+      active: true,
+      status: "capturing",
+      accountId: savedId,
+      prompt: null,
+      message: "登录成功，正在自动识别头像、昵称、邮箱或手机号、套餐与词元额度…",
+    });
+    // 先关闭交互登录窗口释放 profile，再以待命 Cookie 在独立无头浏览器里做与「重新识别」完全一致的整套识别。
+    await runtime.browser.close().catch(() => {});
+    if (savedId) {
+      await queryAccountQuota(savedId).catch(error => {
+        console.warn("[Muse 登录后整套识别]", error instanceof Error ? error.message.slice(0, 160) : String(error).slice(0, 160));
+        return null;
+      });
+    }
     updateLoginState({
       active: false,
       status: "success",
@@ -974,10 +1052,8 @@ async function finalizeLoginCapture(runtime: ActiveLoginRuntime, force: boolean)
       prompt: null,
       message:
         runtime.state.mode === "session"
-          ? "已同步最新 Muse 账号会话并关闭窗口！"
-          : runtime.state.mode === "relogin"
-            ? "重新登录成功，账号 Cookie 已更新！"
-            : "登录成功，Muse 账号已自动导入！",
+          ? "已同步最新 Muse 账号会话并完成资料识别！"
+          : "登录成功，已自动识别账号资料与词元额度！",
     });
     await cleanupLoginRuntime(runtime);
     return true;
@@ -1035,6 +1111,9 @@ export async function startInteractiveLogin(params: {
     targetAccountId = existingAccount.id;
     label = label || existingAccount.label;
     if (!proxyConfig && existingAccount.proxy) proxyConfig = existingAccount.proxy;
+  }
+  if (!proxyConfig?.server) {
+    proxyConfig = (await resolveEffectiveMuseProxy(null)) ?? proxyConfig;
   }
 
   const port = await findFreePort();
@@ -1141,20 +1220,84 @@ export async function startInteractiveLogin(params: {
     stopped: false,
     lastSyncedAt: 0,
     loginIdentity: "",
+    savedAccountId: params.accountId ?? null,
+    lastCapturedCookies: null,
+    lastCapturedExp: null,
+    finalizing: false,
   };
   activeLogin = runtime;
 
   browser.onExit(() => {
-    if (runtime.stopped) return;
+    if (runtime.stopped || runtime.finalizing) return;
     if (lastLoginState.status === "waiting" || lastLoginState.status === "capturing") {
-      if (runtime.state.mode === "session" && runtime.lastSyncedAt > 0) {
+      if (runtime.state.mode === "session" && runtime.state.targetAccountId) {
+        const accId = runtime.state.targetAccountId;
         updateLoginState({
           active: false,
-          status: "success",
-          accountId: runtime.state.targetAccountId,
+          status: "capturing",
+          accountId: accId,
           prompt: null,
-          message: "Muse 账号会话窗口已关闭，最新登录态已自动同步。",
+          message: "窗口已关闭，正在核对最新登录态并识别账号资料…",
         });
+        void queryAccountQuota(accId)
+          .then(() => {
+            if (!runtime.stopped) {
+              updateLoginState({
+                status: "success",
+                accountId: accId,
+                message: "Muse 账号已同步最新登录态并完成整套资料识别。",
+              });
+            }
+          })
+          .catch(() => {
+            if (!runtime.stopped) {
+              updateLoginState({
+                status: "cancelled",
+                message: "窗口已关闭，账号尚未完成登录验证，卡片保持原有资料并标记登录已过期。",
+              });
+            }
+          })
+          .finally(() => {
+            void cleanupLoginRuntime(runtime);
+          });
+        return;
+      } else if (runtime.lastCapturedCookies?.[museEssentialCookie]) {
+        // 用户在登录成功后直接手动关闭了窗口：已捕获登录 Cookie，立即落盘并执行整套识别，绝不丢弃登录成果。
+        runtime.finalizing = true;
+        const capturedCookies = { ...runtime.lastCapturedCookies };
+        const capturedExp = { ...(runtime.lastCapturedExp ?? {}) };
+        void (async () => {
+          try {
+            const sessValue = capturedCookies[museEssentialCookie]!;
+            const all = await museStore.listAccounts().catch(() => []);
+            const duplicate = all.find(item => item.cookies?.[museEssentialCookie] === sessValue);
+            const existingTargetId = runtime.state.targetAccountId ?? runtime.savedAccountId ?? duplicate?.id ?? null;
+            let accId = existingTargetId;
+            if (accId) {
+              await museStore.mergeCookies(accId, capturedCookies, capturedExp, { markOk: true });
+            } else {
+              const created = await museStore.addAccount({
+                label: runtime.state.label || undefined,
+                cookies: capturedCookies,
+                cookiesExp: capturedExp,
+                proxy: runtime.proxyConfig,
+                status: "ok",
+              });
+              accId = created.id;
+            }
+            runtime.savedAccountId = accId;
+            updateLoginState({ active: false, status: "capturing", accountId: accId, prompt: null, message: "窗口已关闭，正在后台自动识别账号资料与词元…" });
+            await queryAccountQuota(accId).catch(() => null);
+            if (!runtime.stopped) {
+              updateLoginState({ active: false, status: "success", accountId: accId, prompt: null, message: "Muse 账号已登录并自动完成资料识别。" });
+            }
+          } catch {
+            if (!runtime.stopped) updateLoginState({ active: false, status: "cancelled", message: "窗口已关闭，已保留已捕获的账号登录态。" });
+          } finally {
+            await cleanupLoginRuntime(runtime);
+          }
+        })();
+        return;
       } else {
         updateLoginState({
           active: false,
@@ -1167,19 +1310,8 @@ export async function startInteractiveLogin(params: {
     void cleanupLoginRuntime(runtime);
   });
 
-  const maxDurationMs = 10 * 60 * 1000;
   runtime.pollTimer = setInterval(() => {
-    if (runtime.stopped) return;
-    if (Date.now() - runtime.state.startedAt > maxDurationMs) {
-      updateLoginState({
-        active: false,
-        status: "error",
-        message: "等待登录超时（10 分钟），已自动关闭登录窗口。",
-        prompt: null,
-      });
-      void cleanupLoginRuntime(runtime);
-      return;
-    }
+    if (runtime.stopped || runtime.finalizing) return;
     void finalizeLoginCapture(runtime, false);
   }, 1000);
 
@@ -1274,6 +1406,26 @@ function readTokenQuota(text: string) {
   const left = pair && current != null && tokenTotal != null
     ? (/已用|used/i.test(pair[0]) ? tokenTotal - current : current) : tokenAmount(remaining?.[1], remaining?.[2]);
   const tokenRemaining = left != null && left >= 0 && (tokenTotal == null || left <= tokenTotal) ? left : undefined;
+
+  // Muse has used several layouts for the same value. In recent settings
+  // pages the label and the value are rendered on separate lines, and some
+  // locales put the unit after a `remaining / total` pair. Keep the explicit
+  // labelled matches above as the preferred source, then accept these stable
+  // token-only forms as a fallback.
+  if (tokenRemaining == null && tokenTotal == null) {
+    const labeled = text.match(new RegExp(`(?:词元|詞元|tokens?)\\s*(?:余额|餘額|余量|剩余|剩餘|balance|remaining|left)?\\s*[:：]?\\s*([\\d,.]+)\\s*(?:${unit}\\s*(?:\\/|of|／|之)\\s*([\\d,.]+)\\s*${unit})?\\s*(?:个)?\\s*(?:词元|詞元|tokens?)?`, "i"));
+    const pair = text.match(new RegExp(`([\\d,.]+)\\s*\\/\\s*([\\d,.]+)\\s*(?:个)?\\s*(?:词元|詞元|tokens?)`, "i"));
+    const match = labeled ?? pair;
+    if (match) {
+      const pairForm = match === pair;
+      const first = tokenAmount(match[1], pairForm ? undefined : match[2]);
+      const second = tokenAmount(pairForm ? match[2] : match[3], pairForm ? undefined : match[4]);
+      if (first != null && second != null) {
+        return { tokenRemaining: first <= second ? first : second - first, tokenTotal: second };
+      }
+      if (first != null) return { tokenRemaining: first, tokenTotal: undefined };
+    }
+  }
   return { tokenRemaining, tokenTotal };
 }
 
@@ -1287,17 +1439,17 @@ function parseQuotaText(rawText: string): MuseQuotaInfo {
 
   let weeklyUsedPct: number | null = null;
   let extraUsedPct: number | null = null;
-  const pctMatches = [...text.matchAll(/(\d{1,3}(?:\.\d+)?)\s*%/g)].map(m => Number(m[1]));
-  const weeklyBlock = text.match(/(?:Weekly|每[週周]|周限额|週限額|周额度|週額度)[\s\S]{0,120}?(\d{1,3}(?:\.\d+)?)\s*%/i);
-  if (weeklyBlock?.[1]) weeklyUsedPct = Number(weeklyBlock[1]);
-  else if (pctMatches.length > 0 && Number.isFinite(pctMatches[0])) weeklyUsedPct = pctMatches[0]!;
-
-  const extraBlock = text.match(/(?:Extra|Bonus|额外|額外|加购|加購)[\s\S]{0,120}?(\d{1,3}(?:\.\d+)?)\s*%/i);
-  if (extraBlock?.[1]) extraUsedPct = Number(extraBlock[1]);
-  else if (pctMatches.length > 1 && Number.isFinite(pctMatches[1])) extraUsedPct = pctMatches[1]!;
+  // 周使用率参与选号，不能从额外词元、优惠或任意第一个百分比推断。
+  const weeklyBlock = text.match(/(?:Weekly|this week|[每本][週周]|周限额|週限額|周额度|週額度)((?:(?!Extra|Bonus|额外|額外|加购|加購)[^%％]){0,100}?)(\d+(?:\.\d+)?)\s*[%％]/i);
+  if (weeklyBlock && Number(weeklyBlock[2]) <= 100) {
+    const pct = Number(weeklyBlock[2]);
+    weeklyUsedPct = /剩余|剩餘|remaining|left/i.test(weeklyBlock[1]) ? 100 - pct : pct;
+  }
+  const extraBlock = text.match(/(?:Extra|Bonus|额外|額外|加购|加購)(?:(?!Weekly|[每本][週周])[^%]){0,100}?(\d+(?:\.\d+)?)\s*[%％]/i);
+  if (extraBlock && Number(extraBlock[1]) <= 100) extraUsedPct = Number(extraBlock[1]);
 
   let weeklyReset = "";
-  const resetMatch = text.match(/(?:Resets?\s+(?:in\s+)?|重置(?:时间|時間)?\s*[:：]?\s*)([^\n]{2,48})/i);
+  const resetMatch = text.match(/(?:Resets?\b|重置(?:时间|時間)?)\s*[:：]?\s*(?:in\s+|on\s+|于|於)?([^\n]{2,48})/i);
   if (resetMatch?.[1]) weeklyReset = resetMatch[1].trim();
 
   let extraLeft: number | null = null;
@@ -1326,66 +1478,377 @@ function parseQuotaText(rawText: string): MuseQuotaInfo {
   };
 }
 
+/** 解析 Muse 官方「使用情况」Server Action 响应（RSC 行格式 1:{"success":true,"subscription":{...}} 或纯 JSON）。 */
+function parseMuseSubscriptionActionBody(input: string): MuseQuotaInfo | null {
+  if (!input || !input.includes('subscription')) return null;
+  // CDP 响应体可能按 Windows-1252 误解码 UTF-8 字节，统一反向还原。
+  const raw = repairMojibakeText(input);
+  const candidates: unknown[] = [];
+  const trimmed = raw.trim();
+  if (trimmed.startsWith('{')) {
+    try { candidates.push(JSON.parse(trimmed)); } catch { /* fallthrough */ }
+  }
+  for (const line of raw.split(/\r?\n/)) {
+    const idx = line.indexOf('{');
+    if (idx < 0) continue;
+    try { candidates.push(JSON.parse(line.slice(idx))); } catch { /* skip */ }
+  }
+  for (const c of candidates) {
+    const sub = (c as { subscription?: Record<string, unknown> })?.subscription;
+    if (!sub || typeof sub !== 'object') continue;
+    const tier = sub.tier as { name?: string } | undefined;
+    const usage = sub.usage as { percentUsed?: number } | undefined;
+    const rawPlan = String(sub.usageRowLabel || tier?.name || '').replace(/^Muse\s+/i, '').trim();
+    const statusSubtitle = String(sub.statusSubtitle || '');
+    const topupLabel = String(sub.topupRowValueLabel || '');
+    const usageLine = [rawPlan, statusSubtitle, String(sub.usageRowValueLabel || ''), String(sub.topupRowLabel || ''), topupLabel].filter(Boolean).join('\n');
+    const parsedText = parseQuotaText(usageLine);
+    const pct = typeof usage?.percentUsed === 'number' && Number.isFinite(usage.percentUsed) ? usage.percentUsed : parsedText.weeklyUsedPct;
+    return {
+      plan: (rawPlan && !hasMojibakeText(rawPlan) ? rawPlan : '') || parsedText.plan || '免费版',
+      weeklyReset: parsedText.weeklyReset,
+      weeklyUsedPct: pct ?? null,
+      extraUsedPct: parsedText.extraUsedPct,
+      extraLeft: parsedText.extraLeft,
+      extraExpires: parsedText.extraExpires || '',
+      tokenRemaining: parsedText.tokenRemaining,
+      tokenTotal: parsedText.tokenTotal,
+      checkedAt: Date.now() / 1000,
+    };
+  }
+  return null;
+}
+
+/**
+ * 整套识别（手动「重新识别」、导入 Cookie 后自动识别、每五小时自动复查、生图/生视频完成后复查共用）：
+ * 一次性读取并更新：头像、名称、邮箱或手机号、订阅套餐、词元额度、登录状态。
+ *
+ * 严格约束：
+ * 1. 纯只读检查，绝不自动点击落地页「登录」按钮（实测点击后 Meta 会向用户邮箱发送安全码邮件，后台自动发信不可接受）；
+ * 2. /api/session 200 视为已登录：读取「更多 → 设置 → 使用情况」词元与套餐并合并旧值保存，回收新 Cookie 回库；
+ * 3. /api/session 401 / 跳转登录页 / 出现账号登录卡片视为 reauth（登录已过期），保留已有昵称/邮箱/头像/词元不清空；
+ * 4. chrome-error / Failed to fetch / 超时 / HTTP 403 视为网络问题 unavailable（网络连接异常），不改降级账号会话状态。
+ */
 export async function queryAccountQuota(accountId: string, signal?: AbortSignal): Promise<MuseQuotaInfo> {
   const account = await museStore.getAccount(accountId);
   if (!account) throw Object.assign(new Error("未找到指定 Muse 账号"), { status: 404 });
 
+  const networkFailure = (detail?: string) =>
+    Object.assign(
+      new Error(detail || "Muse 网络连接异常，页面暂时无法打开，请检查网络或代理后重试。"),
+      { code: "NETWORK_ERROR", status: 503 },
+    );
+
+  const preferLoginPatch = (next?: string): { loginAccount?: string } => {
+    const value = next?.trim();
+    if (!value) return {};
+    const cur = account.loginAccount?.trim() || "";
+    if (!cur) return { loginAccount: value };
+    const maskCount = (s: string) => (s.match(/[*•…·＊×#＃]/g) || []).length;
+    return maskCount(value) < maskCount(cur) ? { loginAccount: value } : {};
+  };
+
+  let browser: ControlledBrowserSession | null = null;
+  let pageCdp: MuseCdpClient | null = null;
+  let proxyRelay: MuseProxyRelay | null = null;
+  const profileDir = join(getMuseDataDir(), "profiles", `probe_${account.id.slice(-6)}_${randomBytes(5).toString("hex")}`);
+  let profileCleaned = false;
+  const cleanup = async () => {
+    pageCdp?.close();
+    pageCdp = null;
+    if (browser) await browser.close().catch(() => {});
+    browser = null;
+    if (proxyRelay) await proxyRelay.stop().catch(() => {});
+    proxyRelay = null;
+    if (!profileCleaned) {
+      profileCleaned = true;
+      await rm(profileDir, { recursive: true, force: true }).catch(() => {});
+    }
+  };
+
   try {
-    return await withAccountPage(
-    account,
-    async ({ page }) => {
-      await openNewThread(page, signal);
-      const { identity, usage } = await withForeground(page, () => readAccountPanel(page, "muse.ai", true, true), signal);
-      if (identity && identity !== account.loginAccount) await museStore.updateAccount(account.id, { loginAccount: identity });
-      const quota = parseQuotaText(usage);
-      if (quota.tokenRemaining == null && quota.tokenTotal == null && quota.weeklyUsedPct == null && quota.extraUsedPct == null) {
-        throw Object.assign(new Error("未能从 Muse 设置读取使用情况，请稍后重试"), { status: 502 });
+    signal?.throwIfAborted();
+    const detected = await detectChromiumExecutable();
+    if (!detected.path) throw networkFailure("Muse 浏览器不可用：未找到本机 Chrome / Edge 可执行文件。");
+    await mkdir(profileDir, { recursive: true });
+
+    let localProxy: string | undefined;
+    const effectiveProxy = await resolveEffectiveMuseProxy(account.proxy);
+    if (effectiveProxy?.server) {
+      proxyRelay = new MuseProxyRelay(effectiveProxy);
+      localProxy = await proxyRelay.start();
+    }
+
+    browser = await openControlledBrowser({
+      executablePath: detected.path,
+      profileDir,
+      port: await findFreePort(),
+      startUrl: "about:blank",
+      proxyServer: localProxy,
+      windowSize: "1440,960",
+      headless: true,
+    });
+
+    const pages = await browser.listPages();
+    const firstPage = pages[0];
+    if (!firstPage?.wsUrl) throw networkFailure("Muse 浏览器启动失败：未找到可用页面。");
+    const cdp = await new MuseCdpClient().connect(firstPage.wsUrl, 10000);
+    pageCdp = cdp;
+    for (const domain of ["Page", "Runtime", "DOM", "Network"]) await cdp.send(`${domain}.enable`, {}, 8000).catch(() => ({}));
+
+    const actionQuotaCandidates: MuseQuotaInfo[] = [];
+    const trackedRequests = new Map<string, string>();
+    const trackedPosts = new Set<string>();
+    cdp.onNetworkEvent((method, params) => {
+      if (method === 'Network.requestWillBeSent') {
+        const rid = String(params.requestId || '');
+        const url = String((params.request as { url?: string } | undefined)?.url || '');
+        trackedRequests.set(rid, url);
+        const reqMethod = (params.request as { method?: string } | undefined)?.method || '';
+        if (reqMethod === 'POST' && url.startsWith(museOrigin + '/')) trackedPosts.add(rid);
+      } else if (method === 'Network.loadingFinished') {
+        const rid = String(params.requestId || '');
+        const url = trackedRequests.get(rid) || '';
+        const isMainDoc = url === museOrigin + '/' || url.startsWith(museOrigin + '/?');
+        if (!trackedPosts.has(rid) && !isMainDoc) return;
+        cdp.send('Network.getResponseBody', { requestId: rid }, 4000).then(res => {
+          const raw = res.base64Encoded === true
+            ? Buffer.from(String(res.body || ''), 'base64').toString('utf8')
+            : repairMojibakeText(String(res.body || ''));
+          if (!raw.includes('usageRowLabel') && !raw.includes('topupRowValueLabel') && !raw.includes('subscription')) return;
+          const parsed = parseMuseSubscriptionActionBody(raw);
+          if (parsed) actionQuotaCandidates.push(parsed);
+        }).catch(() => {});
       }
-      await museStore.saveQuota(account.id, quota);
-      await museStore.markOk(account.id);
-      return quota;
-    },
-    signal,
-  );
+    });
+    await applyConsistentHeadlessUserAgent((method, params, timeout) => cdp.send(method, params, timeout));
+    await injectCdpCookies(cdp, {
+      cookies: account.cookies,
+      cookiesExp: account.cookiesExp,
+      origin: museOrigin,
+      domain: ".muse.ai",
+      httpOnlyNames: [museEssentialCookie, "hatch_vml"],
+    });
+
+    const readSessionState = async (): Promise<{ status: number; netError: boolean }> =>
+      cdp.js<{ status: number; netError: boolean }>(
+        "fetch('/api/session', { credentials: 'include', headers: { Accept: 'application/json' } }).then(r => ({ status: r.status, netError: false })).catch(() => ({ status: 0, netError: true }))",
+        { awaitPromise: true, timeoutMs: 12000 },
+      ).catch(() => ({ status: 0, netError: true }));
+
+    const readShell = () =>
+      cdp.js<{ href: string; isNetErr: boolean; hasDock: boolean; hasCard: boolean; hydrated: boolean; bodyLen: number }>(
+        "(() => {\n  const href = location.href || '';\n  const vis = el => !!el && el.getBoundingClientRect().width > 0 && el.getBoundingClientRect().height > 0;\n  const contentState = document.querySelector('[data-hatch-shell-content-state]')?.getAttribute('data-hatch-shell-content-state');\n  return {\n    href,\n    isNetErr: href.startsWith('chrome-error:'),\n    hasDock: vis(document.querySelector('[data-testid=\"hatch-dock-more\"]')),\n    hasCard: vis(document.querySelector('[data-testid=\"native-auth-account-list\"]')),\n    hydrated: contentState !== 'pending',\n    bodyLen: (document.body?.innerText || '').trim().length,\n  };\n})()",
+        { timeoutMs: 8000 },
+      ).catch(() => null);
+
+    await cdp.send("Page.navigate", { url: museLoginUrl }, 25000).catch(() => null);
+    const shellDeadline = Date.now() + 22000;
+    let shell = await readShell();
+    while (Date.now() < shellDeadline) {
+      signal?.throwIfAborted();
+      if (shell?.isNetErr) throw networkFailure("Muse 网络连接异常：页面返回网络错误，请检查网络或代理后重试。");
+      if (shell?.hydrated && (shell.hasDock || shell.hasCard) && shell.bodyLen > 10) break;
+      await sleep(1000, signal);
+      shell = await readShell();
+    }
+    if (shell?.isNetErr) throw networkFailure("Muse 网络连接异常：页面返回网络错误，请检查网络或代理后重试。");
+
+    let session = await readSessionState();
+    if (session.netError) {
+      await sleep(1200, signal);
+      session = await readSessionState();
+      if (session.netError) throw networkFailure("Muse 网络连接异常：请求会话接口失败，请检查网络或代理后重试。");
+    }
+    if (session.status === 403) {
+      throw networkFailure("Muse 网络连接异常：平台返回 HTTP 403（地区或网络限制），请检查网络或代理后重试。");
+    }
+
+    // 未登录（Cookie 失效 / 会话过期 / 需要安全码验证）：只补读落地卡片可见资料，绝不点登录发安全码。
+    if (session.status !== 200) {
+      const cardPanel = await readAccountPanel(cdp, "muse.ai", false).catch(() => null);
+      if (cardPanel) {
+        const cardAvatar = await cacheAvatar(cardPanel.avatar, account);
+        await museStore.updateAccount(account.id, {
+          ...preferLoginPatch(cardPanel.identity),
+          ...(cardPanel.nickname ? { nickname: cardPanel.nickname } : {}),
+          ...(cardAvatar.avatar ? { avatar: cardAvatar.avatar } : {}),
+          ...(cardAvatar.avatarSource ? { avatarSource: cardAvatar.avatarSource } : {}),
+        });
+      }
+      throw new MuseAuthError("登录已过期，请重新登录后再识别。");
+    }
+
+    // 会话有效：稳定等待 9 秒后单次读取设置「使用情况」（与 probe11 验证流程一致），同时合并官方 Server Action 结构化数据。
+    await sleep(9000, signal);
+    const panel = await readAccountPanel(cdp, "muse.ai", true, true);
+    await sleep(1500, signal);
+    const identity = panel.identity;
+    const nickname = panel.nickname;
+    const avatar = panel.avatar;
+    const subscriptionLabel = panel.subscriptionLabel;
+    const textQuota = parseQuotaText(panel.usage);
+    const actionQuota = actionQuotaCandidates[actionQuotaCandidates.length - 1];
+    const parsedQuota: MuseQuotaInfo = actionQuota
+      ? {
+          plan: textQuota.plan || actionQuota.plan,
+          weeklyReset: textQuota.weeklyReset || actionQuota.weeklyReset,
+          weeklyUsedPct: textQuota.weeklyUsedPct ?? actionQuota.weeklyUsedPct,
+          extraUsedPct: textQuota.extraUsedPct ?? actionQuota.extraUsedPct,
+          extraLeft: textQuota.extraLeft ?? actionQuota.extraLeft,
+          extraExpires: textQuota.extraExpires || actionQuota.extraExpires,
+          tokenRemaining: textQuota.tokenRemaining ?? actionQuota.tokenRemaining,
+          tokenTotal: textQuota.tokenTotal ?? actionQuota.tokenTotal,
+          checkedAt: Date.now() / 1000,
+        }
+      : textQuota;
+    const stored = await cacheAvatar(avatar, account);
+
+    // 回收浏览器最新 Cookie（含页面续期）回库
+    const dom = await browser.readDomainCookies(["muse.ai"], [`${museOrigin}/`]).catch(() => null);
+    if (dom?.cookies && dom.cookies[museEssentialCookie]) {
+      await museStore.mergeCookies(account.id, dom.cookies, dom.cookiesExp, { markOk: true }).catch(() => null);
+    }
+
+    const cleanSub = cleanSubscriptionLabel(subscriptionLabel)
+      || cleanSubscriptionLabel(parsedQuota.plan)
+      || cleanSubscriptionLabel(account.subscriptionLabel)
+      || cleanSubscriptionLabel(account.quota?.plan)
+      || "免费版";
+    await museStore.updateAccount(account.id, {
+      ...preferLoginPatch(identity),
+      ...(nickname ? { nickname } : {}),
+      ...(stored.avatar ? { avatar: stored.avatar } : {}),
+      ...(stored.avatarSource ? { avatarSource: stored.avatarSource } : {}),
+      ...(cleanSub ? { subscriptionLabel: cleanSub } : {}),
+      profileStatus: "ok",
+      profileNotice: "",
+    });
+
+    const prevQ = account.quota;
+    const mergedQuota: MuseQuotaInfo = {
+      plan: cleanSub,
+      weeklyReset: parsedQuota.weeklyReset || prevQ?.weeklyReset || "",
+      weeklyUsedPct: parsedQuota.weeklyUsedPct ?? prevQ?.weeklyUsedPct ?? null,
+      extraUsedPct: parsedQuota.extraUsedPct ?? prevQ?.extraUsedPct ?? null,
+      extraLeft: parsedQuota.extraLeft ?? prevQ?.extraLeft ?? null,
+      extraExpires: parsedQuota.extraExpires || prevQ?.extraExpires || "",
+      tokenRemaining: parsedQuota.tokenRemaining ?? prevQ?.tokenRemaining,
+      tokenTotal: parsedQuota.tokenTotal ?? prevQ?.tokenTotal,
+      checkedAt: Date.now() / 1000,
+    };
+    await museStore.saveQuota(account.id, mergedQuota);
+    await museStore.markOk(account.id);
+    await cleanup();
+    return mergedQuota;
   } catch (error) {
-    console.warn("[Muse 额度]", error instanceof Error ? error.message.slice(0, 160) : String(error).slice(0, 160));
-    throw error;
+    await cleanup();
+    const readStatus: AccountReadStatus = error instanceof MuseAuthError ? "reauth" : classifyAccountError(error);
+    const noticeText = readStatus === "reauth"
+      ? "登录已过期，请重新登录后再识别。"
+      : "网络连接异常，页面暂时读不到，已保留上次识别资料。";
+
+    await museStore.recordProfileCheck(account.id, readStatus, noticeText).catch(() => undefined);
+    if (readStatus === "reauth") {
+      await museStore.markError(account.id, "Muse：登录已过期，请重新登录。", { permanentAuth: true }).catch(() => undefined);
+    }
+    console.warn("[Muse 识别]", readStatus, error instanceof Error ? error.message.slice(0, 140) : String(error).slice(0, 140));
+    throw Object.assign(new Error(`Muse：${noticeText}`), { status: readStatus === "reauth" ? 401 : 503 });
   }
 }
 
 // ========================= Prompt Builders & Media Helpers =========================
 
 const aspectRatioDescriptions: Record<string, string> = {
-  "16:9": "横屏宽画幅 16:9（宽大于高）",
-  "9:16": "竖屏长画幅 9:16（高大于宽）",
-  "1:1": "正方形画幅 1:1",
-  "4:3": "横向画幅 4:3（宽略大于高）",
-  "3:4": "竖向画幅 3:4（高略大于宽）",
+  "21:9": "ultrawide 21:9 (wider than tall)",
+  "16:9": "landscape widescreen 16:9 (wider than tall)",
+  "9:16": "portrait vertical 9:16 (taller than wide)",
+  "1:1": "square 1:1",
+  "4:3": "landscape 4:3 (slightly wider than tall)",
+  "3:4": "portrait 3:4 (slightly taller than wide)",
 };
+
+const numberWordSeconds: Record<string, number> = {
+  one: 1, two: 2, three: 3, four: 4, five: 5, six: 6, seven: 7, eight: 8, nine: 9, ten: 10,
+  eleven: 11, twelve: 12, thirteen: 13, fourteen: 14, fifteen: 15, sixteen: 16, seventeen: 17,
+  eighteen: 18, nineteen: 19, twenty: 20, thirty: 30,
+};
+
+/** 清理提示词正文中与本次实际上传素材数、时长、画幅冲突的引用标记与参数词，避免平台因“缺少 Image N / 参数冲突”只回文字不生视频。 */
+export function sanitizeMusePromptSpecs(text: string, options: { imageCount: number; videoCount?: number; audioCount?: number; duration?: number; aspectRatio?: string }): string {
+  let out = text || "";
+  const imgCount = Math.max(0, options.imageCount | 0);
+  const vidCount = Math.max(0, options.videoCount ?? 0);
+  const audCount = Math.max(0, options.audioCount ?? 0);
+
+  // {{ref N}} 未映射时按第 N 个参考（优先图片）处理
+  out = out.replace(/\{\{\s*ref\s*(\d+)\s*\}\}/gi, (_m, raw) => {
+    const n = Number(raw);
+    if (n >= 1 && n <= imgCount) return `[Image ${n}]`;
+    if (n > imgCount && n - imgCount >= 1 && n - imgCount <= vidCount) return `[Video ${n - imgCount}]`;
+    return imgCount > 0 ? "the reference image" : "the described subject";
+  });
+  out = out.replace(/\[?\bImage\s+(\d+)\b\]?/gi, (m, raw) => {
+    const n = Number(raw);
+    if (n >= 1 && n <= imgCount) return m.startsWith("[") ? `[Image ${n}]` : `Image ${n}`;
+    return imgCount > 0 ? "the reference image" : "the main subject";
+  });
+  out = out.replace(/\breference(?:\s+image)?\s+(\d+)\b/gi, (m, raw) => {
+    const n = Number(raw);
+    if (n >= 1 && n <= imgCount) return `reference image ${n}`;
+    return imgCount > 0 ? "the reference image" : "the main subject";
+  });
+  out = out.replace(/参考图\s*(\d+)/g, (_m, raw) => {
+    const n = Number(raw);
+    return n >= 1 && n <= imgCount ? `参考图${n}` : imgCount > 0 ? "参考图" : "画面主体";
+  });
+  out = out.replace(/(?<![Mm]use\s)(\[)?\bVideo\s+(\d+)\b(\])?/gi, (m, _l, raw) => {
+    const n = Number(raw);
+    return vidCount > 0 && n >= 1 && n <= vidCount ? m : "the motion reference";
+  });
+  out = out.replace(/\bAudio\s+(\d+)\b/gi, (_m, raw) => {
+    const n = Number(raw);
+    return audCount > 0 && n >= 1 && n <= audCount ? `Audio ${n}` : "the audio reference";
+  });
+
+  if (options.aspectRatio) {
+    out = out.replace(/(?<![\d:])(?:16:9|9:16|4:3|3:4|1:1|21:9|9:21)(?![\d:])/g, options.aspectRatio);
+  }
+  if (options.duration && Number.isFinite(options.duration)) {
+    const dur = options.duration;
+    out = out.replace(/\b(?:a\s+|an\s+|about\s+)?([a-z]+|\d+)\s*[- ]\s*second(?:s)?\b/gi, (m, w) => {
+      const key = String(w).toLowerCase();
+      if (!(key in numberWordSeconds) && !/^\d+$/.test(key)) return m;
+      return `${dur}-second`;
+    });
+    out = out.replace(/\b(?:duration\s+of|lasting|length\s+of)\s+\d+(?:\.\d+)?\s+seconds\b/gi, `duration of ${dur} seconds`);
+  }
+  return out.replace(/[ \t]{2,}/g, " ").trim();
+}
 
 function buildImagePrompt(prompt: string, aspectRatio: string | undefined, refCount: number): string {
   const lines: string[] = [];
+  const cleanPrompt = sanitizeMusePromptSpecs(prompt, { imageCount: refCount, aspectRatio });
   if (refCount > 0) {
-    const refs = Array.from({ length: refCount }, (_, i) => `[图${i + 1}]`).join("、");
-    lines.push(`已上传 ${refCount} 张参考图（按上传顺序对应 ${refs}）。`);
-    lines.push("请保持主体人物/画风一致，去除参考图中可能存在的任何水印、角标或文字。");
+    const refs = Array.from({ length: refCount }, (_, i) => `[Image ${i + 1}]`).join(", ");
+    lines.push(`Uploaded ${refCount} reference image(s) in order (${refs}).`);
+    lines.push("Keep the main subject and art style consistent, and remove any watermarks, corner badges, or text from the reference images.");
   }
   const ratio = aspectRatio?.trim();
   if (ratio) {
-    const desc = aspectRatioDescriptions[ratio] ?? `${ratio} 画面比例`;
-    lines.push(`请生成一张图片，严格按照 ${desc} 构图输出。`);
+    const desc = aspectRatioDescriptions[ratio] ?? `${ratio} aspect ratio`;
+    lines.push(`Generate a high-quality image strictly in ${desc} aspect ratio and composition.`);
   } else {
-    lines.push("请直接生成一张高质量图片。");
+    lines.push("Generate a single high-quality image directly.");
   }
-  lines.push(`画面要求：${prompt.trim()}`);
+  lines.push(`Image requirements: ${cleanPrompt}`);
   return lines.join("\n");
 }
 
 function buildVideoPrompt(params: {
   prompt: string;
-  duration?: number;
-  aspectRatio?: string;
-  resolution?: string;
+  duration: number;
+  aspectRatio: string;
   extra?: string;
   imageCount: number;
   videoCount: number;
@@ -1394,27 +1857,23 @@ function buildVideoPrompt(params: {
   const lines: string[] = [];
   const legendParts: string[] = [];
   if (params.imageCount > 0) {
-    legendParts.push(`图片：${Array.from({ length: params.imageCount }, (_, i) => `[图${i + 1}]`).join("、")}`);
+    legendParts.push(`Images: ${Array.from({ length: params.imageCount }, (_, i) => `[Image ${i + 1}]`).join(", ")}`);
   }
   if (params.videoCount > 0) {
-    legendParts.push(`视频：${Array.from({ length: params.videoCount }, (_, i) => `[视频${i + 1}]`).join("、")}`);
+    legendParts.push(`Videos: ${Array.from({ length: params.videoCount }, (_, i) => `[Video ${i + 1}]`).join(", ")}`);
   }
   if (params.audioCount > 0) {
-    legendParts.push(`音频：${Array.from({ length: params.audioCount }, (_, i) => `[音频${i + 1}]`).join("、")}`);
+    legendParts.push(`Audio: ${Array.from({ length: params.audioCount }, (_, i) => `[Audio ${i + 1}]`).join(", ")}`);
   }
   if (legendParts.length > 0) {
-    lines.push(`已按顺序上传参考素材（${legendParts.join("；")}）。`);
+    lines.push(`Reference materials uploaded in order (${legendParts.join("; ")}).`);
   }
-  const specs: string[] = [];
-  if (params.duration && Number.isFinite(params.duration)) specs.push(`时长约 ${Math.round(params.duration)} 秒`);
-  if (params.aspectRatio?.trim()) {
-    const r = params.aspectRatio.trim();
-    specs.push(`严格保持 ${aspectRatioDescriptions[r] ?? `${r} 比例`}`);
-  }
-  if (params.resolution?.trim()) specs.push(`分辨率 ${params.resolution.trim()}`);
-  lines.push(`请直接生成一段视频${specs.length ? `（${specs.join("，")}）` : ""}。`);
-  if (params.extra?.trim()) lines.push(params.extra.trim());
-  lines.push(`视频内容：${params.prompt.trim()}`);
+  const ratio = aspectRatioDescriptions[params.aspectRatio] ?? `${params.aspectRatio} aspect ratio`;
+  lines.push(`Use Muse Video 2 to directly generate a video with audio (duration ${params.duration} seconds, strictly ${ratio}, 720p, 24 fps, MP4 H.264 + AAC).`);
+  const specOpts = { imageCount: params.imageCount, videoCount: params.videoCount, audioCount: params.audioCount, duration: params.duration, aspectRatio: params.aspectRatio };
+  if (params.extra?.trim()) lines.push(sanitizeMusePromptSpecs(params.extra.trim(), specOpts));
+  lines.push(`Video content: ${sanitizeMusePromptSpecs(params.prompt.trim(), specOpts)}`);
+  lines.push("Start Muse Video 2 generation directly now: do not reply with only a script, text plan, or clarification question, and do not ask for confirmation.");
   return lines.join("\n");
 }
 
@@ -1432,6 +1891,10 @@ function extensionFromMime(mimeType: string, fallback: string): string {
     "audio/wav": "wav",
     "audio/ogg": "ogg",
     "audio/mp4": "m4a",
+    "audio/aac": "aac",
+    "audio/flac": "flac",
+    "audio/opus": "opus",
+    "audio/webm": "webm",
   };
   return map[mimeType.toLowerCase().split(";")[0]!.trim()] ?? fallback;
 }
@@ -1471,6 +1934,7 @@ async function uploadReferenceFiles(
   downloadDir: string,
   items: Array<{ input: MuseMediaInput; kind: "image" | "video" | "audio" }>,
   signal?: AbortSignal,
+  videoRatio?: string,
 ): Promise<ReferenceHashes> {
   const uploadedHashes: ReferenceHashes = { hashes: [], imageHashes: [] };
   if (items.length === 0) return uploadedHashes;
@@ -1479,18 +1943,25 @@ async function uploadReferenceFiles(
   }
 
   const filePaths: string[] = [];
-  let totalBytes = 0;
+  let imageBytes = 0;
+  let audioBytes = 0;
+  let videoSeconds = 0;
 
   for (let i = 0; i < items.length; i++) {
     signal?.throwIfAborted();
     const entry = items[i]!;
     let resolved = await resolveMediaToBuffer(entry.input, signal);
-    if (resolved.data.byteLength > maxSingleRefBytes) {
-      throw new Error(`第 ${i + 1} 个参考素材超过单文件 40 MB 上限`);
-    }
-    totalBytes += resolved.data.byteLength;
-    if (totalBytes > maxTotalRefBytes) {
-      throw new Error("所有参考素材总大小超过 100 MB 上限");
+    if (entry.kind === "audio") {
+      audioBytes += resolved.data.byteLength;
+      if (audioBytes > maxMuseAudioBytes) throw new MuseReferenceError("Muse 参考音频合计不能超过 128 MiB。");
+    } else if (entry.kind === "video") {
+      if (!/^(video\/mp4|video\/quicktime)(;|$)/i.test(resolved.mimeType)) {
+        throw new MuseReferenceError("Muse 参考视频须为 MP4 或 MOV、24 fps，且不含旋转元数据。");
+      }
+    } else {
+      if (resolved.data.byteLength > maxSingleImageBytes) throw new Error(`第 ${i + 1} 张参考图超过单文件 40 MB 上限`);
+      imageBytes += resolved.data.byteLength;
+      if (imageBytes > maxTotalImageBytes) throw new Error("参考图总大小超过 100 MB 上限");
     }
     // 大 PNG 在 Muse 新会话里能显示缩略图却可能无法送达。仅压缩上传副本，保留尺寸、透明通道和原文件。
     if (entry.kind === "image" && resolved.mimeType === "image/png" && resolved.data.byteLength > 2 * 1024 * 1024) {
@@ -1508,6 +1979,10 @@ async function uploadReferenceFiles(
     const ext = extensionFromMime(resolved.mimeType, fallbackExt);
     const filePath = join(downloadDir, `ref_${i + 1}_${randomBytes(3).toString("hex")}.${ext}`);
     await writeFile(filePath, resolved.data);
+    if (entry.kind === "video") {
+      videoSeconds += await readReferenceSeconds(filePath, videoRatio ?? "16:9", signal);
+      if (videoSeconds > maxMuseVideoSeconds) throw new MuseReferenceError("Muse 参考视频每段至少 4 秒，合计不能超过 30 秒。");
+    }
     filePaths.push(filePath);
   }
 
@@ -1526,33 +2001,33 @@ async function uploadReferenceFiles(
     throw new Error("未在 Muse 输入框中找到文件上传控件，无法上传参考素材");
   }
 
-  const inspectAttachments = () => page.js<{ count: number; busy: boolean; failed: boolean; removes: number; previews: number; formFound: boolean }>(`(() => {
+  const inspectAttachments = () => page.js<{ busy: boolean; failed: boolean; removes: number; previews: number; formFound: boolean }>(`(() => {
     const { editor } = ${museComposer};
-    if (!editor) return { count: 0, busy: false, failed: false, removes: 0, previews: 0, formFound: false };
+    if (!editor) return { busy: false, failed: false, removes: 0, previews: 0, formFound: false };
     const visible = el => el.getClientRects().length && !el.closest('[hidden],[aria-hidden=true]') && getComputedStyle(el).visibility !== 'hidden';
     // Muse 的 composer 没有固定 form/testid 容器；以可见编辑区为锚，排除聊天消息、侧栏和弹窗。
     const outside = el => Boolean(el.closest('article,[data-message-author-role],[data-message-role],.hatch-chat-groupable-bubble,[data-testid*=message-list],dialog,aside,nav'));
-    const removes = [...document.querySelectorAll('button[aria-label]')].filter(btn => visible(btn) && !outside(btn) && /移除附件|删除附件|取消附件|remove attachment|clear attachment|^移除$|^删除$/i.test((btn.getAttribute('aria-label') || '').trim()));
-    const previews = [...document.querySelectorAll('img,video')].filter(el => {
+    const removes = [...document.querySelectorAll('button[aria-label]')].filter(btn => visible(btn) && !outside(btn) && /(?:移除|删除|取消)(?:附件|图片|音频|视频|文件)|(?:remove|clear) (?:attachment|file|image|video|audio)|^移除$|^删除$/i.test((btn.getAttribute('aria-label') || '').trim()));
+    const previews = [...document.querySelectorAll('img,video,audio')].filter(el => {
       const r = el.getBoundingClientRect();
       if (!visible(el) || outside(el) || r.width < 24 || r.height < 24) return false;
-      if (el.tagName === 'VIDEO') return true;
+      if (el.tagName === 'VIDEO' || el.tagName === 'AUDIO') return true;
       const src = el.currentSrc || el.src || '';
       return el.complete && el.naturalWidth > 0 && !src.toLowerCase().startsWith('data:image/svg');
     });
     const scope = editor.parentElement?.parentElement?.parentElement?.parentElement || document.body;
     const busy = [...scope.querySelectorAll('[aria-busy=true],[data-uploading=true],[class*="uploading"],[class*="upload-progress"],[data-testid*="upload-progress"],[role=progressbar]')].filter(el => visible(el) && !outside(el) && (/upload|上传|attach|附件/i.test([el.getAttribute('aria-label'), el.getAttribute('data-testid'), String(el.className || '')].join(' ')) || el.getAttribute('aria-busy') === 'true' || el.getAttribute('data-uploading') === 'true'));
-    const failed = [...scope.querySelectorAll('[role=alert],[data-testid*=error],[data-testid*=retry]')].filter(el => visible(el) && !outside(el)).some(el => /上传|附件|图片|upload|attachment|image|失败|failed|retry/i.test((el.innerText || '') + ' ' + (el.getAttribute('data-testid') || '')));
-    return { count: Math.max(removes.length, previews.length), busy: busy.length > 0, failed, removes: removes.length, previews: previews.length, formFound: true };
+    const failed = [...scope.querySelectorAll('[role=alert],[data-testid*=error],[data-testid*=retry]')].filter(el => visible(el) && !outside(el)).some(el => /上传|附件|图片|视频|音频|upload|attachment|image|video|audio|失败|failed|retry/i.test((el.innerText || '') + ' ' + (el.getAttribute('data-testid') || '')));
+    return { busy: busy.length > 0, failed, removes: removes.length, previews: previews.length, formFound: true };
   })()`);
   const before = await inspectAttachments();
   const rejectUpload = (last: unknown) => {
     console.warn("[Muse 上传]", JSON.stringify({ before, last, expected: filePaths.length }));
-    return Object.assign(new Error("Muse 参考图上传未确认，本次未提交"), { code: "MEDIA_TASK_FAILED" });
+    return Object.assign(new Error("Muse 参考素材上传未确认，本次未提交"), { code: "MEDIA_TASK_FAILED" });
   };
-  if (before.failed) throw rejectUpload(before);
+  if (!before.formFound || before.failed) throw rejectUpload(before);
   await page.send("DOM.setFileInputFiles", { objectId, files: filePaths });
-  const deadline = Date.now() + 30000;
+  const deadline = Date.now() + (items.some(item => item.kind !== "image") ? 180000 : 30000);
   let stable = 0;
   let last: unknown = before;
   while (Date.now() < deadline) {
@@ -1560,7 +2035,9 @@ async function uploadReferenceFiles(
     const state = await inspectAttachments();
     last = state;
     if (state.failed) break;
-    if (!state.busy && state.count === before.count + filePaths.length) {
+    // 音频可能只展示文件卡片。分别计算新增的移除按钮和预览，避免把原有图标算入附件。
+    const added = Math.max(state.removes - before.removes, state.previews - before.previews);
+    if (state.formFound && !state.busy && added === filePaths.length) {
       if (++stable >= 3) return uploadedHashes;
     } else stable = 0;
     await sleep(450, signal);
@@ -1717,17 +2194,319 @@ const receiptSchema = z.strictObject({
   promptHash: z.string().regex(/^[a-f0-9]{64}$/),
   userCount: z.int().min(0).max(10000),
   hashes: z.array(z.string().regex(/^[a-f0-9]{64}$/)).max(maxRefFiles),
-  imageHashes: z.array(z.string().regex(imageFingerprintPattern)).max(maxRefFiles),
-  aspectRatio: z.enum(["16:9", "9:16", "1:1", "4:3", "3:4"]).nullable(),
-  duration: z.literal([5, 6, 8, 10]).nullable(),
+  imageHashes: z.array(z.string().regex(imageFingerprintPattern)).max(maxVideoImages),
+  aspectRatio: videoRatios.nullable(),
+  duration: videoDuration.nullable(),
+  // 旧任务可继续按原来的 1080p 要求取回，新提交只支持 720p。
   resolution: z.enum(["720p", "1080p"]).nullable(),
 }).refine(value => value.imageHashes.length <= value.hashes.length &&
-  (value.kind === "video" || (value.duration === null && value.resolution === null)));
+  (value.kind === "video" || (value.hashes.length <= maxImageRefs && value.duration === null && value.resolution === null)));
 
 function parseReceipt(data: unknown) {
   const result = receiptSchema.safeParse(data);
   if (!result.success) throw new Error("Muse 任务回执无效，无法定位原会话");
   return result.data;
+}
+
+async function cdpMouseClickAt(page: MuseCdpClient, point: { x: number; y: number } | null): Promise<boolean> {
+  if (!point) return false;
+  await page.send("Input.dispatchMouseEvent", { type: "mouseMoved", x: point.x, y: point.y }, 3000).catch(() => {});
+  await sleep(160);
+  await page.send("Input.dispatchMouseEvent", { type: "mousePressed", x: point.x, y: point.y, button: "left", clickCount: 1 }, 3000);
+  await page.send("Input.dispatchMouseEvent", { type: "mouseReleased", x: point.x, y: point.y, button: "left", clickCount: 1 }, 3000);
+  return true;
+}
+
+function threadUuidFromPath(threadPathStr: string): string {
+  const m = (threadPathStr || "").match(/\/thread\/([0-9a-f-]{36})\/?$/i);
+  return m?.[1] ?? "";
+}
+
+function findMuseSidebarRowScript(threadUuid: string): string {
+  return `(() => {
+    const targetUuid = ${JSON.stringify(threadUuid)};
+    const uuidRe = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+    const extractUuid = (el) => {
+      const fk = Object.keys(el).find(k => k.startsWith('__reactFiber'));
+      let f = fk ? el[fk] : null;
+      for (let i = 0; i < 16 && f; i++) {
+        const p = f.memoizedProps || {};
+        const seen = new Set();
+        let found = '';
+        const scan = (o, d) => {
+          if (found || !o || typeof o !== 'object' || d > 7 || seen.has(o)) return;
+          seen.add(o);
+          for (const [k, v] of Object.entries(o)) {
+            if (found || k === '_owner' || k === 'ref' || typeof v === 'function') continue;
+            if (k === 'thread_id' && typeof v === 'string' && uuidRe.test(v)) { found = v; return; }
+            if (v && typeof v === 'object') scan(v, d + 1);
+          }
+        };
+        try { scan(p, 0); } catch {}
+        if (found) return found;
+        f = f.return;
+      }
+      return '';
+    };
+    const row = [...document.querySelectorAll('[data-testid="hatch-thread-row"]')]
+      .filter(e => e.getClientRects().length)
+      .find(r => { const t = (r.innerText || '').trim(); return !(t === '主聊天' || t.startsWith('主聊天\\n')) && extractUuid(r) === targetUuid; });
+    if (!row) return null;
+    row.scrollIntoView({ block: 'center' });
+    const r = row.getBoundingClientRect();
+    return { x: Math.round(r.x + 40), y: Math.round(r.y + r.height / 2), by: Math.round(r.y) };
+  })()`;
+}
+
+/**
+ * 后台归档 Muse 本次生成会话（仅归档、绝不删除线上数据）：
+ * 在侧边栏常规列表中找到本轮 thread_id 对应行，真实 CDP 鼠标点击「更多对话操作 → 归档」。
+ * 已实测验证：归档后立即从常规会话列表消失，并完整保存在官方「已归档的聊天」列表中。
+ */
+async function archiveMuseThreadByUuid(page: MuseCdpClient, threadUuid: string): Promise<boolean> {
+  if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(threadUuid)) return false;
+  return withForeground(page, async () => {
+    try {
+      await page.send("Emulation.setFocusEmulationEnabled", { enabled: true }, 3000).catch(() => {});
+      // 先收起可能残留的浮层菜单，保持常规侧边栏可见（绝不触碰「主聊天」）。
+      await page.send("Input.dispatchKeyEvent", { type: "keyDown", key: "Escape", code: "Escape", windowsVirtualKeyCode: 27 }, 2000).catch(() => {});
+      await page.send("Input.dispatchKeyEvent", { type: "keyUp", key: "Escape", code: "Escape", windowsVirtualKeyCode: 27 }, 2000).catch(() => {});
+      await sleep(300);
+
+      const findRow = () => page.js<{ x: number; y: number; by: number } | null>(findMuseSidebarRowScript(threadUuid)).catch(() => null);
+      let rowPos = await findRow();
+      if (!rowPos) {
+        await sleep(2500);
+        rowPos = await findRow();
+      }
+      if (!rowPos) return false;
+
+      // 鼠标移到行上触发 hover 显示「更多对话操作」
+      await page.send("Input.dispatchMouseEvent", { type: "mouseMoved", x: rowPos.x, y: rowPos.y }, 3000).catch(() => {});
+      await sleep(750);
+      const morePos = await page.js<{ x: number; y: number } | null>(
+        "(() => { const b = [...document.querySelectorAll('button[aria-label=\"更多对话操作\"]')].find(b => b.getClientRects().length && Math.abs(b.getBoundingClientRect().y - " + rowPos.by + ") < 35); if (!b) return null; const r = b.getBoundingClientRect(); return { x: Math.round(r.x + r.width/2), y: Math.round(r.y + r.height/2) }; })()",
+      ).catch(() => null);
+      if (!morePos) return false;
+
+      await cdpMouseClickAt(page, morePos);
+      await sleep(950);
+      const archItemPos = await page.js<{ x: number; y: number } | null>(
+        "(() => { const e = document.querySelector('[data-pel-click=\"chat_thread_archive_click\"]') || [...document.querySelectorAll('[role=\"menuitem\"]')].find(x => x.getClientRects().length && (x.innerText || '').trim() === '归档'); if (!e || !e.getClientRects().length) return null; const r = e.getBoundingClientRect(); return { x: Math.round(r.x + r.width/2), y: Math.round(r.y + r.height/2) }; })()",
+      ).catch(() => null);
+      if (!archItemPos) return false;
+
+      await cdpMouseClickAt(page, archItemPos);
+      await sleep(3200);
+      return (await findRow()) === null;
+    } catch {
+      return false;
+    }
+  }).catch(() => false);
+}
+
+type MuseRawTarget = { path: string; size: number | null; mime: string | null };
+
+// 页内公共纯 JS 片段：从附件卡片 React props 提取 workspace 路径与大小，并从 fiber hooks 中找到官方 fs 客户端（含 rawFetch）。
+const rawFetchPageSharedJs = `
+  const findPathAndMeta = (card) => {
+    const pk = Object.keys(card).find(k => k.startsWith('__reactProps'));
+    if (!pk) return null;
+    const seen = new Set();
+    const walk = (v, d) => {
+      if (d > 9 || v == null || typeof v !== 'object' || seen.has(v)) return null;
+      seen.add(v);
+      if (Array.isArray(v) && v[0] && typeof v[0].path === 'string' && v[0].path.indexOf('workspace/') >= 0) {
+        const it = v[0];
+        return { path: it.path, size: typeof it.byteLen === 'number' ? it.byteLen : (typeof it.byte_len === 'number' ? it.byte_len : null), mime: it.mime || null };
+      }
+      for (const k of Object.keys(v)) {
+        if (k === '_owner' || k === 'ref' || k === 'return' || k === '$typeof') continue;
+        try {
+          if (k === 'path' && typeof v[k] === 'string' && v[k].indexOf('workspace/') >= 0 && v[k].indexOf('http') !== 0) {
+            return { path: v[k], size: typeof v.byteLen === 'number' ? v.byteLen : null, mime: v.mime || null };
+          }
+          const r = walk(v[k], d + 1);
+          if (r) return r;
+        } catch (e) {}
+      }
+      return null;
+    };
+    return walk(card[pk], 0);
+  };
+  const findFsHolder = (card) => {
+    const fk = Object.keys(card).find(k => k.startsWith('__reactFiber'));
+    if (!fk) return null;
+    for (let f = card[fk], d = 0; f && d < 160; f = f.return, d++) {
+      for (let h = f.memoizedState, hi = 0; h && hi < 45; h = h.next, hi++) {
+        const ms = h.memoizedState;
+        const cand = Array.isArray(ms) ? ms[0] : ms;
+        if (cand && typeof cand.rawFetch === 'function') return cand;
+        if (cand && typeof cand === 'object' && !Array.isArray(cand)) {
+          const keys = Object.keys(cand);
+          for (let ki = 0; ki < keys.length && ki < 25; ki++) {
+            const sub = cand[keys[ki]];
+            if (sub && typeof sub === 'object' && typeof sub.rawFetch === 'function') return sub;
+          }
+        }
+      }
+      const mp = f.memoizedProps;
+      if (mp && mp.value && typeof mp.value === 'object' && typeof mp.value.rawFetch === 'function') return mp.value;
+    }
+    return null;
+  };
+`;
+
+async function findMuseRawDownloadTargets(page: MuseCdpClient, kind: "image" | "video"): Promise<MuseRawTarget[]> {
+  return page.js<MuseRawTarget[]>(`(() => {
+    ${rawFetchPageSharedJs}
+    const cards = [...document.querySelectorAll('[data-testid^="hatch-chat-attachment-presentation-"], [data-testid="hatch-chat-attachment"], [data-testid^="hatch-chat-artifact-"]')]
+      .filter(el => el.getClientRects().length > 0);
+    const kind = ${JSON.stringify(kind)};
+    const out = [];
+    const seen = new Set();
+    for (const card of cards) {
+      const meta = findPathAndMeta(card);
+      if (!meta || !meta.path) continue;
+      const clean = meta.path.startsWith('sandbox://') ? meta.path.slice(10) : meta.path;
+      if (!clean.startsWith('workspace/') || seen.has(clean)) continue;
+      const isVideo = clean.toLowerCase().indexOf('.mp4') >= 0 || (meta.mime || '').indexOf('video/') === 0 || (card.getAttribute('data-testid') || '').indexOf('video') >= 0;
+      if (kind === 'video' && !isVideo) continue;
+      if (kind === 'image' && isVideo) continue;
+      seen.add(clean);
+      out.push({ path: clean, size: meta.size, mime: meta.mime });
+    }
+    return out;
+  })()`, { timeoutMs: 15000 }).catch((err) => {
+    console.warn("[Muse 原片目标解析失败]", err instanceof Error ? err.message.slice(0, 200) : String(err).slice(0, 200));
+    return [] as MuseRawTarget[];
+  });
+}
+
+// 通过页面自身已连接 Muse 官方 Noise 网关的 fs.rawFetch 分段读取原片字节。
+// metaaivm.com 直连域名在本地网络下被关闭（ERR_CONNECTION_CLOSED），必须走官方 Noise 通道；
+// 单次 2MB 分段避免 4MB+ 触发 60s 的 fs.raw 请求超时，并发 3 路并逐块重试直至完整取回。
+async function downloadMuseViaRawFetch(
+  page: MuseCdpClient,
+  kind: "image" | "video",
+  signal?: AbortSignal,
+  onProgress?: (progress: ProviderProgress) => void,
+): Promise<Uint8Array | null> {
+  let targets = await findMuseRawDownloadTargets(page, kind);
+  for (let attempt = 0; !targets.length && attempt < 6; attempt++) {
+    signal?.throwIfAborted();
+    await page.js(`(() => {
+      window.scrollTo(0, document.body.scrollHeight);
+      for (const el of document.querySelectorAll('div, main')) {
+        if (el.scrollHeight > el.clientHeight + 200 && el.clientHeight > 200) el.scrollTop = el.scrollHeight;
+      }
+      return true;
+    })()`, { timeoutMs: 5000 }).catch(() => {});
+    await sleep(2500, signal);
+    targets = await findMuseRawDownloadTargets(page, kind);
+  }
+  if (!targets.length) return null;
+
+  for (const target of targets) {
+    signal?.throwIfAborted();
+    if (!page.isOpen) throw new Error("Muse 页面连接已断开");
+    const cleanPath = target.path;
+
+    let totalSize = target.size && target.size > 0 ? target.size : 0;
+    if (!totalSize) {
+      totalSize = await page.js<number>(`(async () => {
+        ${rawFetchPageSharedJs}
+        const card = [...document.querySelectorAll('[data-testid^="hatch-chat-attachment-presentation-"], [data-testid="hatch-chat-attachment"], [data-testid^="hatch-chat-artifact-"]')]
+          .find(c => c.getClientRects().length > 0) || document.querySelector('[data-testid^="hatch-chat-attachment"]');
+        if (!card) return 0;
+        const h = findFsHolder(card);
+        if (!h || typeof h.stat !== 'function') return 0;
+        const st = await h.stat(${JSON.stringify(cleanPath)});
+        return st && st.ok && st.data && st.data.size ? Number(st.data.size) : 0;
+      })()`, { awaitPromise: true, timeoutMs: 20000 }).catch(() => 0);
+    }
+    if (!Number.isFinite(totalSize) || totalSize <= 0 || totalSize > 100 * 1024 * 1024) continue;
+
+    const chunkSize = 2 * 1024 * 1024; // 2 MB/段，单段实测 ~15-25s，远离 60s 网关超时
+    const chunkCount = Math.ceil(totalSize / chunkSize);
+    const fullBuffer = Buffer.alloc(totalSize);
+    let nextIndex = 0;
+    let completedBytes = 0;
+    let lastReportedPct = -1;
+
+    const worker = async (workerId: number) => {
+      while (true) {
+        signal?.throwIfAborted();
+        if (!page.isOpen) throw new Error("Muse 页面连接已断开");
+        const myIndex = nextIndex++;
+        if (myIndex >= chunkCount) return;
+        const start = myIndex * chunkSize;
+        const end = Math.min(start + chunkSize, totalSize) - 1;
+        const expectedLen = end - start + 1;
+        let attempt = 0;
+        while (true) {
+          signal?.throwIfAborted();
+          attempt++;
+          try {
+            const b64 = await page.js<string | null>(`(async () => {
+              ${rawFetchPageSharedJs}
+              const cards = [...document.querySelectorAll('[data-testid^="hatch-chat-attachment-presentation-"], [data-testid="hatch-chat-attachment"], [data-testid^="hatch-chat-artifact-"]')].filter(c => c.getClientRects().length > 0);
+              let h = null;
+              for (const c of cards) { h = findFsHolder(c); if (h) break; }
+              if (!h) return null;
+              const r = await h.rawFetch(${JSON.stringify(cleanPath)}, { range: { start: ${start}, end: ${end} } });
+              if (!r || !r.ok || !r.data) return null;
+              const buf = new Uint8Array(await r.data.arrayBuffer());
+              if (buf.length !== ${expectedLen}) return null;
+              let bin = '';
+              const step = 32768;
+              for (let i = 0; i < buf.length; i += step) {
+                bin += String.fromCharCode.apply(null, Array.from(buf.subarray(i, Math.min(buf.length, i + step))));
+              }
+              return btoa(bin);
+            })()`, { awaitPromise: true, timeoutMs: 85_000 });
+            if (b64) {
+              const buf = Buffer.from(b64, "base64");
+              if (buf.length === expectedLen) {
+                buf.copy(fullBuffer, start);
+                completedBytes += expectedLen;
+                const ratio = Math.min(0.99, completedBytes / totalSize);
+                const pct = Math.round(90 + ratio * 8);
+                if (pct !== lastReportedPct) {
+                  lastReportedPct = pct;
+                  onProgress?.({
+                    stage: "downloading",
+                    percent: pct,
+                    exact: true,
+                    message: kind === "video" ? "正在通过官方通道取回 Muse 视频原片…" : "正在通过官方通道取回 Muse 原图…",
+                  });
+                }
+                break; // chunk done
+              }
+            }
+          } catch (err) {
+            signal?.throwIfAborted();
+            if (!page.isOpen) throw err;
+            // 超时或网关瞬断后继续重试当前分块，不放弃整个任务
+          }
+          if (attempt >= 10) {
+            throw new Error(`Muse 原片第 ${myIndex + 1}/${chunkCount} 段多次读取未成功，切换页面/账号重试`);
+          }
+          await sleep(Math.min(6000, 1500 * attempt), signal);
+        }
+      }
+    };
+
+    try {
+      await Promise.all([worker(0), worker(1), worker(2)]);
+      return new Uint8Array(fullBuffer);
+    } catch (err) {
+      signal?.throwIfAborted();
+      console.warn(`[Muse 分段取回] 分块拉取异常，交由外层重试: ${err instanceof Error ? err.message.slice(0, 140) : String(err).slice(0, 140)}`);
+      return null;
+    }
+  }
+  return null;
 }
 
 async function waitForGeneratedMedia(
@@ -1746,6 +2525,8 @@ async function waitForGeneratedMedia(
   let acknowledged = "accepted" in uploadedHashes && uploadedHashes.accepted === true;
   let savedKey = "";
   let previousReason = "";
+  let textOnlySince = 0;
+  let lastTextOnlyKey = "";
   const sentAt = Date.now();
   let nextAttempt = 0;
 
@@ -1801,6 +2582,15 @@ async function waitForGeneratedMedia(
     };
     const direct = await trySources(reply.snapshot);
     if (direct) return direct;
+    // 官方 Noise 通道分段拉取原片（适配 metaaivm.com 直连不可达与页面 lightbox 加载慢的情况）
+    if (reply.snapshot.cards > 0 || Date.now() - sentAt >= 20000) {
+      onProgress?.({ stage: "downloading", percent: 90, message: kind === "video" ? "正在通过官方通道取回 Muse 视频原片…" : "正在通过官方通道取回 Muse 原图…" });
+      const rawBytes = await downloadMuseViaRawFetch(page, kind, signal, onProgress);
+      if (rawBytes) {
+        const asset = await validate(rawBytes);
+        if (asset) return asset;
+      }
+    }
     for (let i = 0; i < reply.snapshot.cards; i++) {
       signal?.throwIfAborted();
       try {
@@ -1824,7 +2614,9 @@ async function waitForGeneratedMedia(
     if (!reply && !recorded && Date.now() - sentAt >= 90000) throw new Error("Muse 未确认本轮消息，未重复提交");
     const reason = reply?.snapshot.reason || "replyUnavailable";
     if (reason !== previousReason) {
-      onProgress?.({ stage: acknowledged ? "generating" : "submitting", step: reason, message: "正在核对 Muse 本轮消息与附件…" });
+      // 已受理也可能还在排队，只有明确的执行状态才能切入生成态。
+      const stage = !acknowledged ? "submitting" : reply?.snapshot.status === "generating" ? "generating" : "queued";
+      onProgress?.({ stage, step: reason, message: "正在核对 Muse 本轮消息与附件…" });
       previousReason = reason;
     }
     if (reply) {
@@ -1837,7 +2629,7 @@ async function waitForGeneratedMedia(
         const confirmed = matched && !!path && (status === "queued" || status === "generating" || (status === "ready" && !!(urls.length || downloads || cards)));
         const accepted = acknowledged || confirmed;
         const key = [path, turn.replyId, accepted].join("|");
-        if (matched && path && savedKey !== key && status !== "quota" && status !== "busy" && status !== "failed") {
+        if (matched && path && savedKey !== key && status !== "quota" && status !== "busy" && status !== "failed" && status !== "textOnly") {
           await params.saveReceipt?.(parseReceipt({
             browserResult: "muse", accountId, path, kind, accepted, ...(turn.replyId ? { replyId: turn.replyId } : {}), userCount: turn.userCount, promptHash: turn.promptHash,
             hashes: uploadedHashes.hashes, imageHashes: uploadedHashes.imageHashes,
@@ -1846,26 +2638,51 @@ async function waitForGeneratedMedia(
           savedKey = key;
           recorded = true;
         }
-        if (status === "quota") throw new MuseQuotaError("Muse 账号额度不足");
+        if (status === "quota") {
+          const weeklyVideo = kind === "video" && reply.snapshot.weeklyVideo === true;
+          // 复查仅报告原任务的结果，旧回复不能重新冻结当前周期的额度。
+          if (!resuming) await museStore.markLimited(accountId, weeklyVideo ? "weeklyVideo" : kind);
+          throw new MuseQuotaError(weeklyVideo);
+        }
         if (status === "busy") throw new MuseServiceBusyError("Muse 服务繁忙");
-        if (status === "failed") throw Object.assign(new Error("Muse 拒绝生成该内容"), { code: "MEDIA_TASK_FAILED" });
+        if (status === "failed") {
+          throw Object.assign(
+            new Error(`Muse 本轮未启动${kind === "video" ? "视频" : "图片"}生成任务（平台回复未能直接生成）：${(reply.snapshot.replyText || "").slice(0, 140)}`),
+            { code: "MUSE_TEXT_ONLY_REPLY", status: 503 },
+          );
+        }
         if (!acknowledged && recorded && confirmed) {
           acknowledged = true;
           onProgress?.({ stage: "queued", percent: 26, step: "sent", message: "Muse 已收到本轮指令" });
         }
-        if (status === "ready" && (urls.length || downloads || cards) && Date.now() >= nextAttempt) {
-          onProgress?.({ stage: "downloading", percent: 94, exact: true, message: "正在获取 Muse 本轮成品…" });
+        const hasMediaCardOrUrl = Boolean(urls.length || downloads || cards);
+        if ((status === "textOnly" || (status === "ready" && !hasMediaCardOrUrl)) && !acknowledged) {
+          // 纯文字回复且本轮从未进入正式生成队列：宽限确认后按“未创建任务”抛给外层自动换号重试，绝不显示「正在取回」。
+          const replyText = (reply.snapshot.replyText || "").replace(/\s+/g, " ").trim();
+          const textKey = replyText || "empty";
+          if (textKey !== lastTextOnlyKey) { lastTextOnlyKey = textKey; textOnlySince = Date.now(); }
+          const hardRefusal = /(?:没法|无法|不能|未能|拒绝|不便)(?:直接)?(?:生成|创建|制作)|没有收到|规格.{0,10}冲突|didn't receive|cannot directly|can't directly/i.test(replyText);
+          if (hardRefusal || Date.now() - textOnlySince >= 45_000) {
+            throw Object.assign(
+              new Error(`Muse 仅返回了文字说明而未启动${kind === "video" ? "视频" : "图片"}生成任务：${(replyText || "无成品附件").slice(0, 140)}`),
+              { code: "MUSE_TEXT_ONLY_REPLY", status: 503 },
+            );
+          }
+          onProgress?.({ stage: "generating", percent: 26, message: kind === "video" ? "Muse 正在确认视频生成指令…" : "Muse 正在确认图片生成指令…" });
+        } else if (status === "ready" && hasMediaCardOrUrl && Date.now() >= nextAttempt) {
+          onProgress?.({ stage: "downloading", percent: 94, exact: true, message: "正在取回 Muse 本轮成品…" });
           const asset = await retrieve(reply);
           if (asset) return asset;
           // 允许同一地址从占位文件变成成品，也允许原回复补充新的下载入口。绝不重新发送。
           nextAttempt = Date.now() + 8000;
         } else if (!recorded || status === "waiting" || status === "sending") {
-          onProgress?.(acknowledged ? { stage: "generating", message: "正在核对 Muse 本轮生成结果…" }
+          onProgress?.(acknowledged ? { stage: "queued", message: "正在核对 Muse 本轮生成结果…" }
             : { stage: "submitting", percent: 22, message: resuming ? "正在核对 Muse 原会话…" : "正在等待 Muse 确认接收…" });
-        } else if (status === "generating") {
+        } else if (status === "generating" || (status === "textOnly" && acknowledged)) {
+          // 已确认进入生成/受理态但只回了进度性文字时继续按生成中等待，永不切到“取回中”。
           onProgress?.({ stage: "generating", percent: percent == null ? undefined : Math.min(96, percent), exact: percent != null, message: "Muse 生成中" });
         } else if (status === "ready") {
-          onProgress?.({ stage: "downloading", message: "正在等待 Muse 本轮成品…" });
+          onProgress?.({ stage: "generating", message: "Muse 正在整理并输出成品…" });
         } else {
           onProgress?.({ stage: "queued", message: "Muse 正在排队中…" });
         }
@@ -1877,69 +2694,121 @@ async function waitForGeneratedMedia(
   }
 }
 
-async function runWithFailover(
+function isMuseNonRetryableInputError(message: string): boolean {
+  return /参数无效|最多支持\s*\d+\s*张|时长须为|仅支持\s*720p|不支持该画幅|参考音频合计不能超过|参考图总大小超过|单文件\s*40\s*MB|参考视频每段至少|提示词不能为空|请输入.*提示词/i.test(message || "");
+}
+
+async function runWithAccount(
   kind: "image" | "video",
   execute: (account: MuseAccountRecord) => Promise<MuseGeneratedAsset>,
   signal?: AbortSignal,
   onProgress?: (progress: ProviderProgress) => void,
 ): Promise<MuseGeneratedAsset> {
-  const excluded = new Set<string>();
-  const maxAttempts = 1;
-  let lastError: unknown = null;
+  signal?.throwIfAborted();
+  onProgress?.({ stage: "queued", percent: 8, message: "正在排队分配 Muse 账号…" });
+  const excludeIds = new Set<string>();
+  let waitRound = 0;
 
-  for (let attempt = 0; attempt < maxAttempts; attempt++) {
+  // 自动切换账号 + 自动重试：单账号失败（额度、登录过期、繁忙、网络、CDP 超时、纯文字未启动任务等）立即换下一家；
+  // 全部试完一轮仍未成功时清空前缀排除集继续循环，直至成功取回或用户主动取消，永不因超时放弃。
+  for (;;) {
     signal?.throwIfAborted();
-    onProgress?.({
-      stage: "queued",
-      percent: 8,
-      message: attempt > 0 ? "正在切换可用 Muse 账号重试…" : "正在排队分配 Muse 账号…",
-    });
-    const { account, release } = await museStore.acquireForTask(excluded, signal);
-    excluded.add(account.id);
-    onProgress?.({ stage: "preparing", step: `slot:${account.id.slice(-6)}`, message: "已分配 Muse 任务窗口" });
-
+    const lease = await museStore.acquireForTask(kind, signal, undefined, { excludeIds, nonBlocking: true });
+    if (!lease) {
+      waitRound++;
+      const delayMs = Math.min(60_000, 8_000 + (waitRound % 6) * 4_000);
+      onProgress?.({
+        stage: "queued",
+        percent: 12,
+        message: "正在等待可用 Muse 账号并重试…",
+      });
+      await sleep(delayMs, signal);
+      excludeIds.clear();
+      continue;
+    }
+    const { account, release } = lease;
     try {
+      onProgress?.({ stage: "preparing", step: `slot:${account.id.slice(-6)}`, message: "已分配 Muse 任务窗口" });
       const asset = await execute(account);
       await museStore.markOk(account.id, { incrementCalls: true });
+      void queryAccountQuota(account.id).catch(error => {
+        console.warn("[Muse 额度复查]", error instanceof Error ? error.message.slice(0, 160) : String(error).slice(0, 160));
+      });
       return asset;
     } catch (error) {
-      lastError = error;
+      release();
       if (signal?.aborted) throw error;
-      const message = error instanceof Error ? error.message : String(error);
-      console.warn("[Muse 任务]", message.slice(0, 140));
+      const msg = error instanceof Error ? error.message : String(error);
+      if (isMuseNonRetryableInputError(msg)) throw error;
+      excludeIds.add(account.id);
       if (error instanceof MuseAuthError) {
-        await museStore.markError(account.id, message, { permanentAuth: true });
-        continue;
+        await museStore.markError(account.id, msg, { permanentAuth: true }).catch(() => {});
+      } else if (error instanceof MuseQuotaError) {
+        await museStore.markLimited(account.id, kind).catch(() => {});
+      } else if (error instanceof MuseServiceBusyError) {
+        await museStore.markError(account.id, msg, { permanentAuth: false }).catch(() => {});
+      } else if ((error as { code?: string } | null)?.code === "MUSE_TEXT_ONLY_REPLY") {
+        // 该账号本轮只回了文字未启动视频：不降权拉黑，只在本轮切换下一个账号重试。
+        console.warn(`[Muse 文字回复未生成] account=${account.id.slice(-6)} ${msg.slice(0, 140)}`);
       }
-      if (error instanceof MuseQuotaError) {
-        await museStore.markError(account.id, message, { permanentAuth: true });
-        continue;
-      }
-      if (error instanceof MuseServiceBusyError) {
-        await museStore.markError(account.id, message, { permanentAuth: false });
-        continue;
-      }
-      // 上传、下载和媒体校验错误仅影响本次任务。
-      throw error;
+      onProgress?.({ stage: "queued", percent: 12, message: "正在自动切换其它可用 Muse 账号重试…" });
+      await sleep(3000, signal);
     } finally {
       release();
     }
   }
+}
 
-  throw lastError instanceof Error ? lastError : new Error(`Muse ${kind === "video" ? "生视频" : "生图"}失败`);
+// 保持 Muse 账号资料与词元余额的定期快照。设置页打开与否不影响后台复查。
+let museQuotaTimer: ReturnType<typeof setInterval> | undefined;
+let museQuotaTickRunning = false;
+
+export function startMuseQuotaTimer() {
+  if (museQuotaTimer) return;
+  const tick = async () => {
+    if (museQuotaTickRunning) return;
+    museQuotaTickRunning = true;
+    try {
+      const now = Date.now() / 1000;
+      const rows = await museStore.listAccounts().catch(() => []);
+      // 每五小时自动复查整套资料；已标 expired/error 的账号也到期复查（允许恢复后自动纠正）。
+      // 串行逐个账号执行，避免同时拉起多个无头上下文导致网络瞬断。
+      for (const row of rows) {
+        if (!row.enabled) continue;
+        if (row.lastCheckedAt > 0 && now - row.lastCheckedAt < 5 * 60 * 60) continue;
+        await queryAccountQuota(row.id).catch(error => {
+          console.warn("[Muse 定时复查]", error instanceof Error ? error.message.slice(0, 160) : String(error).slice(0, 160));
+        });
+      }
+    } finally {
+      museQuotaTickRunning = false;
+    }
+  };
+  museQuotaTimer = setInterval(() => { void tick(); }, 60_000);
+  (museQuotaTimer as unknown as { unref?: () => void }).unref?.();
+  const initial = setTimeout(() => { void tick(); }, 5_000);
+  (initial as unknown as { unref?: () => void }).unref?.();
+}
+
+export function stopMuseQuotaTimer() {
+  if (museQuotaTimer) clearInterval(museQuotaTimer);
+  museQuotaTimer = undefined;
 }
 
 export async function generateMuseImage(params: MuseGenerateImageParams): Promise<MuseGeneratedAsset[]> {
   const images = params.images ?? [];
-  const fullPrompt = buildImagePrompt(params.prompt, params.aspectRatio, images.length);
+  if (images.length > maxImageRefs) throw new Error("Muse 生图最多支持 10 张参考图");
+  params.onProgress?.({ stage: "preparing", percent: 4, message: "正在准备英文生图提示词与参考素材…" });
+  const enPrompt = await ensureEnglishPrompt(params.prompt, params.signal);
+  const fullPrompt = buildImagePrompt(enPrompt, params.aspectRatio, images.length);
 
-  const asset = await runWithFailover(
+  const asset = await runWithAccount(
     "image",
     account =>
       withAccountPage(
         account,
         async ({ page, downloadDir }) => {
-          params.onProgress?.({ stage: "submitting", percent: 12, message: "正在连接 Muse 工作台…" });
+          params.onProgress?.({ stage: "submitting", percent: 12, message: "正在后台无头连接 Muse 工作台…" });
           await openNewThread(page, params.signal);
           const { turn, uploadedHashes } = await withForeground(page, async () => {
             if (!maskedLogin(account.loginAccount ?? "")) {
@@ -1949,12 +2818,17 @@ export async function generateMuseImage(params: MuseGenerateImageParams): Promis
             const refItems = images.map(input => ({ input, kind: "image" as const }));
             if (refItems.length) params.onProgress?.({ stage: "preparing", percent: 18, message: `正在上传 ${refItems.length} 张参考图…` });
             const uploadedHashes = await uploadReferenceFiles(page, downloadDir, refItems, params.signal);
-            params.onProgress?.({ stage: "submitting", percent: 22, message: "正在提交生图指令…" });
+            params.onProgress?.({ stage: "submitting", percent: 22, message: "正在向 Muse 发送英文生图指令…" });
             const turn = await sendPromptOnPage(page, fullPrompt, params.signal);
             return { turn, uploadedHashes };
           }, params.signal);
           params.onProgress?.({ stage: "submitting", percent: 24, step: "awaitingReceipt", message: "正在确认 Muse 本轮回执…" });
-          return waitForGeneratedMedia(page, turn, "image", uploadedHashes, downloadDir, params, account.id);
+          try {
+            return await waitForGeneratedMedia(page, turn, "image", uploadedHashes, downloadDir, params, account.id);
+          } finally {
+            const uuid = threadUuidFromPath(turn.path);
+            if (uuid) await archiveMuseThreadByUuid(page, uuid).catch(() => false);
+          }
         },
         params.signal,
       ),
@@ -1965,27 +2839,36 @@ export async function generateMuseImage(params: MuseGenerateImageParams): Promis
 }
 
 export async function generateMuseVideo(params: MuseGenerateVideoParams): Promise<MuseGeneratedAsset[]> {
+  validateMuseCounts(params);
+  const duration = params.duration ?? 10;
+  const aspectRatio = params.aspectRatio?.trim() || "16:9";
+  const resolution = params.resolution?.trim().toLowerCase() || "720p";
+  if (!videoDuration.safeParse(duration).success || !videoRatios.safeParse(aspectRatio).success || resolution !== "720p") {
+    throw new Error("Muse Video 2 参数无效，请选择 4–30 整秒、720p 和支持的画幅");
+  }
   const images = params.images ?? [];
   const videos = params.videos ?? [];
   const audios = params.audios ?? [];
+  params.onProgress?.({ stage: "preparing", percent: 4, message: "正在准备英文视频提示词与参考素材…" });
+  const enPrompt = await ensureEnglishPrompt(params.prompt, params.signal);
+  const enExtra = params.extra ? await ensureEnglishPrompt(params.extra, params.signal) : undefined;
   const fullPrompt = buildVideoPrompt({
-    prompt: params.prompt,
-    duration: params.duration,
-    aspectRatio: params.aspectRatio,
-    resolution: params.resolution,
-    extra: params.extra,
+    prompt: enPrompt,
+    duration,
+    aspectRatio,
+    extra: enExtra,
     imageCount: images.length,
     videoCount: videos.length,
     audioCount: audios.length,
   });
 
-  const asset = await runWithFailover(
+  const asset = await runWithAccount(
     "video",
     account =>
       withAccountPage(
         account,
         async ({ page, downloadDir }) => {
-          params.onProgress?.({ stage: "submitting", percent: 12, message: "正在连接 Muse 工作台…" });
+          params.onProgress?.({ stage: "submitting", percent: 12, message: "正在后台无头连接 Muse 工作台…" });
           await openNewThread(page, params.signal);
           const { turn, uploadedHashes } = await withForeground(page, async () => {
             if (!maskedLogin(account.loginAccount ?? "")) {
@@ -1998,13 +2881,18 @@ export async function generateMuseVideo(params: MuseGenerateVideoParams): Promis
               ...audios.map(input => ({ input, kind: "audio" as const })),
             ];
             if (refItems.length) params.onProgress?.({ stage: "preparing", percent: 18, message: `正在上传 ${refItems.length} 个参考素材…` });
-            const uploadedHashes = await uploadReferenceFiles(page, downloadDir, refItems, params.signal);
-            params.onProgress?.({ stage: "submitting", percent: 22, message: "正在提交视频生成指令…" });
+            const uploadedHashes = await uploadReferenceFiles(page, downloadDir, refItems, params.signal, aspectRatio);
+            params.onProgress?.({ stage: "submitting", percent: 22, message: "正在向 Muse 发送英文视频指令…" });
             const turn = await sendPromptOnPage(page, fullPrompt, params.signal);
             return { turn, uploadedHashes };
           }, params.signal);
           params.onProgress?.({ stage: "submitting", percent: 24, step: "awaitingReceipt", message: "正在确认 Muse 本轮回执…" });
-          return waitForGeneratedMedia(page, turn, "video", uploadedHashes, downloadDir, params, account.id);
+          try {
+            return await waitForGeneratedMedia(page, turn, "video", uploadedHashes, downloadDir, { ...params, duration, resolution, aspectRatio }, account.id);
+          } finally {
+            const uuid = threadUuidFromPath(turn.path);
+            if (uuid) await archiveMuseThreadByUuid(page, uuid).catch(() => false);
+          }
         },
         params.signal,
       ),
@@ -2016,17 +2904,22 @@ export async function generateMuseVideo(params: MuseGenerateVideoParams): Promis
 
 export async function resumeMuseResult(data: import("@super-agent-tv/providers").ProviderTaskData, signal?: AbortSignal, onProgress?: (progress: ProviderProgress) => void, saveReceipt?: MuseGenerateVideoParams["saveReceipt"]): Promise<MuseGeneratedAsset[]> {
   const saved = parseReceipt(data);
-  const { account, release } = await museStore.acquireForTask(new Set(), signal, saved.accountId);
+  const { account, release } = await museStore.acquireForTask(saved.kind, signal, saved.accountId);
   try {
     return await withAccountPage(account, async ({ page, downloadDir }) => {
       signal?.throwIfAborted();
       await withForeground(page, () => page.send("Page.navigate", { url: museOrigin + saved.path }, 25000), signal);
-      onProgress?.({ stage: "downloading", step: "recheck", message: "正在取回原 Muse 会话的成品…" });
+      onProgress?.({ stage: "queued", step: "recheck", message: "正在核对 Muse 原会话…" });
       const turn = { path: saved.path, replyId: saved.replyId, promptHash: saved.promptHash, userCount: saved.userCount };
-      return [await waitForGeneratedMedia(page, turn, saved.kind, saved, downloadDir, {
-        signal, onProgress, saveReceipt, aspectRatio: saved.aspectRatio ?? undefined, duration: saved.duration ?? undefined,
-        resolution: saved.resolution ?? undefined,
-      }, saved.accountId)];
+      try {
+        return [await waitForGeneratedMedia(page, turn, saved.kind, saved, downloadDir, {
+          signal, onProgress, saveReceipt, aspectRatio: saved.aspectRatio ?? undefined, duration: saved.duration ?? undefined,
+          resolution: saved.resolution ?? undefined,
+        }, saved.accountId)];
+      } finally {
+        const uuid = threadUuidFromPath(saved.path);
+        if (uuid) await archiveMuseThreadByUuid(page, uuid).catch(() => false);
+      }
     }, signal);
   } finally { release(); }
 }

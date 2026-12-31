@@ -20,6 +20,7 @@ interface ProviderModel<TRules extends readonly ProviderFormRule[] = readonly Pr
   mode?: (ImageMode | VideoMode)[];
   associationSkills?: string;
   audio?: "optional" | boolean;
+  defaultDuration?: number;
   imageSizes?: string[];
   imageRatios?: string[];
   /** 一行中的时长、分辨率和比例可任意组合。同一时长与分辨率匹配多行时合并比例。旧行省略 ratio 或传 [] 时界面沿用通用视频比例。 */
@@ -145,9 +146,16 @@ interface ProviderMuseTools {
     videos?: MediaInput[];
     audios?: MediaInput[];
   }): Promise<MediaAsset[]>;
+  resumeTask?(data: Record<string, unknown>): Promise<MediaAsset[]>;
 }
 
 interface ProviderDoubaoTools {
+  generateMusic(params: {
+    model?: string;
+    modelId?: string;
+    platform?: "doubao" | "dola";
+    prompt: string;
+  }): Promise<MediaAsset[]>;
   generateImage(params: {
     model: string;
     modelId?: string;
@@ -156,6 +164,7 @@ interface ProviderDoubaoTools {
     ratio?: string;
     size?: string;
     n?: number;
+    background?: "keep" | "transparent";
     images?: MediaInput[];
   }): Promise<MediaAsset[]>;
   generateVideo(params: {
@@ -167,8 +176,16 @@ interface ProviderDoubaoTools {
     duration?: number;
     resolution?: string;
     images?: MediaInput[];
+    videos?: MediaInput[];
+    referenceRightsConfirmed?: boolean;
     extra?: string;
   }): Promise<MediaAsset[]>;
+}
+
+interface ProviderGeminiTools {
+  generateImage(params: { accountId?: string; prompt: string; ratio?: string; images?: MediaInput[]; signal?: AbortSignal }): Promise<MediaAsset[]>;
+  generateVideo(params: { accountId?: string; prompt: string; duration?: number; ratio?: string; images?: MediaInput[]; videos?: MediaInput[]; signal?: AbortSignal }): Promise<MediaAsset[]>;
+  generateAudio(params: { accountId?: string; prompt: string; images?: MediaInput[]; videos?: MediaInput[]; audios?: MediaInput[]; duration?: "short" | "full"; directory?: string; signal?: AbortSignal }): Promise<MediaAsset[]>;
 }
 
 interface ProviderTools {
@@ -181,6 +198,18 @@ interface ProviderTools {
   muse?: ProviderMuseTools;
   /** 内置豆包 / Dola 引擎桥接：由画布「设置 → 豆包 / Dola 账号」统一管理登录态与账号池。 */
   doubao?: ProviderDoubaoTools;
+  /** 内置 Gemini 网页引擎，使用独立 Chrome Profile 与用户自己的 Gemini 额度。 */
+  gemini?: ProviderGeminiTools;
+  chatgpt?: {
+    generateImage(params: {
+      prompt: string;
+      ratio?: string;
+      images?: MediaInput[];
+      accountId?: string;
+      signal?: AbortSignal;
+      onProgress?: (progress: ProviderProgress) => void;
+    }): Promise<MediaAsset[]>;
+  };
   hash: typeof Bun.hash;
   image: typeof Bun.Image;
   /** 公共图片基础处理工具；供应商可在 processMedia 中按自身模型能力使用。 */
@@ -270,6 +299,8 @@ type AudioRequest = MediaRequest & {
   prompt?: string;
   /** 参考音频，可附带该段音频的准确转写文本；上传或复刻流程由供应商处理。 */
   audios?: (MediaInput & { text?: string })[];
+  /** 参考视频，可由支持音乐上下文的视频模型消费。 */
+  videos?: MediaInput[];
   /** 音频创作参考图；数量以及能否与参考音频同传，由供应商按模型校验。 */
   images?: MediaInput[];
   /** 系统或已复刻的音色标识，由供应商映射到平台的音色参数。 */
@@ -374,7 +405,7 @@ interface ProviderPriceReference {
 type ProviderPriceRequest =
   | ({ type: "image"; images?: ProviderPriceReference[]; mask?: ProviderPriceReference } & Omit<ImageRequest, "images" | "mask">)
   | ({ type: "video"; images?: ProviderPriceReference[]; videos?: ProviderPriceReference[]; audios?: ProviderPriceReference[]; firstFrame?: ProviderPriceReference; lastFrame?: ProviderPriceReference } & Omit<VideoRequest, "images" | "videos" | "audios" | "firstFrame" | "lastFrame">)
-  | ({ type: "audio"; images?: ProviderPriceReference[]; audios?: (ProviderPriceReference & { text?: string })[] } & Omit<AudioRequest, "images" | "audios">);
+  | ({ type: "audio"; images?: ProviderPriceReference[]; videos?: ProviderPriceReference[]; audios?: (ProviderPriceReference & { text?: string })[] } & Omit<AudioRequest, "images" | "videos" | "audios">);
 
 interface ProviderBalance {
   balance: number;

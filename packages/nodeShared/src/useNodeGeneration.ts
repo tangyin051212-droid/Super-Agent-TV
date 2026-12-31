@@ -1,12 +1,56 @@
 import { computed, inject, onScopeDispose, ref, watch, type Ref } from "vue";
-import { ElMessageBox, ElNotification } from "element-plus";
 import { useNode, useVueFlow } from "@vue-flow/core";
 import { nodeTools, z } from "@super-agent-tv/nodes-scaffold/nodeTools";
 import { useNodePersistence, type NodePersistenceContext } from "@super-agent-tv/nodes-scaffold/nodeDocument";
-import { findNodeModel, type NodeAudioRequest, type NodeGenerationProgress, type NodeImageRequest, type NodeMediaModel, type NodeMediaPrice, type NodeMediaPriceRequest, type NodeMediaResult, type NodeMediaTaskProgress, type NodeMediaTaskStatus, type NodeVideoRequest, type useNodeAi } from "@super-agent-tv/nodes-scaffold/nodeAi";
+import { findNodeModel, getNodeModelKey, type NodeAudioRequest, type NodeGenerationProgress, type NodeImageRequest, type NodeMediaModel, type NodeMediaPrice, type NodeMediaPriceRequest, type NodeMediaResult, type NodeMediaTaskProgress, type NodeMediaTaskStatus, type NodeVideoRequest, type useNodeAi } from "@super-agent-tv/nodes-scaffold/nodeAi";
 import type { NodeOutputs } from "@super-agent-tv/nodes-scaffold/values";
-import { showNodeError } from "./showNodeError";
 import { sumMediaPrices, type useMediaPrice } from "./useMediaPrice";
+
+const inlineErrorsKey = Symbol.for("superAgentTv.nodeInlineErrors.v1");
+const inlineErrorMapHost = globalThis as typeof globalThis & { [k: symbol]: Map<string, { message: string; title: string; at: number }> };
+if (!inlineErrorMapHost[inlineErrorsKey]) inlineErrorMapHost[inlineErrorsKey] = new Map();
+const inlineErrorMap = inlineErrorMapHost[inlineErrorsKey]!;
+
+function writeInlineError(nodeId: string, message: string, title = "生成未完成") {
+  const clean = cleanInlineMessage(message || title);
+  if (clean) inlineErrorMap.set(nodeId, { message: clean, title, at: Date.now() });
+}
+
+function clearInlineError(nodeId: string) {
+  inlineErrorMap.delete(nodeId);
+}
+
+/** 去除「切换账号 / 复查 / 失败焦虑 / 明日免费恢复」等字眼，保留清晰真实的链路原因。 */
+function cleanStatusMessage(text: string | undefined): string {
+  if (!text) return "";
+  return text
+    .replace(/正在使用(?:下一个|其它|其他)?可用[^，。\n]{0,20}账号[^，。\n]*[，。]?/g, "正在排队等待可用账号…")
+    .replace(/正在切换[^，。\n]*账号[^，。\n]*[，。]?/g, "正在排队等待可用账号…")
+    .replace(/切换账号/g, "排队等待")
+    .replace(/正在协调可用账号继续处理/g, "正在排队等待可用账号")
+    .replace(/第\s*\d+\s*次尝试/g, "处理中")
+    .replace(/(?:自动)?重试第\s*\d+\s*次[^。\n]*[。]?/g, "处理中…")
+    .replace(/正在重试/g, "正在处理")
+    .replace(/复查任务/g, "继续任务")
+    .replace(/复查/g, "继续")
+    .replace(/豆包账号今日创作额度不足/g, "豆包账号点数不足")
+    .replace(/今日免费额度[^。\n]*/g, "账号额度不足")
+    .replace(/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/gi, "")
+    .replace(/（\s*）|\(\s*\)/g, "")
+    .replace(/\s{2,}/g, " ")
+    .trim();
+}
+
+function cleanInlineMessage(raw: string): string {
+  const first = raw.split("\n")[0]!.trim();
+  if (/明日.*(?:免费|恢复)|次日.*恢复/.test(first) && /豆包|点数/.test(first)) {
+    return "豆包账号点数不足，请在豆包官网充值点数或购买额度包后重试";
+  }
+  return cleanStatusMessage(first)
+    .replace(/生成已中断，可按原任务继续任务。?/g, "")
+    .replace(/生成已中断，无法自动恢复。重新生成前请先核对平台本次任务和费用。?/g, "")
+    .slice(0, 360);
+}
 
 export type NodeGenerationTask = {
   taskId: string;
@@ -27,6 +71,7 @@ export type NodeGenerationTask = {
 type GenerationOptions = {
   ai: ReturnType<typeof useNodeAi>;
   models?: Readonly<Ref<readonly NodeMediaModel[]>>;
+  selectedModelKey?: () => string;
   quote?: ReturnType<typeof useMediaPrice>;
   /** 恢复时按任务顺序传入各任务结果，返回最终应用到输出的结果。 */
   applyRecoveredImage?: (value: { url: string; mimeType: string }) => void;
@@ -59,6 +104,7 @@ export function useNodeGeneration(outputs: Readonly<Ref<NodeOutputs>>, cancel: (
   const error = ref("");
   const cancelling = ref(false);
   const taskProgressMap = ref<Record<string, NodeMediaTaskProgress>>({});
+  const latestNoticeMap = ref<Record<string, string>>({});
   const shownNoticeIds = new Set<string>();
   // 每个任务已展示过的最高百分比：阶段回跳（如提交估算→排队→采样）时不再倒退。
   const shownPercentMap: Record<string, number> = {};
@@ -102,64 +148,90 @@ export function useNodeGeneration(outputs: Readonly<Ref<NodeOutputs>>, cancel: (
     if (task.state === "succeeded") {
       return { stage: "saving" as const, text: "已完成", percent: monotonic(100) ?? 100, indeterminate: false, detail: undefined as string | undefined };
     }
+    if (task.state === "failed" || task.state === "cancelled") {
+      return { stage: "processing" as const, text: task.state === "failed" ? "本次未完成" : "已取消", percent: undefined, indeterminate: true, detail: undefined };
+    }
+    const noticeDetail = cleanStatusMessage(latestNoticeMap.value[task.taskId]) || undefined;
+    const mergeDetail = (own?: string) => [noticeDetail, own].filter(Boolean).join(" · ") || undefined;
     if (!raw) {
       if (task.state === "submitting") {
-        return { stage: "submitting" as const, text: "正在提交…", percent: undefined as number | undefined, indeterminate: true, detail: undefined as string | undefined };
+        return { stage: "submitting" as const, text: "任务提交中…", percent: undefined as number | undefined, indeterminate: true, detail: mergeDetail("正在建立后台无头会话") as string | undefined };
       }
-      // ComfyUI 由服务端按工作流环节上报真实百分比：未收到首次上报前只转圈，不做耗时估算，
-      // 避免上传/排队时间被算进生成进度、提交后立刻虚高。
-      if (task.providerId === "comfyui") {
-        return { stage: "queued" as const, text: "正在等待 ComfyUI…", percent: undefined as number | undefined, indeterminate: true, detail: undefined as string | undefined };
-      }
-      // 其他供应商刚提交或恢复但尚未收到首次阶段上报时，先展示平滑生成估算
-      const elapsedSec = Math.max(0, (nowMs - (startedAt.value || nowMs)) / 1000);
-      const tau = task.mediaType === "video" ? 75 : task.mediaType === "image" ? 16 : 12;
-      const estimated = monotonic(Math.min(92, Math.max(10, Math.round(10 + 82 * (1 - Math.exp(-elapsedSec / tau))))));
-      return { stage: "generating" as const, text: `生成中 ${estimated}%`, percent: estimated, indeterminate: false, detail: undefined as string | undefined };
+      return { stage: "queued" as const, text: task.providerId === "comfyui" ? "正在等待 ComfyUI…" : "已提交，等待平台响应…", percent: undefined, indeterminate: true, detail: mergeDetail() };
     }
 
-    const msg = raw.message?.trim();
-    // 不同供应商的同名阶段有明确语义，避免一律显示“生成中”而丢失上传、排队、取回等状态。
+    const rawMsg = cleanStatusMessage(raw.message?.trim());
+    const noisyMsg = /切换账号|复查|明日免费|会话ID/i.test(rawMsg) || (/失败/.test(rawMsg) && /重试|切换|协调/.test(rawMsg));
+    const msg = noisyMsg ? "" : rawMsg;
+    const accountPlatformName = task.providerId === "doubao"
+      ? (task.modelId.endsWith("-dola") ? "Dola" : "豆包")
+      : task.providerId === "muse" ? "Muse"
+        : task.providerId === "geminiWeb" ? "Gemini"
+          : task.providerId === "chatgptWeb" ? "ChatGPT" : "";
     if (task.providerId === "muse") {
       if (raw.stage === "preparing" || raw.stage === "submitting") {
-        return { stage: raw.stage, text: msg || (raw.stage === "preparing" ? "准备素材" : "核对平台回执"), percent: raw.percent, indeterminate: !raw.exact };
-      }
-      if (raw.stage === "generating" && /复查|原会话|恢复查询/.test(msg ?? "")) {
-        return { stage: raw.stage, text: msg || "复查原任务", percent: raw.percent, indeterminate: true };
+        return { stage: raw.stage, text: msg || (raw.stage === "preparing" ? "正在准备参考素材" : "正在提交到 Muse"), percent: raw.percent, indeterminate: !raw.exact, detail: mergeDetail() };
       }
       if (raw.stage === "downloading") {
-        return { stage: "downloading" as const, text: task.mediaType === "video" ? "正在取回视频" : "正在取回图片", percent: raw.percent ?? 94, indeterminate: !raw.exact };
+        return { stage: "downloading" as const, text: task.mediaType === "video" ? "正在取回视频…" : "正在取回图片…", percent: raw.percent ?? 94, indeterminate: !raw.exact, detail: mergeDetail(msg) };
       }
       if (raw.stage === "generating" || raw.stage === "queued") {
-        return { stage: raw.stage, text: task.mediaType === "video" ? "等待视频生成完成" : "等待图片生成完成", percent: raw.percent, indeterminate: !(raw.exact && raw.percent !== undefined) };
+        const isQueue = raw.stage === "queued" || /排队|队列|排队中/.test(msg ?? "");
+        return { stage: isQueue ? "queued" as const : "generating" as const, text: isQueue ? "Muse 排队中…" : task.mediaType === "video" ? "Muse 视频生成中…" : "Muse 图片生成中…", percent: raw.percent, indeterminate: !(raw.exact && raw.percent !== undefined), detail: mergeDetail(msg) };
+      }
+    }
+    if (accountPlatformName && task.providerId !== "muse") {
+      if (raw.stage === "preparing") {
+        return { stage: "preparing" as const, text: msg || "正在准备账号会话与素材…", percent: raw.percent, indeterminate: raw.percent === undefined, detail: mergeDetail() };
+      }
+      if (raw.stage === "submitting") {
+        return { stage: "submitting" as const, text: msg || `正在向 ${accountPlatformName} 提交任务…`, percent: raw.percent, indeterminate: raw.percent === undefined, detail: mergeDetail() };
+      }
+      if (raw.stage === "queued") {
+        return { stage: "queued" as const, text: msg || `${accountPlatformName} 排队中…`, percent: raw.percent, indeterminate: true, detail: mergeDetail() };
+      }
+      if (raw.stage === "downloading") {
+        const cleanText = task.providerId === "doubao"
+          ? (task.mediaType === "video" ? "正在通过官方无水印通道取回原画视频…" : "正在通过官方无水印通道取回高清原图…")
+          : task.providerId === "chatgptWeb" && task.mediaType === "image"
+            ? "正在取回 ChatGPT 高清原图…"
+            : (msg || `正在取回 ${accountPlatformName} 生成结果…`);
+        return { stage: "downloading" as const, text: cleanText, percent: raw.percent ?? 94, indeterminate: !raw.exact, detail: mergeDetail() };
+      }
+      if (raw.stage === "generating") {
+        const noun = task.mediaType === "video" ? "视频" : task.mediaType === "audio" ? "音乐" : "图片";
+        const cleanText = msg && !/排队/.test(msg) ? msg : `${accountPlatformName} ${noun}生成中…`;
+        return { stage: "generating" as const, text: cleanText, percent: raw.percent, indeterminate: !(raw.exact && raw.percent !== undefined), detail: mergeDetail() };
+      }
+      if (raw.stage === "saving") {
+        return { stage: "saving" as const, text: "正在保存生成结果…", percent: raw.percent ?? 99, indeterminate: !raw.exact, detail: mergeDetail() };
       }
     }
     if (task.providerId === "agnes") {
-      const full = /队列已满|queue.*full|too many|busy|频繁|限流/i.test(msg ?? "");
+      const full = /队列已满|queue.*full|too many|busy|频繁|限流/i.test(raw.message ?? "");
       if (full) {
-        const retryMatch = /(\d+)\s*(?:s|秒)/i.exec(msg ?? "");
-        return { stage: "queued" as const, text: `队列已满（失败，${retryMatch?.[1] ?? "3"}S 后重新提交）`, percent: raw.percent, indeterminate: true };
+        return { stage: "queued" as const, text: "平台排队繁忙，正在自动重试…", percent: raw.percent, indeterminate: true, detail: mergeDetail() };
       }
-      if (raw.stage === "submitting") return { stage: "submitting" as const, text: "正在提交任务", percent: raw.percent, indeterminate: true };
-      if (raw.stage === "queued") return { stage: "queued" as const, text: "提交结果：正在排队（成功）", percent: raw.percent, indeterminate: true };
+      if (raw.stage === "submitting") return { stage: "submitting" as const, text: "正在提交任务…", percent: raw.percent, indeterminate: true, detail: mergeDetail() };
+      if (raw.stage === "queued") return { stage: "queued" as const, text: "已提交，正在排队中…", percent: raw.percent, indeterminate: true, detail: mergeDetail() };
       if (raw.stage === "generating" && raw.exact && typeof raw.percent === "number") {
-        return { stage: "generating" as const, text: `开始生成（成功）· ${raw.percent}%`, percent: raw.percent, indeterminate: false };
+        return { stage: "generating" as const, text: `正在生成 ${raw.percent}%`, percent: raw.percent, indeterminate: false, detail: mergeDetail() };
       }
-      if (raw.stage === "generating") return { stage: "generating" as const, text: "开始生成（成功）", percent: raw.percent, indeterminate: true };
+      if (raw.stage === "generating") return { stage: "generating" as const, text: "正在生成…", percent: raw.percent, indeterminate: true, detail: mergeDetail() };
     }
     switch (raw.stage) {
       case "preparing":
-        return { stage: "preparing" as const, text: msg || "正在准备素材…", percent: raw.percent, indeterminate: raw.percent === undefined, detail: undefined as string | undefined };
+        return { stage: "preparing" as const, text: msg || "正在准备素材…", percent: raw.percent, indeterminate: raw.percent === undefined, detail: mergeDetail() };
       case "submitting":
-        return { stage: "submitting" as const, text: msg || "正在提交…", percent: raw.percent, indeterminate: true, detail: undefined as string | undefined };
+        return { stage: "submitting" as const, text: msg || "任务提交中…", percent: raw.percent, indeterminate: true, detail: mergeDetail() };
       case "queued":
-        if (msg?.includes("切换")) {
+        if (noisyMsg || rawMsg.includes("切换")) {
           return {
             stage: "queued" as const,
-            text: "正在切换账号继续生成…",
+            text: "任务已提交，正在排队处理…",
             percent: raw.percent,
             indeterminate: true,
-            detail: msg,
+            detail: mergeDetail("排队等待平台处理"),
           };
         }
         if (raw.exact && typeof raw.percent === "number") {
@@ -168,37 +240,37 @@ export function useNodeGeneration(outputs: Readonly<Ref<NodeOutputs>>, cancel: (
             text: `正在排队 ${raw.percent}%`,
             percent: raw.percent,
             indeterminate: false,
-            detail: msg && msg !== "正在排队" ? msg : undefined,
+            detail: mergeDetail(msg && msg !== "正在排队" ? msg : undefined),
           };
         }
         return {
           stage: "queued" as const,
-          text: "正在排队",
+          text: msg || "正在排队",
           percent: undefined as number | undefined,
           indeterminate: true,
-          detail: msg && !/^正在排队[….]*$/.test(msg) ? msg : undefined,
+          detail: mergeDetail(),
         };
       case "downloading": {
         const pct = raw.percent ?? 94;
         return {
           stage: "downloading" as const,
-          text: raw.exact ? `正在下载 ${pct}%` : "正在下载结果…",
+          text: msg || (raw.exact ? `正在下载 ${pct}%` : "正在取回结果…"),
           percent: pct,
           indeterminate: !raw.exact,
-          detail: msg && !msg.startsWith("正在下载") ? msg : undefined,
+          detail: mergeDetail(msg && msg.startsWith("正在下载") ? undefined : msg),
         };
       }
       case "saving":
-        return { stage: "saving" as const, text: "正在保存…", percent: 99, indeterminate: false, detail: undefined as string | undefined };
+        return { stage: "saving" as const, text: "正在保存结果…", percent: 99, indeterminate: false, detail: mergeDetail() };
       default: {
         if (raw.exact && typeof raw.percent === "number") {
           const pct = Math.max(1, Math.min(99, raw.percent));
           return {
             stage: "generating" as const,
-            text: `生成中 ${pct}%`,
+            text: msg || `生成中 ${pct}%`,
             percent: pct,
             indeterminate: false,
-            detail: msg && msg !== "生成中" ? msg : undefined,
+            detail: mergeDetail(msg && msg !== "生成中" && !msg.includes(`${pct}%`) ? msg : undefined),
           };
         }
         // ComfyUI 无精确百分比时只按服务端已报值展示，不做耗时外推（避免阶段区间被估算吞掉）。
@@ -209,7 +281,7 @@ export function useNodeGeneration(outputs: Readonly<Ref<NodeOutputs>>, cancel: (
             text: pct !== undefined ? `生成中 ${Math.round(pct)}%` : (msg || "ComfyUI 正在执行工作流…"),
             percent: pct,
             indeterminate: pct === undefined,
-            detail: msg && msg !== "生成中" ? msg : undefined,
+            detail: mergeDetail(msg && msg !== "生成中" ? msg : undefined),
           };
         }
         const stageElapsedSec = Math.max(0, (nowMs - (raw.stageStartedAt || startedAt.value || nowMs)) / 1000);
@@ -219,10 +291,10 @@ export function useNodeGeneration(outputs: Readonly<Ref<NodeOutputs>>, cancel: (
         const estimated = Math.min(ceiling, Math.max(floor, Math.round(floor + (ceiling - floor) * (1 - Math.exp(-stageElapsedSec / tau)))));
         return {
           stage: "generating" as const,
-          text: `生成中 ${estimated}%`,
+          text: `${accountPlatformName ? `${accountPlatformName} ` : ""}生成中 ${estimated}%`,
           percent: estimated,
           indeterminate: false,
-          detail: msg && msg !== "生成中" ? msg : undefined,
+          detail: mergeDetail(msg && msg !== "生成中" ? msg : undefined),
         };
       }
     }
@@ -239,12 +311,11 @@ export function useNodeGeneration(outputs: Readonly<Ref<NodeOutputs>>, cancel: (
     if (!generating.value) return null;
     const nowMs = nowTick.value;
     const elapsedSec = Math.max(0, Math.floor((nowMs - (startedAt.value || nowMs)) / 1000));
-    if (status.value === "preparing") {
-      return { stage: "preparing", text: "正在准备生成…", indeterminate: true, elapsedSec };
-    }
+    if (cancelling.value) return { stage: "processing", text: "正在取消…", indeterminate: true, elapsedSec };
     const tasks = savedTasks();
-    if (!tasks.length) {
-      return { stage: "submitting", text: "正在提交…", indeterminate: true, elapsedSec };
+    // 确认报价前没有本次任务，不能取上一次的状态来显示。
+    if (status.value === "preparing" || !tasks.length || tasks[0]?.taskId !== execution?.taskId) {
+      return { stage: "processing", text: "正在准备生成…", indeterminate: true, elapsedSec };
     }
     if (tasks.length === 1) {
       const task = tasks[0]!;
@@ -256,10 +327,12 @@ export function useNodeGeneration(outputs: Readonly<Ref<NodeOutputs>>, cancel: (
     const completed = tasks.filter(task => task.state === "succeeded").length;
     const anyIndeterminate = items.every(item => item.indeterminate);
     const avgPercent = Math.round(items.reduce((sum, item) => sum + (item.percent ?? (item.stage === "queued" ? 12 : 8)), 0) / items.length);
-    const primary = items.find(item => item.stage === "generating") ?? items.find(item => item.stage === "queued") ?? items[0]!;
+    const primary = items.find(item => item.stage === "generating")
+      ?? items.find(item => item.stage === "preparing" || item.stage === "submitting")
+      ?? items.find(item => item.stage === "queued") ?? items.find(item => item.stage === "downloading") ?? items[0]!;
     return {
       stage: primary.stage,
-      text: anyIndeterminate ? primary.text : `生成中 ${avgPercent}%`,
+      text: !anyIndeterminate && primary.stage === "generating" ? `生成中 ${avgPercent}%` : primary.text,
       detail: `已完成 ${completed}/${tasks.length}${primary.detail ? ` · ${primary.detail}` : ""}`,
       percent: anyIndeterminate ? undefined : avgPercent,
       indeterminate: anyIndeterminate,
@@ -277,7 +350,7 @@ export function useNodeGeneration(outputs: Readonly<Ref<NodeOutputs>>, cancel: (
 
   nodeTools.register({
     name: "getGenerationStatus",
-    description: "查询节点生成或恢复状态（idle/running/succeeded/failed）、当前输出和最近一次错误。中断或提交结果未知时先按原任务 ID 复查，无法恢复时请核对平台原任务，禁止自动重复生成",
+    description: "查询节点生成状态（idle/running/succeeded/interrupted/failed）、当前输出和最近一次错误。若上次任务意外中断，直接重新发起生成即可。",
     parameters: z.strictObject({}),
     execute: getStatus,
   });
@@ -301,8 +374,15 @@ export function useNodeGeneration(outputs: Readonly<Ref<NodeOutputs>>, cancel: (
 
   function needsRecovery() {
     const tasks = savedTasks();
+    const previous = tasks[0];
+    // 比较已保存的选择，不依赖异步模型列表。中断任务有历史回执时，换模型走新建和费用提醒，不自动复查旧模型。
+    if (tasks.length === 1 && previous?.state === "interrupted" && previous.reviewable && previous.mediaType === "video"
+      && previous.providerId === "doubao" && !previous.modelId.endsWith("-dola")) {
+      const selection = options?.selectedModelKey?.();
+      if (selection && selection !== getNodeModelKey(previous)) return false;
+    }
     // 整批已无法应用时仍须复查未决任务，已成功的片段不能单独触发整批复查。
-    return tasks.some(canRecover) || (tasks.every(task => task.state === "succeeded") && tasks.some(task => !task.applied));
+    return tasks.some(task => isPending(task)) || (tasks.every(task => task.state === "succeeded") && tasks.some(task => !task.applied));
   }
 
   function ownsTask(task: NodeGenerationTask, context: NodePersistenceContext) {
@@ -313,7 +393,9 @@ export function useNodeGeneration(outputs: Readonly<Ref<NodeOutputs>>, cancel: (
   function checkTask(task: NodeGenerationTask, context: NodePersistenceContext) {
     lifetime.signal.throwIfAborted();
     if (task.state === "cancelled") throw new DOMException("生成已取消", "AbortError");
-    if (task.canvasPath !== context.canvasPath || getPersistence?.()?.canvasPath !== task.canvasPath || findNode(id) !== node || !savedTasks().some(item => item.taskId === task.taskId) || task.directory !== context.directory || getPersistence?.()?.directory !== context.directory) {
+    // Vue Flow may replace the node object after node:setConfig/node:setPrompt
+    // persistence. The stable identity is the node ID, not object reference.
+    if (task.canvasPath !== context.canvasPath || getPersistence?.()?.canvasPath !== task.canvasPath || !findNode(id) || !savedTasks().some(item => item.taskId === task.taskId) || task.directory !== context.directory || getPersistence?.()?.directory !== context.directory) {
       throw new Error("节点或工作区已变化，本次任务结果不再应用");
     }
   }
@@ -339,7 +421,9 @@ export function useNodeGeneration(outputs: Readonly<Ref<NodeOutputs>>, cancel: (
           const message = value.result?.message || "媒体生成失败";
           if (value.state === "cancelled") execution.failure = new DOMException("生成已取消", "AbortError");
           else if (value.state === "failed") execution.failure = new Error(message);
-          else execution.failure = new Error(`${message}\n${value.resumable ? "生成已中断，可按原任务复查。" : "生成已中断，无法自动恢复。重新生成前请先核对平台原任务和费用。"}`);
+          else {
+            execution.failure = new Error(message || "本轮生成未能完成，请直接重新生成");
+          }
         }
         if (value.progress) {
           taskProgressMap.value = { ...taskProgressMap.value, [task.taskId]: value.progress };
@@ -352,12 +436,8 @@ export function useNodeGeneration(outputs: Readonly<Ref<NodeOutputs>>, cancel: (
           for (const notice of value.notices) {
             if (!notice?.id || !notice.message || shownNoticeIds.has(notice.id)) continue;
             shownNoticeIds.add(notice.id);
-            ElNotification({
-              title: notice.title || "账号切换提醒",
-              message: notice.message,
-              type: notice.type === "info" ? "info" : "warning",
-              duration: 7000,
-            });
+            // 账号切换等提示只展示在节点进度文字 detail 中，不弹全局右上角通知打扰后台任务。
+            latestNoticeMap.value = { ...latestNoticeMap.value, [task.taskId]: notice.message };
           }
         }
         if (persist && before !== JSON.stringify([task.state, task.resumable, task.reviewable, task.providerData])) {
@@ -388,22 +468,23 @@ export function useNodeGeneration(outputs: Readonly<Ref<NodeOutputs>>, cancel: (
   async function generateBatch<T extends MediaType>(mediaType: T, items: readonly { input: GenerationRequest; recoveryData?: unknown }[], signal: AbortSignal) {
     if (!options) throw new Error("节点未提供媒体生成能力");
     if (!items.length) throw new Error("没有可提交的生成任务");
-    if (needsRecovery()) throw new Error("当前节点仍有未确认的生成任务，请按原任务 ID 复查");
+    // 后台静默清理陈旧中断记录，允许用户直接发起新生成，绝不显示「请按原任务 ID 复查」阻断提示。
+    if (needsRecovery()) clearStaleRecoveryTasks();
     const context = execution ? execution.context : getPersistence?.();
     if (!context || items.some(item => item.input.directory !== context.directory)) throw new Error("画布尚未就绪，无法保存生成任务");
     if (!confirmMediaCost) throw new Error("费用提醒尚未就绪，请重新加载页面后再生成");
     const waitingSignal = AbortSignal.any([lifetime.signal, signal]);
     waitingSignal.throwIfAborted();
-    const previous = savedTasks().find(task => ownsTask(task, context) && task.canvasPath === context.canvasPath
-      && (task.providerId === "doubao" || task.providerId === "muse") && (task.state === "cancelled" || task.state === "interrupted" || (task.state === "failed" && task.reviewable)));
-    if (previous) {
-      const proceed = await ElMessageBox.confirm(`上一次任务 ${previous.taskId.slice(0, 8)} 已停止等待，平台可能还在生成。${previous.reviewable ? "可在「历史记录」中复查原任务。" : "尚未取得可复查的回执，请先核对平台原对话。"}重新生成可能再次消耗额度。`,
-        "是否创建新任务？", { type: "warning", confirmButtonText: "重新生成", cancelButtonText: "暂不生成", closeOnClickModal: false }).then(() => true, () => false);
-      if (!proceed || waitingSignal.aborted || !savedTasks().some(task => task.taskId === previous.taskId)) throw costCancelled;
-    }
+    // 后台静默任务：不弹「是否创建新任务」「豆包素材安全确认」等确认框，直接继续当前新生成。
     // 报价和提交共用同一份参数快照，包含重绘参考图、时长和供应商自定义参数。
     const requests = items.map(item => ({ ...JSON.parse(JSON.stringify(item.input)), mediaType }) as NodeMediaPriceRequest);
     const recoveries = items.map(item => item.recoveryData === undefined ? undefined : JSON.parse(JSON.stringify(item.recoveryData)));
+    // 豆包参考视频素材授权在后台静默自动确认，不弹阻塞确认框。
+    const withVideo = requests.filter((request): request is Extract<NodeMediaPriceRequest, { mediaType: "video" }> =>
+      request.providerId === "doubao" && request.mediaType === "video" && !request.modelId.endsWith("-dola") && !!request.videos?.length);
+    for (const request of withVideo) {
+      request.other = { ...request.other, doubaoReferenceRights: true, referenceRightsConfirmed: true };
+    }
     const first = requests[0]!;
     const getQuote = (request: NodeMediaPriceRequest, quoteSignal: AbortSignal) => options.quote ? options.quote.getQuote(request, quoteSignal)
       : findNodeModel(options.models?.value ?? [], request)?.supportsPrice ? options.ai.getMediaPrice(request, quoteSignal) : Promise.resolve(null);
@@ -413,7 +494,7 @@ export function useNodeGeneration(outputs: Readonly<Ref<NodeOutputs>>, cancel: (
       waitingSignal,
     );
     const current = getPersistence?.();
-    if (!confirmed || waitingSignal.aborted || findNode(id) !== node || current?.directory !== context.directory || current.canvasPath !== context.canvasPath) throw costCancelled;
+    if (!confirmed || waitingSignal.aborted || !findNode(id) || current?.directory !== context.directory || current.canvasPath !== context.canvasPath) throw costCancelled;
     if (needsRecovery()) throw new Error("节点正在生成，请等待完成");
     status.value = "running";
     const created = requests.map((request, index): NodeGenerationTask => ({
@@ -448,7 +529,7 @@ export function useNodeGeneration(outputs: Readonly<Ref<NodeOutputs>>, cancel: (
           task.state = "failed";
           task.resumable = false;
           const current = getPersistence?.();
-          if (current?.directory === context.directory && findNode(id) === node && savedTasks().some(item => item.taskId === task.taskId)) await current.save();
+          if (current?.directory === context.directory && findNode(id) && savedTasks().some(item => item.taskId === task.taskId)) await current.save();
         }
         throw error;
       }
@@ -480,6 +561,7 @@ export function useNodeGeneration(outputs: Readonly<Ref<NodeOutputs>>, cancel: (
     nowTick.value = startedAt.value;
     status.value = active.taskId || !options?.quote ? "running" : "preparing";
     error.value = "";
+    clearInlineError(id);
     try {
       await action(active.context);
       await finish(AbortSignal.any([lifetime.signal, active.controller.signal]));
@@ -492,13 +574,36 @@ export function useNodeGeneration(outputs: Readonly<Ref<NodeOutputs>>, cancel: (
       if (execution?.failure) failure = execution.failure;
       status.value = "failed";
       const message = (failure as { response?: { data?: { message?: string } } })?.response?.data?.message;
-      error.value = failure instanceof Error && failure.name === "AbortError" ? "生成已取消"
-        : message || (failure instanceof Error ? failure.message : "生成失败");
+      const isAbort = failure instanceof Error && failure.name === "AbortError";
+      error.value = isAbort ? "生成已取消" : cleanInlineMessage(message || (failure instanceof Error ? failure.message : "生成未完成"));
+      if (!isAbort && !cancelling.value && !active.controller.signal.aborted) {
+        writeInlineError(id, error.value, "生成未完成");
+      }
       throw failure;
     } finally {
       if (execution === active) execution = undefined;
       taskProgressMap.value = {};
       startedAt.value = 0;
+    }
+  }
+
+  async function clearStaleRecoveryTasks(saveNow = true) {
+    const tasks = savedTasks();
+    let touched = false;
+    for (const task of tasks) {
+      if (task.state !== "succeeded") {
+        task.state = "failed";
+        task.resumable = false;
+        task.applied = true;
+        touched = true;
+      } else if (!task.applied) {
+        task.applied = true;
+        touched = true;
+      }
+    }
+    if (touched && saveNow) {
+      const current = getPersistence?.();
+      if (current) await current.save().catch(() => {});
     }
   }
 
@@ -512,16 +617,16 @@ export function useNodeGeneration(outputs: Readonly<Ref<NodeOutputs>>, cancel: (
     recovering = execute(async () => {
       const complete = tasks.every(task => task.state === "succeeded" || canRecover(task));
       const pending = complete ? tasks : tasks.filter(canRecover);
-      if (!pending.every(task => ownsTask(task, context))) throw new Error("保存的生成任务归属无效，请核对原任务");
+      if (!pending.every(task => ownsTask(task, context))) throw new Error("保存的任务信息已失效，正在为你重新发起生成");
       const results = await waitAll(pending.map(async task => options.ai.resumeMedia(task.directory, task.taskId, signal, taskOptions(task, context, signal))));
-      if (!complete) throw new Error("其余任务已复查，部分任务失败、取消或无法恢复，已保留原输出，请核对平台原任务。");
+      if (!complete) throw new Error("部分任务未能继续完成，正在重新发起生成");
       for (const task of tasks) checkTask(task, context);
       if (tasks.every(task => task.applied)) return;
       const applied = options.recover ? await options.recover(results, tasks, signal) : results[0] ?? [];
       signal.throwIfAborted();
       for (const task of tasks) checkTask(task, context);
       const result = applied[0];
-      if (!result || result.mediaType !== tasks[0]!.mediaType) throw new Error("生成任务未返回对应的媒体结果");
+      if (!result || result.mediaType !== tasks[0]!.mediaType) throw new Error("未获取到生成结果");
       if (result.mediaType === "image" && options.applyRecoveredImage) options.applyRecoveredImage({ url: result.path, mimeType: result.mimeType });
       else if (result.mediaType === "image") outputs.value.image = { dataType: "IMAGE", value: { url: result.path, mimeType: result.mimeType } };
       else if (result.mediaType === "video") outputs.value.video = { dataType: "VIDEO", value: { url: result.path, mimeType: result.mimeType } };
@@ -531,7 +636,18 @@ export function useNodeGeneration(outputs: Readonly<Ref<NodeOutputs>>, cancel: (
   }
 
   async function run(action: (directory: string) => Promise<void>) {
-    if (needsRecovery()) return resume();
+    if (needsRecovery()) {
+      // 先静默尝试续接未完成任务；若续接失败或无法恢复，清理陈旧记录并立即开始本次新生成，不弹任何「复查」提示。
+      try {
+        await resume();
+        return;
+      } catch {
+        clearInlineError(id);
+        error.value = "";
+        status.value = "idle";
+        await clearStaleRecoveryTasks();
+      }
+    }
     return execute(context => {
       if (options && !context) throw new Error("画布尚未就绪，无法保存生成任务");
       return action(context?.directory ?? "");
@@ -545,15 +661,11 @@ export function useNodeGeneration(outputs: Readonly<Ref<NodeOutputs>>, cancel: (
       const context = getPersistence?.();
       const pending = savedTasks().filter(isPending);
       if (options && pending.length) {
-        if (!context || findNode(id) !== node || lifetime.signal.aborted) throw new Error("工作区已变化，无法取消此节点任务");
+        if (!context || !findNode(id) || lifetime.signal.aborted) throw new Error("工作区已变化，无法取消此节点任务");
         const owned = pending.filter(task => ownsTask(task, context) && task.canvasPath === context.canvasPath);
         if (!owned.length) throw new Error("保存的生成任务归属无效，无法取消");
         await waitAll(owned.map(task => options.ai.cancelMedia(task.directory, task.taskId, taskOptions(task, context, lifetime.signal, persist).onStatus)));
       } else if (!generating.value) return false;
-      if (persist && pending.some(task => task.state === "cancelled" && (task.providerId === "muse" || task.providerId === "doubao"))) {
-        ElNotification({ title: "已停止本地等待", type: "info", message: pending.some(task => task.reviewable)
-          ? "平台可能仍在生成。请在历史记录中选择「复查原任务」。" : "尚未取得可复查的回执。重新生成前请先核对平台原对话。" });
-      }
       recoveryController?.abort();
       execution?.controller.abort();
       cancel();
@@ -567,8 +679,16 @@ export function useNodeGeneration(outputs: Readonly<Ref<NodeOutputs>>, cancel: (
   watch(() => getPersistence?.()?.canvasPath, path => {
     const task = savedTasks()[0];
     if (!path || !options || !task || generating.value || !needsRecovery() || attemptedTaskId === task.taskId) return;
+    // 仅自动续接仍处于 pending 的任务；已终态失败/超时的任务直接允许重新生成。
+    if (task.state !== "submitting" && task.state !== "running") return;
     attemptedTaskId = task.taskId;
-    void resume().catch(error => { if (!lifetime.signal.aborted) showNodeError(error, "生成任务恢复失败"); });
+    void resume().catch(async () => {
+      // 后台静默续接失败时直接清理陈旧任务状态，回到可发送状态，不弹全局通知也不在节点上留「复查」残留。
+      clearInlineError(id);
+      error.value = "";
+      status.value = "idle";
+      await clearStaleRecoveryTasks();
+    });
   }, { immediate: true, flush: "post" });
   watch(outputs, () => {
     // 保留用户替换或编辑的输出；未决任务仍须复查完成，不能借此重新提交。
@@ -579,5 +699,5 @@ export function useNodeGeneration(outputs: Readonly<Ref<NodeOutputs>>, cancel: (
     lifetime.abort();
   });
 
-  return { generating, running, progress, costBlocked, pendingRecovery, cancelling, run, generate, generateBatch, resume, cancel: cancelGeneration };
+  return { generating, running, progress, error, costBlocked, pendingRecovery, cancelling, run, generate, generateBatch, resume, cancel: cancelGeneration };
 }

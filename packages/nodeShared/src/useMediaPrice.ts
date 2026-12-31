@@ -36,7 +36,7 @@ export function useMediaPrice(
   // ACT: 只对「会产生实际费用」的供应商在估价期间阻塞提交。
   // 本地 ComfyUI（comfyui）与豆包/Dola（doubao，消耗账号额度点而非钱包余额）不产生钱包扣费，
   // 估价不阻塞提交按钮，避免多节点排队时按钮置灰。
-  const billable = (providerId: string) => providerId !== "comfyui" && providerId !== "doubao";
+  const billable = (providerId: string) => !["comfyui", "doubao", "muse", "chatgptWeb", "geminiWeb"].includes(providerId);
   const blocked = computed(() => state.value.loading && billable(getInputs()[0]?.providerId ?? "") && remindersEnabled(getInputs()[0]?.providerId ?? ""));
   let current: { keys: string[]; start: () => void } | undefined;
 

@@ -15,7 +15,7 @@ type Host = {
 type TaskTabOptions = {
   /** 任务结束后保活宿主浏览器的时长（毫秒），避免连续任务反复冷启 Chrome。 */
   idleMs?: number;
-  /** 为每个任务打开独立无头窗口，避免后台标签页被 Chromium 挂起渲染/懒加载，并消除同账号跨任务前台锁竞争。 */
+  /** 为每个任务打开独立窗口，避免后台标签页被 Chromium 挂起渲染/懒加载，并消除同账号跨任务前台锁竞争。 */
   isolatedWindow?: boolean;
 };
 const hosts = new Map<string, Host>();
@@ -79,6 +79,7 @@ export async function withTaskTab<T>(key: string, open: (hold: (window: AccountW
     await host.done.catch(() => {});
     return withTaskTab<T>(key, open, run, signal, options);
   }
+  const reusingIdle = host?.users === 0;
   if (host?.idleTimer) {
     clearTimeout(host.idleTimer);
     host.idleTimer = undefined;
@@ -102,10 +103,10 @@ export async function withTaskTab<T>(key: string, open: (hold: (window: AccountW
       signal?.throwIfAborted();
       await control.connect(window.browserWsUrl, 8000);
     } catch (connectErr) {
+      signal?.throwIfAborted();
       hostBroken = true;
-      // 若复用的保活浏览器已异常退出，销毁旧宿主后透明重建一次。
-      if (host.users === 1 && !signal?.aborted) {
-        host.users--;
+      // 只有失联的空闲宿主可以重建。冷启动失败直接交还调用者，不能无限重启、占住并发槽。
+      if (reusingIdle && host.users === 1) {
         await shutdownHost(key, host);
         return withTaskTab<T>(key, open, run, signal, options);
       }
@@ -149,19 +150,15 @@ export async function withTaskTab<T>(key: string, open: (hold: (window: AccountW
     page.close();
     if (targetId) await control.send("Target.closeTarget", { targetId }, 5000).catch(() => {});
     control.close();
-    if (!hostBroken || host.users > 0) {
-      host.users = Math.max(0, host.users - 1);
-      if (host.users === 0 && hosts.get(key) === host) {
-        const idleMs = hostBroken ? 0 : (options?.idleMs ?? 0);
-        if (idleMs > 0) {
-          host.idleTimer = setTimeout(() => {
-            if (host.users === 0 && hosts.get(key) === host) {
-              void shutdownHost(key, host);
-            }
-          }, idleMs);
-        } else {
-          await shutdownHost(key, host);
-        }
+    host.users--;
+    if (host.users === 0 && hosts.get(key) === host) {
+      const idleMs = hostBroken ? 0 : (options?.idleMs ?? 0);
+      if (idleMs > 0) {
+        host.idleTimer = setTimeout(() => {
+          if (host.users === 0 && hosts.get(key) === host) void shutdownHost(key, host);
+        }, idleMs);
+      } else {
+        await shutdownHost(key, host);
       }
     }
   }

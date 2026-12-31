@@ -24,7 +24,7 @@ export function useEstimatedProgress(active: Readonly<Ref<boolean>>, label: stri
     const elapsedSec = Math.max(0, Math.floor((nowTick.value - startedAt) / 1000));
     const estimated = Math.min(92, Math.max(4, Math.round(4 + 88 * (1 - Math.exp(-elapsedSec / tau)))));
     shownPercent = Math.max(shownPercent, estimated);
-    return { stage: "generating", text: `${label} ${shownPercent}%`, percent: shownPercent, indeterminate: false, elapsedSec };
+    return { stage: "processing", text: `${label} ${shownPercent}%`, percent: shownPercent, indeterminate: false, elapsedSec };
   });
   return { progress };
 }
@@ -64,7 +64,7 @@ export function useToolProgress(task: ComputedRef<MediaToolResultState | undefin
       ? Math.max(0, Math.min(99, state.percent)) : estimated;
     shownPercent = Math.max(shownPercent, raw);
     return {
-      stage: "generating",
+      stage: "processing",
       text: `${label} ${shownPercent}%`,
       detail: state.label,
       percent: shownPercent,

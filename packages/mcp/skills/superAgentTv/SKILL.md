@@ -66,8 +66,8 @@ metadata:
 | `remote-oldPhotoRestoreNode`、`remote-seedvr2ImageUpscaleNode`、`remote-seedvr2VideoUpscaleNode` | 先核对源文件和专用 `node:getConfig`，按实际档位修复、上色或放大。 |
 | `remote-trumanMap` | 先查已注册的 `node:world*`、`node:stage*`、`node:editor*` 与 `kilnPrepare`、`kilnTool`、`kilnExport`。搭景、走位、机位和导出分别验收。 |
 
-- **豆包与 Dola** 共用 `doubao`，Dola 选实际带 `-dola` 的 ID。当前豆包 Seedance 2.5 / Flash 为 4–30 秒，Flash 为 720p，2.0 系列为 4–15 秒。Dola Dreamina Seedance 2.0 Fast / 1.0 为 4–10 秒。`auto` 由平台决定，不能承诺固定清晰度。核对点数、会员模型、冷却和账号可用性。
-- **Muse** 的 `muse-image` 与 `muse-video` 最多 10 张图片参考，不接受音频或视频参考。视频支持 5/6/8/10 秒、720p/1080p。词元未知要如实说明。
+- **豆包与 Dola** 共用 `doubao`，Dola 选实际带 `-dola` 的 ID。豆包 Seedream 和 Seedance 最多 10 张参考图；仅 Seedream 5.5 可选透明背景。目录可见不代表有权生成；以官网权限和额度提示为准，不能自动升级或确认付费。2.6 为 720p / 1080p / 4k，2.6 Flash 与 2.5 为 720p / 1080p，2.5 Flash 为 720p，均 4–30 秒。2.0 系列为 4–15 秒、分辨率自动；仅 2.0 Fast 可另附 1 段不超过 15 秒的 MP4/MOV，均不接收音频参考。视频待确认不是已受理，等待时不得重发。Dola Dreamina Seedance 2.0 Fast / 1.0 为 4–10 秒。`auto` 由平台决定，不能承诺固定清晰度。账号状态只说明登录情况，不用本地计数推测平台剩余额度。
+- **Muse** 的 `muse-image` 最多 10 张参考图。`muse-video`（Muse Video 2）支持 4–30 整秒（默认 10 秒），720p、24 fps、MP4（H.264 + AAC），比例 16:9、9:16、1:1、4:3、3:4、21:9。可混合参考最多 20 张图、5 段音频（合计 ≤128 MiB，人声建议每段 10–12 秒，并非硬限制）、5 段视频（每段 ≥4 秒，合计 ≤30 秒；MP4/MOV、24 fps、无旋转元数据、与输出尺寸相同）。词元未知要如实说明。
 - **ComfyUI** 按 `getComfyStatus` 与节点清单匹配 Qwen、MOSS、Ming 透明图、MiniMax H3 和 SeedVR2 工作流。H3 使用可用的百万像素档位，勿直接填云端的 720p。云端 API 同样以当前模型目录和节点过滤结果为准。
 
 ## 自由画布精细控制
@@ -108,8 +108,8 @@ metadata:
 
 1. 先明确对象、批次数量、提示词、参考、渠道、模型、规格和费用。`getMediaPrice` 按媒体类型传真实参数，`prompt` 可为空字符串。`getMediaBalance` 只给 `providerId`。报价为 null 或查询失败表示未知。点数、词元、货币分别报告。仅在获准的范围内调用 `node:generateImage`、`node:generateVideo`、`node:generateAudio`。具体批次已获授权时沿用，额外消耗另行确认。
 2. 提交前记下原输出，提交后用 `node:getGenerationStatus` 取得 `status`、`progress`、`task.taskId` 或 `tasks[]`、`error`、`outputs`。启动、排队、执行和生成成功分别报告。以本次任务结果和可读的新文件为准，上游未就绪不能启动下游。
-3. 超时、断线或提交结果未知时先重新定位，按原 ID 调 `getMediaTaskStatus`（`taskIds` 1–100 项，默认不传 `resume`）。查 `state`、`result`、`resumable`、`reviewable`。运行中任务可能继续回收。仅在用户要求恢复且可恢复时设 `resume:true`。找不到任务、`idle`、旧预览都不能证明可以重发。
-4. 仅按需用目标节点 `node:cancelGeneration` 停止等待，平台可能仍在生成或计费。对本地豆包、Dola、Muse 图像或视频，可用 `listReviewableMediaTasks` 按 `canvasPath/nodeId/mediaType` 找原回执。核准原任务后，在用户要求复查时给 `reviewMediaTask` 同一组字段和 `taskId`，再查该 ID 的状态。复查可能访问原账号并取回文件，不能据此宣称已替换当前节点输出。
+3. 超时、断线或提交结果未知时先重新定位，按原 ID 调 `getMediaTaskStatus`（`taskIds` 1–100 项，默认不传 `resume`）。查 `state`、`result`、`resumable`。运行中任务可能继续回收。仅在用户要求恢复且可恢复时设 `resume:true`。找不到任务、`idle`、旧预览都不能证明可以重发。
+4. 仅按需用目标节点 `node:cancelGeneration` 停止等待，平台可能仍在生成或计费。豆包、Dola、Muse 的本地等待被取消后，用原 `taskId` 继续调 `getMediaTaskStatus` 核对平台侧结果，或在画布节点的历史记录里取回已有产物。取回历史文件与设为当前节点输出分开处理，不能据此宣称已替换当前节点输出。
 5. 批量或跨会话任务记录项目、画布、已完成的节点与任务 ID、采用版本、失败原因、已获授权和下一步。恢复先查原状态。交付时区分草稿、已配置、已提交、已取回、已采用和已合成。
 
 ## 服务端管理与文件
@@ -123,7 +123,7 @@ metadata:
 }
 ```
 
-- 查询 `listAiModels`、`listMediaModels`、`getDoubaoStatus`、`getMuseStatus`、`getMuseQuota`、`getComfyStatus`、`getLocalModelsStatus`、`getTtsStatus`、`listTtsVoices`。`saveDoubaoConfig` 与 `saveMuseConfig` 支持总并发 `concurrency` 1–16、单账号 `perAccount` 1–4，Dola 单账号用 `dolaConcurrency` 1–4。更改配置前先读取现状，只改要求的字段。`[REDACTED]` 不能回写。
+- 查询 `listAiModels`、`listMediaModels`、`getDoubaoStatus`、`getMuseStatus`、`getMuseQuota`、`getComfyStatus`、`getLocalModelsStatus`、`getTtsStatus`、`listTtsVoices`。豆包与 Dola 同一账号串行执行，可用 `testDoubaoAccount` 重新核实登录；状态未知不等于登录失效，计数不代表可用额度。`saveMuseConfig` 支持总并发 `concurrency` 1–16、单账号 `perAccount` 1–4。更改配置前先读取现状，只改要求的字段。`[REDACTED]` 不能回写。
 - `listWorkspaceDirectories`、`inspectProjects` 用于发现和核实目录。服务器部署范围为 `data/workspaces`。`workspaceFiles` 支持 list、mkdir、rename、remove、readBinary、writeBinary，二进制 Base64 解码后最多 20 MiB，写入默认不覆盖。正文通常在 `资产/<画布名>/<nodeId>/content.md`，媒体位于 `资产/<画布名>/<图片或音频或视频>/<nodeId>/`，兼容旧 `assets/`，以实际返回路径为准。
 - 文档编辑用 `openDocument`、`getDocument` 和 `writeDocument`，把原文作为 `expectedText`，发生冲突先重新读取。插件、技能、素材库、团队、自动化和历史会话按 `listAppOperations` 发现。安装或覆盖须核对来源，遵守页面确认。禁止擅自删除项目、卸载插件或更改自动化。
 - `resources/list` 发现已启用技能和附属资料，再按返回 URI 读取，缺少资源客户端可用 `listSkillFiles`、`readSkillFile`。只有明确委托内置 Agent 时才调用 `runAgent`，先核对 `providerId/modelId`，它会消耗模型额度，不能用来测试连通。

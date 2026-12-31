@@ -2920,37 +2920,37 @@
     "apps/web/src/components/settings/panels/general/index.vue"
   ],
   "画布合成优化": [
-    "apps/web/src/components/settings/panels/general/index.vue"
+    "apps/web/src/components/settings/panels/general/appearance/index.vue"
   ],
   "优化大量节点时的平移和缩放，可能增加显存占用并导致模糊，立即生效。": [
-    "apps/web/src/components/settings/panels/general/index.vue"
+    "apps/web/src/components/settings/panels/general/appearance/index.vue"
   ],
   "节点连线动画": [
-    "apps/web/src/components/settings/panels/general/index.vue"
+    "apps/web/src/components/settings/panels/general/appearance/index.vue"
   ],
   "选中或拖动节点时，与它直接相连的线条显示流动动画。关闭仍保留高亮，立即生效。": [
-    "apps/web/src/components/settings/panels/general/index.vue"
+    "apps/web/src/components/settings/panels/general/appearance/index.vue"
   ],
   "节点连线高亮颜色": [
-    "apps/web/src/components/settings/panels/general/index.vue"
+    "apps/web/src/components/settings/panels/general/appearance/index.vue"
   ],
   "设置选中或拖动节点时，与它直接相连的线条的高亮颜色，立即生效。": [
-    "apps/web/src/components/settings/panels/general/index.vue"
+    "apps/web/src/components/settings/panels/general/appearance/index.vue"
   ],
   "节点连线颜色模式": [
-    "apps/web/src/components/settings/panels/general/index.vue"
+    "apps/web/src/components/settings/panels/general/appearance/index.vue"
   ],
   "不使用高亮颜色": [
-    "apps/web/src/components/settings/panels/general/index.vue"
+    "apps/web/src/components/settings/panels/general/appearance/index.vue"
   ],
   "跟随主题色": [
-    "apps/web/src/components/settings/panels/general/index.vue"
+    "apps/web/src/components/settings/panels/general/appearance/index.vue"
   ],
   "自选颜色": [
-    "apps/web/src/components/settings/panels/general/index.vue"
+    "apps/web/src/components/settings/panels/general/appearance/index.vue"
   ],
   "节点连线自选颜色": [
-    "apps/web/src/components/settings/panels/general/index.vue"
+    "apps/web/src/components/settings/panels/general/appearance/index.vue"
   ],
   "请求通知授权失败，请检查浏览器的网站设置": [
     "apps/web/src/components/settings/panels/general/index.vue"
@@ -4961,7 +4961,8 @@
   "本地模型": [
     "apps/web/src/components/settings/panels/pluginMarket/index.vue",
     "apps/web/src/components/settings/panels/pluginMarket/localModels.vue",
-    "apps/server/src/utils/localModel/index.ts"
+    "apps/server/src/utils/localModel/index.ts",
+    "apps/web/src/components/settings/panels/general/localModelPort/index.vue"
   ],
   "{0}列表格式错误": [
     "apps/web/src/components/settings/panels/pluginMarket/index.vue"
@@ -16641,5 +16642,21 @@
   ],
   "请填写接口地址": [
     "packages/providerWeb/providerEditor.vue"
+  ],
+  "外观": [
+    "apps/web/src/components/settings/index.vue"
+  ],
+  "常规": [
+    "apps/web/src/components/settings/index.vue"
+  ],
+  "本地模型与端口": [
+    "apps/web/src/components/settings/index.vue",
+    "apps/web/src/components/settings/panels/general/localModelPort/index.vue"
+  ],
+  "快捷键": [
+    "apps/web/src/components/settings/index.vue"
+  ],
+  "节点菜单": [
+    "apps/web/src/components/settings/index.vue"
   ]
 }

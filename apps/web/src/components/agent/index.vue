@@ -1,5 +1,5 @@
 <template>
-  <section v-show="visible" class="agent">
+  <section class="agent">
     <agentMenu
       :key="conversationKey"
       :name="name"
@@ -16,7 +16,7 @@
       @rename="renameConversation"
       @remove="removeConversation"
       @close="visible = false">
-      <template v-if="visible && canvasAgentScene" #logo>
+      <template v-if="canvasAgentScene" #logo>
         <robotMascot class="panelLogo" :scene="conversationRefs.get(conversationKey)?.running ? 'working' : canvasAgentScene" />
       </template>
       <template #actions>

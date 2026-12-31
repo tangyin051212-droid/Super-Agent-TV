@@ -45,6 +45,7 @@ type ProviderConfig = {
 type Context = {
   config: ProviderConfig;
   signal?: AbortSignal;
+  reportProgress?: (progress: { stage: "generating" }) => void;
   tool: {
     fetch: typeof fetch;
     errorMessage(value: unknown): string;
@@ -53,7 +54,7 @@ type Context = {
 };
 
 const defaultBaseUrl = "https://token.sensenova.cn/v1";
-const supportedModels = new Set(["sensenova-u1.5-lite", "sensenova-u1.5-fast", "sensenova-u1.6-lite"]);
+const supportedModels = new Set(["sensenova-u1.6-lite"]);
 const resolutionEdges: Record<string, number> = { "1K": 1024, "2K": 2048, "4K": 4096 };
 const supportedOutputFormats: Record<string, string> = {
   png: "png",
@@ -195,7 +196,7 @@ export default {
   id: "sensenova",
   label: "SenseNova (商汤日日新)",
   version: "2.1.0",
-  readme: "接入商汤日日新 SenseNova Token Plan 图像生成与编辑模型。\n\n- **文生图 (`/v1/images/generations`)**：`sensenova-u1.5-lite`（质量优）与 `sensenova-u1.5-fast`（速度快）。支持 `1K`、`2K`、`4K` 清晰度档位及 `1:1`、`16:9`、`9:16`、`4:3`、`3:4`、`3:2`、`2:3`、`21:9` 比例，自动换算为 32 像素对齐的合法尺寸。\n- **图生图 / 多图编辑 (`/v1/images/edits`)**：支持上传最多 10 张参考图片进行局部编辑、风格迁移与多图融合；编辑模式下不传尺寸时由服务端自动匹配源图比例。\n\n已实测：文生图 2K 16:9、单图编辑、u1.5-fast 均正常返回图片。",
+  readme: "接入商汤日日新 SenseNova Token Plan 图像生成与编辑模型。\n\n- **文生图 (`/v1/images/generations`)**：仅提供 `sensenova-u1.6-lite`，支持 `1K`、`2K`、`4K` 清晰度档位及 `1:1`、`16:9`、`9:16`、`4:3`、`3:4`、`3:2`、`2:3`、`21:9` 比例，自动换算为 32 像素对齐的合法尺寸。\n- **图生图 / 多图编辑 (`/v1/images/edits`)**：支持上传最多 10 张参考图片进行局部编辑、风格迁移与多图融合；编辑模式下不传尺寸时由服务端自动匹配源图比例。",
   rules: [
     {
       type: "input",
@@ -236,40 +237,8 @@ export default {
   ],
   models: [
     {
-      id: "sensenova-u1.5-lite",
-      label: "SenseNova U1.5 Lite",
-      type: "image",
-      mode: ["text", "singleImage", ["imageReference:10"]],
-      imageSizes: ["1K", "2K", "4K"],
-      imageRatios: ["1:1", "16:9", "9:16", "4:3", "3:4", "3:2", "2:3", "21:9"],
-      rules: [
-        {
-          type: "switch",
-          field: "promptExtend",
-          title: "提示词自动扩写",
-          value: false,
-        },
-      ],
-    },
-    {
-      id: "sensenova-u1.5-fast",
-      label: "SenseNova U1.5 Fast",
-      type: "image",
-      mode: ["text", "singleImage", ["imageReference:10"]],
-      imageSizes: ["1K", "2K", "4K"],
-      imageRatios: ["1:1", "16:9", "9:16", "4:3", "3:4", "3:2", "2:3", "21:9"],
-      rules: [
-        {
-          type: "switch",
-          field: "promptExtend",
-          title: "提示词自动扩写",
-          value: false,
-        },
-      ],
-    },
-    {
       id: "sensenova-u1.6-lite",
-      label: "SenseNova U1.6 Lite（兼容旧 ID）",
+      label: "SenseNova U1.6 Lite",
       type: "image",
       mode: ["text", "singleImage", ["imageReference:10"]],
       imageSizes: ["1K", "2K", "4K"],
@@ -350,6 +319,8 @@ export default {
 
       try {
         const requestSignal = AbortSignal.any([AbortSignal.timeout(900000), ...(this.signal ? [this.signal] : [])]);
+        // 同步生图没有独立队列回执，参考图编码完成后直接发起推理。
+        this.reportProgress?.({ stage: "generating" });
         const response = await this.tool.fetch(endpoint, {
           method: "POST",
           headers: {

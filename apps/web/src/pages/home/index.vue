@@ -149,6 +149,10 @@ const homeSections = [
 ];
 const pluginMarket = defineAsyncComponent(() => import("@/components/settings/panels/pluginMarket/index.vue"));
 const router = useRouter();
+// 侧边浏览器可以直达本机账号面板。链接只打开界面，不触发登录、检测或生成。
+watch([settingsDialog, () => router.currentRoute.value.query.settings], ([dialog, panel]) => {
+  if ((panel === "doubao" || panel === "gemini") && !publicWeb.value && !actualPlatform.isRemoteConnection) dialog?.openPanel(panel);
+}, { flush: "post" });
 const pageLifetime = new AbortController();
 const creating = ref(false);
 const opening = ref(false);

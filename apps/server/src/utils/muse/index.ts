@@ -11,7 +11,10 @@ import {
   getInteractiveLoginStatus,
   isHeadlessBrowserRunning,
   queryAccountQuota,
+  resumeMuseResult,
   startInteractiveLogin,
+  startMuseQuotaTimer,
+  stopMuseQuotaTimer,
   submitInteractiveLoginStep,
 } from "./engine";
 import { fetchWithProxy, normalizeProxy } from "./proxyRelay";
@@ -68,6 +71,7 @@ export async function addMuseAccounts(params: {
       });
       added.push(created);
     }
+    for (const acc of added) void queryAccountQuota(acc.id).catch(() => undefined);
     return { added, failed };
   }
 
@@ -80,6 +84,7 @@ export async function addMuseAccounts(params: {
     notes: params.notes,
     proxy,
   });
+  void queryAccountQuota(created.id).catch(() => undefined);
   return { added: [created], failed: [] };
 }
 
@@ -198,4 +203,7 @@ export {
   queryAccountQuota,
   generateMuseImage,
   generateMuseVideo,
+  resumeMuseResult,
+  startMuseQuotaTimer,
+  stopMuseQuotaTimer,
 };
