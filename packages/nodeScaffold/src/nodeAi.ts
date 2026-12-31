@@ -142,6 +142,7 @@ export type NodeMediaTaskProgress = {
   percent?: number;
   message?: string;
   exact?: boolean;
+  replyText?: string;
   updatedAt: number;
   stageStartedAt: number;
 };
@@ -150,6 +151,7 @@ export type NodeGenerationProgress = {
   stage: NodeMediaProgressStage | "processing";
   text: string;
   detail?: string;
+  replyText?: string;
   percent?: number;
   indeterminate?: boolean;
   elapsedSec: number;

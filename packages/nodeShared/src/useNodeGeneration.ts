@@ -11,8 +11,8 @@ const inlineErrorMapHost = globalThis as typeof globalThis & { [k: symbol]: Map<
 if (!inlineErrorMapHost[inlineErrorsKey]) inlineErrorMapHost[inlineErrorsKey] = new Map();
 const inlineErrorMap = inlineErrorMapHost[inlineErrorsKey]!;
 
-function writeInlineError(nodeId: string, message: string, title = "生成未完成") {
-  const clean = cleanInlineMessage(message || title);
+function writeInlineError(nodeId: string, message: string, title = "生成未完成", preserveFull = false) {
+  const clean = preserveFull ? (message || title).trim().slice(0, 2000) : cleanInlineMessage(message || title);
   if (clean) inlineErrorMap.set(nodeId, { message: clean, title, at: Date.now() });
 }
 
@@ -323,7 +323,19 @@ export function useNodeGeneration(outputs: Readonly<Ref<NodeOutputs>>, cancel: (
     }
     if (tasks.length === 1) {
       const task = tasks[0]!;
-      const item = computeSingleProgress(task, taskProgressMap.value[task.taskId], nowMs);
+      const rawP = taskProgressMap.value[task.taskId];
+      const replyText = rawP?.replyText?.trim() || undefined;
+      const item = computeSingleProgress(task, rawP, nowMs);
+      if (replyText) {
+        const retrying = rawP?.stage === "queued" || /重试|切换|换号|冷却/.test(rawP?.message ?? "");
+        return {
+          ...item,
+          text: retrying ? "正在自动重试生成" : item.stage === "generating" ? "平台返回文字回复" : item.text,
+          detail: retrying ? "正在自动重试…" : "平台回复原文",
+          replyText,
+          elapsedSec,
+        };
+      }
       return { ...item, elapsedSec };
     }
     // 批量任务（如多段重拍）聚合进度
@@ -430,7 +442,12 @@ export function useNodeGeneration(outputs: Readonly<Ref<NodeOutputs>>, cancel: (
         if (unsuccessful && execution && !execution.failure) {
           const message = value.result?.message || "媒体生成失败";
           if (value.state === "cancelled") execution.failure = new DOMException("生成已取消", "AbortError");
-          else if (value.state === "failed") execution.failure = new Error(message);
+          else if (value.state === "failed") {
+            const failureErr = new Error(message) as Error & { rawReply?: boolean };
+            // 模式 A：422 内容政策原文或较长平台纯文字回复原样上卡，不做首行截断/措辞清洗。
+            if (value.result?.code === 422) failureErr.rawReply = true;
+            execution.failure = failureErr;
+          }
           else {
             execution.failure = new Error(message || "本轮生成未能完成，请直接重新生成");
           }
@@ -585,9 +602,12 @@ export function useNodeGeneration(outputs: Readonly<Ref<NodeOutputs>>, cancel: (
       status.value = "failed";
       const message = (failure as { response?: { data?: { message?: string } } })?.response?.data?.message;
       const isAbort = failure instanceof Error && failure.name === "AbortError";
-      error.value = isAbort ? "生成已取消" : cleanInlineMessage(message || (failure instanceof Error ? failure.message : "生成未完成"));
+      const rawReply = (failure as { rawReply?: boolean })?.rawReply === true;
+      error.value = isAbort ? "生成已取消" : (rawReply
+        ? (failure instanceof Error ? failure.message : String(message || "生成未完成")).trim().slice(0, 2000)
+        : cleanInlineMessage(message || (failure instanceof Error ? failure.message : "生成未完成")));
       if (!isAbort && !cancelling.value && !active.controller.signal.aborted) {
-        writeInlineError(id, error.value, "生成未完成");
+        writeInlineError(id, error.value, "生成未完成", rawReply);
       }
       throw failure;
     } finally {

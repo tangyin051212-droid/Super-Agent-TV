@@ -633,17 +633,21 @@ async function readQuotaOnBrowser(browser: Browser, row: GeminiAccount, headless
     const snapshot = parseGeminiQuotaText(await visibleText(page));
     if (snapshot.fiveHours || snapshot.week) {
       const current = account(row.id);
+      const pageText = await visibleText(page).catch(() => "");
+      const subEnded = /你的\s*Google\s*AI\s*(?:Pro|Ultra)\s*订阅已到期|Your\s+Google\s+AI\s+(?:Pro|Ultra)\s+subscription\s+(?:has\s+)?ended/i.test(pageText);
       const prevIdentity = current.identity;
-      const nextIdentity = prevIdentity && prevIdentity.profileStatus === "unavailable" && prevIdentity.email
-        ? { ...prevIdentity, profileStatus: "ok" as const, profileNotice: "" }
-        : prevIdentity;
+      const nextIdentity = prevIdentity ? {
+        ...prevIdentity,
+        ...(subEnded ? { plan: "Free" } : {}),
+        ...(prevIdentity.profileStatus === "unavailable" && prevIdentity.email ? { profileStatus: "ok" as const, profileNotice: "" } : {}),
+      } : prevIdentity;
       saveAccount({
         ...current,
         ...(nextIdentity ? { identity: nextIdentity } : {}),
         quota: snapshot,
         health: "ready",
         checkedAt: Date.now(),
-        message: "Gemini 已登录，账号资料与额度已自动识别。",
+        message: subEnded ? "Gemini 已登录（页面提示 Google AI 订阅已到期，按当前可用额度使用）。" : "Gemini 已登录，账号资料与额度已自动识别。",
       });
       return snapshot;
     }

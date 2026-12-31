@@ -9,8 +9,10 @@ import { writeWorkspaceFile } from "@/utils/workspace/files";
 import { account, accounts, pageCapabilities, refreshAccount, refreshQuota } from "./engine";
 import { ensureProfile, saveAccount, type GeminiAccount } from "./accountStore";
 import { withBrowser, navigate, readAccount, prepareHeadlessPage, injectCookiesToPage, harvestGoogleCookies, isProfileBrowserBusy } from "./browser";
-import { openComposer, readComposer, ensureGeminiTemporaryChat, isGeminiTemporaryChatActive, deleteCurrentGeminiConversationIfNormal, isVideoToolSelected, clickOption } from "./composer";
+import { openComposer, readComposer, ensureGeminiTemporaryChat, isGeminiTemporaryChatActive, deleteCurrentGeminiConversationIfNormal, isVideoToolSelected, isImageToolSelected, clickOption } from "./composer";
 import { ensureEnglishPrompt } from "@/utils/media/promptEnglish";
+import { resolveLiveProxy } from "@/utils/chatgpt/apiClient";
+import { isPolicyRefusalText, matchPlatformQuotaText, matchTransientErrorText, sniffRasterImage } from "@/utils/media/platformReply";
 
 type MediaInput =
   | { type: "url"; url: string; mimeType?: string; name?: string }
@@ -22,6 +24,7 @@ export type GeminiProgress = {
   percent?: number;
   message?: string;
   exact?: boolean;
+  replyText?: string;
 };
 const origin = "https://gemini.google.com";
 // 生成与取回阶段不设时长上限：一旦提交被平台受理，持续轮询直至拿到成品、平台明确报错或用户主动取消。
@@ -33,16 +36,31 @@ const sleepAbortable = (ms: number, signal?: AbortSignal) => new Promise<void>((
 });
 const generationQueues = new Map<string, Promise<unknown>>();
 
-function withGenerationLock<T>(id: string, run: () => Promise<T>): Promise<T> {
+function withGenerationLock<T>(id: string, run: () => Promise<T>, signal?: AbortSignal): Promise<T> {
   // 同一 Gemini 账号的并发任务按先进先出串行排队，避免同账号网页状态冲突或直接 409 失败。
+  // 排队或执行时响应取消信号：取消立即通知调用方，但队列尾部仍等实际 run 结束，避免下一任务与残留任务并发。
   const prev = generationQueues.get(id) ?? Promise.resolve();
-  const next = prev.then(() => run(), () => run());
-  const settled = next.then(() => undefined, () => undefined);
+  const execPromise = prev.then(
+    () => { signal?.throwIfAborted(); return run(); },
+    () => { signal?.throwIfAborted(); return run(); },
+  );
+  const settled = execPromise.then(() => undefined, () => undefined);
   generationQueues.set(id, settled);
   void settled.then(() => {
     if (generationQueues.get(id) === settled) generationQueues.delete(id);
   });
-  return next;
+  if (!signal) return execPromise;
+  return new Promise<T>((resolve, reject) => {
+    let onAbort!: () => void;
+    const cleanup = () => signal.removeEventListener("abort", onAbort);
+    onAbort = () => { cleanup(); reject(signal.reason ?? new DOMException("生成已取消", "AbortError")); };
+    if (signal.aborted) { onAbort(); return; }
+    signal.addEventListener("abort", onAbort, { once: true });
+    execPromise.then(
+      value => { cleanup(); resolve(value); },
+      cause => { cleanup(); reject(cause); },
+    );
+  });
 }
 
 async function inputBytes(input: MediaInput) {
@@ -268,16 +286,15 @@ export async function submitPrompt(page: Page, prompt: string, beforeSend?: () =
 
   const promptTail = prompt.trim().replace(/\s+/g, "").slice(-20);
   const baseline = await page.evaluate(() => ({
-    userCount: document.querySelectorAll("user-query").length,
+    userCount: document.querySelectorAll("user-query, user-query-container").length,
     path: location.pathname,
   })).catch(() => ({ userCount: 0, path: location.pathname }));
 
   const readSendState = () => page.evaluate((tail) => {
     const eds = [...document.querySelectorAll('.ql-editor[contenteditable="true"], rich-textarea [contenteditable="true"], [contenteditable="true"], textarea')]
-      .filter((e: any) => e.getClientRects().length > 0) as HTMLElement[];
+      .filter((e: any) => e.getClientRects().length > 0 && !e.classList.contains("ql-clipboard") && e.getAttribute("aria-hidden") !== "true") as HTMLElement[];
     const txt = eds.map(e => (e as any).innerText || (e as any).value || "").join(" ").replace(/\s+/g, "");
     const stillInEditor = tail ? txt.includes(tail) : txt.length > 0;
-    const userTurnAdded = document.querySelectorAll("user-query").length > 0;
     return { stillInEditor, editorEmpty: txt.length === 0 };
   }, promptTail).catch(() => ({ stillInEditor: true, editorEmpty: false }));
 
@@ -288,7 +305,7 @@ export async function submitPrompt(page: Page, prompt: string, beforeSend?: () =
       const dt = (b.getAttribute("data-test-id") || "").toLowerCase();
       if (/停止|stop|cancel|取消/i.test(al + " " + dt)) return false;
       if (b.querySelector("mat-icon") && /^(stop|close)$/i.test((b.querySelector("mat-icon")?.textContent || "").trim())) return false;
-      return /^(发送|Send)$/i.test(al) || /^(send|send-button|chat-send-button)$/i.test(dt);
+      return /^(发送|发送消息|发送提示|Send|Send message|Send prompt)$/i.test(al) || /^(send|send-button|chat-send-button)$/i.test(dt);
     }) as HTMLButtonElement | undefined;
     if (btn && !btn.disabled && btn.getAttribute("aria-disabled") !== "true") {
       btn.click();
@@ -301,8 +318,8 @@ export async function submitPrompt(page: Page, prompt: string, beforeSend?: () =
   let lastClickAt = 0;
   let emptySince = 0;
   const isSentConfirmed = async () => page.evaluate((baseCount, basePath) =>
-    document.querySelectorAll("user-query").length > baseCount ||
-    (basePath === "/app" && location.pathname.startsWith("/app/") && location.pathname !== basePath) ||
+    document.querySelectorAll("user-query, user-query-container").length > baseCount ||
+    (location.pathname.startsWith("/app/") && location.pathname !== basePath) ||
     [...document.querySelectorAll("button[aria-label]")].some(b => /停止|stop generating|stop response/i.test(b.getAttribute("aria-label") || "") && b.getClientRects().length > 0),
     baseline.userCount, baseline.path,
   ).catch(() => false);
@@ -457,15 +474,27 @@ async function captureBaseline(browser: Browser, type: "image" | "video" | "musi
 async function candidateBytes(page: Page, url: string, type: "image" | "video") {
   if (/^https?:\/\//i.test(url)) {
     const cookies = await page.cookies(url).catch(() => []);
-    const response = await fetch(url, { redirect: "follow", headers: { referer: page.url(), ...(cookies.length ? { cookie: cookies.map(x => `${x.name}=${x.value}`).join("; ") } : {}) }, signal: AbortSignal.timeout(60000) }).catch(() => null);
-    if (response?.ok) return new Uint8Array(await response.arrayBuffer());
+    const cookieHeader = cookies.length ? cookies.map(x => `${x.name}=${x.value}`).join("; ") : undefined;
+    const proxy = await resolveLiveProxy().catch(() => "");
+    const proxiesToTry: Array<string | undefined> = proxy ? [proxy, undefined] : [undefined];
+    for (const px of proxiesToTry) {
+      try {
+        const response = await fetch(url, {
+          redirect: "follow",
+          headers: { referer: page.url(), ...(cookieHeader ? { cookie: cookieHeader } : {}) },
+          signal: AbortSignal.timeout(30000),
+          ...(px ? { proxy: px } : {}),
+        } as RequestInit);
+        if (response.ok) return new Uint8Array(await response.arrayBuffer());
+      } catch { /* 尝试下一路径 */ }
+    }
   }
   const dataUrl = await page.evaluate(async (value, kind) => {
     if (value.startsWith("blob:") && kind === "image") {
       const image = [...document.images].find((x: any) => (x.currentSrc || x.src) === value) as any;
       if (image?.naturalWidth) { const canvas = document.createElement("canvas"); canvas.width = image.naturalWidth; canvas.height = image.naturalHeight; canvas.getContext("2d")?.drawImage(image, 0, 0); return canvas.toDataURL("image/png"); }
     }
-    const response = await fetch(value, { credentials: "include", signal: AbortSignal.timeout(60000) });
+    const response = await fetch(value, { credentials: "include", signal: AbortSignal.timeout(30000) });
     const blob = await response.blob();
     return await new Promise<string>((resolve, reject) => { const reader = new FileReader(); reader.onload = () => resolve(String(reader.result ?? "")); reader.onerror = () => reject(reader.error); reader.readAsDataURL(blob); });
   }, url, type).catch(() => "");
@@ -758,6 +787,208 @@ async function downloadImageOrMusic(page: Page, type: "image" | "music", before:
   }
 }
 
+type GeminiImagePollOutcome =
+  | { kind: "image"; bytes: Uint8Array; mimeType: string }
+  | { kind: "policy"; text: string }
+  | { kind: "text"; text: string };
+
+// 模式 A 生图轮询：有图优先返回；纯文字稳定后分类为政策拒绝或非政策纯文字；识别额度、断流横幅和页面假死并抛给外层换号。
+async function pollGeminiImageTurn(
+  page: Page,
+  before: string[],
+  report: ((progress: GeminiProgress) => void) | undefined,
+  marker: ResponseMarker | undefined,
+  signal?: AbortSignal,
+): Promise<GeminiImagePollOutcome> {
+  signal?.throwIfAborted();
+  const startedAt = Date.now();
+  const beforeSet = new Set(before);
+  const sel = "model-response";
+  const baseCount = marker ? Math.max(0, marker.count) : 0;
+  let lastReportAt = 0;
+  let plainTextSince = 0;
+  let lastPlainText = "";
+  let lastReportedReply = "";
+  let lastReplyReportAt = 0;
+  let evalFailCount = 0;
+  let connectionBannerSince = 0;
+  let reloadClicked = false;
+  let sawNewResp = false;
+
+  while (true) {
+    signal?.throwIfAborted();
+    if (page.isClosed()) {
+      throw Object.assign(new Error("Gemini 生成页面已意外关闭，正在自动切换账号重试"), { code: "GEMINI_TRANSIENT", status: 503 });
+    }
+
+    const state = await page.evaluate(({ sel, count }) => {
+      const all = [...document.querySelectorAll(sel)];
+      const scoped = all.length > count ? all.slice(count) : [];
+      const root = scoped.at(-1) || all.at(-1) || null;
+      const vis = (el: Element | null | undefined): el is HTMLElement => !!el && (el as HTMLElement).getClientRects().length > 0;
+      const rawTxt = root ? (root as HTMLElement).innerText || root.textContent || "" : "";
+      const txt = String(rawTxt).replace(/^\s*Gemini\s*(?:说|said)[:：]?\s*/i, "").replace(/Gemini\s+is\s+AI[\s\S]*$/i, "").trim();
+      const stopBtn = [...document.querySelectorAll("button[aria-label]")].some(el => vis(el) && /停止|stop generating|stop response/i.test(el.getAttribute("aria-label") || ""));
+      const thinkingEl = root?.querySelector("thinking-dots-animation, [data-test-id='thinking-overlay-content'], .thinking-dots");
+      const thinkingActive = Boolean(root && ((thinkingEl && vis(thinkingEl)) || root.querySelector('[aria-busy="true"]')));
+      const progressInRoot = root ? [...root.querySelectorAll('[role="progressbar"], mat-progress-spinner')].some(vis) : false;
+      const busy = Boolean(stopBtn || thinkingActive || progressInRoot);
+
+      const urls: string[] = [];
+      const pushImg = (i: HTMLImageElement) => {
+        const u = i.currentSrc || i.src || "";
+        if (!u || !/^(?:blob|https?):\/\//i.test(u)) return;
+        if (/(?:googleusercontent\.com\/(?:a\/|ogw\/)|gstatic\.com|logo|icon|avatar|profile|sparkle|media_gen_templates)/i.test(u)) return;
+        urls.push(u);
+      };
+      const rootsToScan = scoped.length ? scoped : (count === 0 && all.length ? [all.at(-1)!] : []);
+      for (const r of rootsToScan) {
+        for (const i of r.querySelectorAll("img")) {
+          const img = i as HTMLImageElement;
+          if ((img.naturalWidth || img.width || 0) >= 256 || /^blob:/i.test(img.currentSrc || img.src || "")) pushImg(img);
+        }
+      }
+      // 兜底扫描主区域新挂载的大图（兼容图片挂在独立预览容器而不在 model-response 内的版本）
+      for (const i of document.querySelectorAll("main img, chat-window img")) {
+        if (i.closest('user-query, user-query-container, input-area-v2, input-container, aside, nav, bard-sidenav, form')) continue;
+        if (((i as HTMLImageElement).naturalWidth || (i as HTMLImageElement).width || 0) >= 384) pushImg(i as HTMLImageElement);
+      }
+
+      const bannerEls = [...document.querySelectorAll('[role="alert"], [role="banner"], .error-banner, bard-error-banner, error-banner, cdk-banner, .cdk-overlay-pane')].filter(vis);
+      const bannerTexts = bannerEls.map(e => (e.innerText || "").trim()).filter(t => t && t.length < 500);
+      const bodyHead = (document.body?.innerText || "").slice(0, 1600);
+      const connRe = /couldn['’]?t\s+connect|could\s+not\s+connect|unable\s+to\s+connect|无法连接|连接已断开|网络连接(?:失败|中断)/i;
+      const connectionBanner = bannerTexts.some(t => connRe.test(t)) || connRe.test(bodyHead);
+      const canReload = [...document.querySelectorAll("button")].some(b => vis(b) && /^(?:reload|重新加载|刷新|重试|try\s*again)$/i.test((b.innerText || "").trim()));
+
+      return {
+        txt: txt.slice(0, 2500),
+        busy,
+        thinkingActive,
+        newRespCount: scoped.length,
+        urls: [...new Set(urls)],
+        connectionBanner,
+        canReload,
+        bannerText: (bannerTexts.find(t => connRe.test(t) || /error|错误|失败/i.test(t)) || "").slice(0, 400),
+        href: location.href || "",
+        path: location.pathname || "",
+      };
+    }, { sel, count: baseCount }).catch(() => null);
+
+    if (!state) {
+      evalFailCount++;
+      if (evalFailCount >= 4) {
+        throw Object.assign(new Error("Gemini 页面连续无响应，正在自动切换账号重试"), { code: "GEMINI_TRANSIENT", status: 503 });
+      }
+      await sleepAbortable(2500, signal);
+      continue;
+    }
+    evalFailCount = 0;
+
+    if (!/^https:\/\/gemini\.google\.com\//i.test(state.href)) {
+      throw Object.assign(new Error(`Gemini 页面地址异常（${state.href.slice(0, 60)}），正在自动切换账号重试`), { code: "GEMINI_TRANSIENT", status: 503 });
+    }
+    if (state.newRespCount > 0 || state.busy) sawNewResp = true;
+
+    // 1. 有图优先：只接受提交后新出现的真实位图（排除基线参考图与图标）
+    const candidates = state.urls.filter(u => !beforeSet.has(u)).slice(0, 4);
+    for (const url of candidates) {
+      const bytes = await candidateBytes(page, url, "image");
+      signal?.throwIfAborted();
+      if (!bytes || bytes.length < 12_000) continue;
+      const sniffed = sniffRasterImage(bytes);
+      if (!sniffed.ok) continue;
+      try {
+        const meta = await new Bun.Image(bytes).metadata();
+        if (Math.max(meta.width, meta.height) < 256) continue;
+      } catch { /* Bun.Image 读取失败但魔数已匹配时仍接受 */ }
+      report?.({ stage: "downloading", percent: 92, message: "正在取回 Gemini 生成图片…", replyText: "" });
+      return { kind: "image", bytes, mimeType: sniffed.mimeType || "image/png" };
+    }
+
+    // 2. 额度/频率限制：抛给外层冷却切号（绝不算作政策拒绝，也不终态停止）
+    if (matchPlatformQuotaText(state.txt) || matchPlatformQuotaText(state.bannerText)) {
+      const qText = (state.txt || state.bannerText).trim().slice(0, 600);
+      report?.({ stage: "queued", percent: 12, message: "当前 Gemini 账号额度已达上限，正在切换账号…", replyText: qText });
+      throw Object.assign(new Error(qText || "Gemini 图片生成额度已达上限"), { code: "GEMINI_QUOTA_LIMIT", status: 429, replyText: qText });
+    }
+
+    // 3. Couldn't connect / 无法连接 断流横幅：尝试点击 Reload 一次，持续断流则抛错切号重建
+    if (state.connectionBanner) {
+      if (!connectionBannerSince) connectionBannerSince = Date.now();
+      if (!reloadClicked && (state.canReload || Date.now() - connectionBannerSince > 8000) && Date.now() - connectionBannerSince >= 6000) {
+        reloadClicked = true;
+        await page.evaluate(() => {
+          const btn = [...document.querySelectorAll<HTMLButtonElement>("button")]
+            .find(b => b.getClientRects().length > 0 && /^(?:reload|重新加载|刷新|重试|try\s*again)$/i.test((b.innerText || "").trim()));
+          btn?.click();
+        }).catch(() => {});
+        await sleepAbortable(8000, signal);
+        continue;
+      }
+      if (Date.now() - connectionBannerSince >= 35_000) {
+        throw Object.assign(new Error("Gemini 页面网络连接中断（Couldn't connect），正在自动切换账号重试"), { code: "GEMINI_TRANSIENT", status: 503 });
+      }
+    } else {
+      connectionBannerSince = 0;
+    }
+
+    const cleanProse = state.txt.replace(/Gemini\s*(?:说|思考)|你的思考过程/g, "").trim();
+    const isThinkingPlaceholder = /^(?:正在思考|思考中|思考片刻|正在生成图片|正在为你生成图片|正在创作图片|generating(?:\s+your)?\s+image|creating(?:\s+your)?\s+image)$/i.test(cleanProse);
+
+    // 实时同步文字原文到卡片
+    if (cleanProse.length >= 2 && !isThinkingPlaceholder && !state.thinkingActive
+      && cleanProse !== lastReportedReply && (Date.now() - lastReplyReportAt >= 4000 || !state.busy)) {
+      lastReportedReply = cleanProse;
+      lastReplyReportAt = Date.now();
+      report?.({
+        stage: "generating",
+        percent: state.busy ? 28 : 42,
+        message: state.busy ? "Gemini 正在回复…" : "收到 Gemini 文字回复…",
+        replyText: cleanProse.slice(0, 1800),
+      });
+    }
+
+    // 4. 纯文字完结分类（非忙碌、非思考中且文本稳定）
+    if (!state.busy && !state.thinkingActive && cleanProse.length >= 2 && !isThinkingPlaceholder) {
+      if (cleanProse !== lastPlainText) { lastPlainText = cleanProse; plainTextSince = Date.now(); }
+      const stableMs = Date.now() - plainTextSince;
+      if (isPolicyRefusalText(cleanProse) && stableMs >= 4500) {
+        const cleanText = cleanProse.slice(0, 1800);
+        report?.({ stage: "generating", percent: 45, message: "Gemini 返回内容限制说明", replyText: cleanText });
+        return { kind: "policy", text: cleanText };
+      }
+      if (matchTransientErrorText(cleanProse) && stableMs >= 6000) {
+        throw Object.assign(new Error(cleanProse.slice(0, 800)), { code: "GEMINI_TRANSIENT", status: 503, replyText: cleanProse.slice(0, 1800) });
+      }
+      const turnEstablished = sawNewResp || state.path.startsWith("/app/") || Date.now() - startedAt >= 20_000;
+      if (!isPolicyRefusalText(cleanProse) && !matchTransientErrorText(cleanProse) && stableMs >= 10_000 && turnEstablished) {
+        const cleanText = cleanProse.slice(0, 1800);
+        report?.({ stage: "generating", percent: 45, message: "Gemini 返回了纯文字回复…", replyText: cleanText });
+        return { kind: "text", text: cleanText };
+      }
+    } else {
+      plainTextSince = 0;
+    }
+
+    // 5. 空页静默假死保护：无任何输出、未忙碌且长时间无进展时换号重试（真正的生成态 busy=true 不受此限，持续等待）。
+    if (Date.now() - startedAt > 90_000 && !sawNewResp && !state.busy && cleanProse.length < 2) {
+      throw Object.assign(new Error("Gemini 会话长时间未产生任何回复，正在自动切换账号重试"), { code: "GEMINI_TRANSIENT", status: 503 });
+    }
+
+    if (Date.now() - lastReportAt >= 15_000) {
+      lastReportAt = Date.now();
+      report?.({
+        stage: "generating",
+        percent: state.busy ? 32 : 24,
+        message: state.busy ? "Gemini 正在生成图片…" : "Gemini 已接收指令，正在确认结果…",
+        ...(lastReportedReply ? { replyText: lastReportedReply.slice(0, 1800) } : {}),
+      });
+    }
+    await sleepAbortable(2500, signal);
+  }
+}
+
 async function runPage<T>(id: string, run: (page: Page, browser: Browser, temporaryActive: boolean) => Promise<T>, signal?: AbortSignal, options?: { allowTemporary?: boolean }) {
   const row = account(id);
   const email = row.identity?.email;
@@ -781,29 +1012,44 @@ async function runPage<T>(id: string, run: (page: Page, browser: Browser, tempor
       }
       return await run(page, browser, tempActive);
     } finally {
-      try {
-        const harvested = await harvestGoogleCookies(page);
-        if (harvested.length) {
-          const cur = account(id);
-          saveAccount({ ...cur, cookies: mergeCookieLists(cur.cookies, harvested) });
+      // 清理只限总预算（最多 22 秒），绝不让菜单点击/goto/关页挂起拖累下一次切号或取消。
+      const cleanupAll = async () => {
+        try {
+          const harvested = await Promise.race([harvestGoogleCookies(page), Bun.sleep(6000).then(() => null)]);
+          if (harvested?.length) {
+            const cur = account(id);
+            saveAccount({ ...cur, cookies: mergeCookieLists(cur.cookies, harvested) });
+          }
+        } catch { /* cookie 同步失败不影响主流程 */ }
+        const openNow = await browser.pages().catch(() => [page]);
+        const toInspect = openNow.filter(p => !pagesBefore.has(p) || p === page);
+        for (const p of toInspect) {
+          if (p.isClosed()) continue;
+          const convPath = await Promise.race([
+            p.evaluate(() => {
+              if (location.origin !== "https://gemini.google.com") return "";
+              const m = location.pathname.match(/^(\/app\/[a-z0-9_-]+)$/i);
+              return m ? m[1] : "";
+            }).catch(() => ""),
+            Bun.sleep(4000).then(() => ""),
+          ]);
+          if (convPath) {
+            await Promise.race([
+              deleteCurrentGeminiConversationIfNormal(p, false, convPath).catch(() => {}),
+              Bun.sleep(10_000),
+            ]);
+          }
+          if (p !== page) await Promise.race([p.close().catch(() => {}), Bun.sleep(3000)]).catch(() => {});
         }
-      } catch { /* cookie 同步失败不影响主流程 */ }
-      // 若落入普通会话路径（非临时对话或工具另开会话），删除本次产生的普通会话保持历史干净。
-      const openNow = await browser.pages().catch(() => [page]);
-      const toInspect = openNow.filter(p => !pagesBefore.has(p) || p === page);
-      for (const p of toInspect) {
-        const convPath = await p.evaluate(() => {
-          if (location.origin !== "https://gemini.google.com") return "";
-          const m = location.pathname.match(/^(\/app\/[a-z0-9_-]+)$/i);
-          return m ? m[1] : "";
-        }).catch(() => "");
-        if (convPath) {
-          await deleteCurrentGeminiConversationIfNormal(page, false, convPath).catch(() => {});
+        if (!page.isClosed()) {
+          await Promise.race([
+            deleteCurrentGeminiConversationIfNormal(page, tempActive).catch(() => {}),
+            Bun.sleep(10_000),
+          ]);
         }
-        if (p !== page) await p.close().catch(() => {});
-      }
-      await deleteCurrentGeminiConversationIfNormal(page, tempActive).catch(() => {});
-      await page.close().catch(() => {});
+      };
+      await Promise.race([cleanupAll(), Bun.sleep(22_000)]).catch(() => {});
+      await Promise.race([page.close().catch(() => {}), Bun.sleep(4000)]).catch(() => {});
     }
   }, { headless: true });
   // 生成浏览器关闭后再异步复查账号整套资料与额度，避免与页面清理争抢同一浏览器实例。
@@ -822,11 +1068,19 @@ function isGeminiInputParamError(message: string): boolean {
   return /最多支持|时长须为|只有 AI Ultra|请输入(?:图片|视频|音乐)?生成提示词|参数无效|需要绑定工作区/.test(message || "");
 }
 
+const quotaCooldownUntil = new Map<string, number>();
+
 function geminiPoolCandidates(excludeIds: ReadonlySet<string>): GeminiAccount[] {
+  const now = Date.now();
   const all = accounts().filter(row => row.enabled && row.identity?.email && !isProfileBrowserBusy(row.profile));
   const ready = all.filter(row => row.health === "ready" && !excludeIds.has(row.id));
   const list = ready.length || excludeIds.size === 0 ? ready : all.filter(row => !excludeIds.has(row.id) && row.health !== "expired");
-  return list.sort((a, b) => (a.lastUsedAt || 0) - (b.lastUsedAt || 0));
+  return list.sort((a, b) => {
+    const ca = (quotaCooldownUntil.get(a.id) ?? 0) > now ? 1 : 0;
+    const cb = (quotaCooldownUntil.get(b.id) ?? 0) > now ? 1 : 0;
+    if (ca !== cb) return ca - cb;
+    return (a.lastUsedAt || 0) - (b.lastUsedAt || 0);
+  });
 }
 
 function selectedAccount(excludeIds: ReadonlySet<string> = new Set(), accountId?: string): GeminiAccount {
@@ -850,44 +1104,101 @@ async function rotateGeminiAccounts<T>(
   onProgress: ((progress: GeminiProgress) => void) | undefined,
   kindLabel: string,
   run: (row: GeminiAccount) => Promise<T>,
+  options?: { modeAImage?: boolean },
 ): Promise<T> {
   const excludeIds = new Set<string>();
+  const policyIds = new Set<string>();
+  let lastPolicyText = "";
   let idleRound = 0;
   for (;;) {
     signal?.throwIfAborted();
+    if (options?.modeAImage && policyIds.size >= 2) {
+      throw Object.assign(new Error(lastPolicyText || "Gemini 拒绝了本次图片生成"), { code: "GEMINI_CONTENT_POLICY", status: 422, replyText: lastPolicyText });
+    }
     let row: GeminiAccount;
     try {
       row = selectedAccount(excludeIds, accountId);
     } catch (error) {
       if (signal?.aborted) throw error;
+      if (options?.modeAImage && policyIds.size > 0) {
+        const remaining = accounts().filter(r => r.enabled && r.identity?.email && !policyIds.has(r.id) && r.health !== "expired").length;
+        if (remaining === 0) {
+          throw Object.assign(new Error(lastPolicyText || "Gemini 拒绝了本次图片生成"), { code: "GEMINI_CONTENT_POLICY", status: 422, replyText: lastPolicyText });
+        }
+      }
       idleRound++;
       const delayMs = Math.min(60_000, 12_000 + idleRound * 4_000);
       onProgress?.({ stage: "queued", percent: 12, message: `正在等待可用 Gemini 账号自动重试…` });
       await sleepAbortable(delayMs, signal);
-      excludeIds.clear();
+      for (const id of [...excludeIds]) if (!policyIds.has(id)) excludeIds.delete(id);
       continue;
     }
     idleRound = 0;
     saveAccount({ ...account(row.id), lastUsedAt: Date.now() });
     try {
       onProgress?.({ stage: "submitting", percent: 8, message: `正在使用 Gemini 账号提交${kindLabel}任务…` });
-      return await withGenerationLock(row.id, async () => run(row));
+      return await withGenerationLock(row.id, async () => run(row), signal);
     } catch (err) {
       if (signal?.aborted || (err as { name?: string })?.name === "AbortError") throw err;
       const msg = err instanceof Error ? err.message : String(err);
       if (isGeminiInputParamError(msg)) throw err;
-      console.warn(`[Gemini ${kindLabel}自动重试] account=${row.id.slice(0, 8)} reason=${msg.replace(/\s+/g, " ").slice(0, 220)}`);
+      const code = (err as { code?: string })?.code;
+      const status = (err as { status?: number })?.status;
+      console.warn(`[Gemini ${kindLabel}自动重试] account=${row.id.slice(0, 8)} code=${code || ""} reason=${msg.replace(/\s+/g, " ").slice(0, 220)}`);
+
+      // 模式 A：内容政策拒绝 -> 换下一个账号验证，最多 2 个账号；仍被拒绝则终态抛出官方原文。
+      if (options?.modeAImage && code === "GEMINI_CONTENT_POLICY") {
+        policyIds.add(row.id);
+        excludeIds.add(row.id);
+        lastPolicyText = ((err as { replyText?: string })?.replyText || msg).trim();
+        if (policyIds.size >= 2) {
+          throw Object.assign(new Error(lastPolicyText), { code: "GEMINI_CONTENT_POLICY", status: 422, replyText: lastPolicyText });
+        }
+        onProgress?.({ stage: "queued", percent: 12, message: "正在换号验证内容限制…", replyText: lastPolicyText });
+        await sleepAbortable(3000, signal);
+        continue;
+      }
+
+      // 额度限制：本账号本地冷却 5 分钟并立即切其它账号；全部冷却时自动等待恢复后重试。
+      if (code === "GEMINI_QUOTA_LIMIT" || status === 429) {
+        quotaCooldownUntil.set(row.id, Date.now() + 5 * 60_000);
+        excludeIds.add(row.id);
+        const errReply = (err as { replyText?: string })?.replyText;
+        onProgress?.({
+          stage: "queued",
+          percent: 10,
+          message: "账号额度暂时不足，正在切换可用账号…",
+          ...(errReply ? { replyText: errReply } : {}),
+        });
+        await sleepAbortable(4000, signal);
+        if (excludeIds.size >= (accounts().filter(r => r.enabled && r.identity?.email).length || 1)) {
+          excludeIds.clear();
+          for (const pid of policyIds) excludeIds.add(pid);
+        }
+        continue;
+      }
+
       excludeIds.add(row.id);
       const enabledCount = accounts().filter(r => r.enabled).length || 1;
-      const quotaOrLimit = (err as { status?: number })?.status === 429 || (err as { code?: string })?.code === "GEMINI_QUOTA_LIMIT";
       const allTried = excludeIds.size >= enabledCount;
-      const delayMs = quotaOrLimit ? (allTried ? 45_000 : 3_000) : allTried ? Math.min(30_000, 8_000 + excludeIds.size * 2_000) : 3_000;
-      if (allTried) excludeIds.clear();
-      onProgress?.({ stage: "queued", percent: 10, message: `正在自动重试${kindLabel}生成…（${msg.replace(/\s+/g, " ").slice(0, 48)}）` });
+      const delayMs = allTried ? Math.min(30_000, 8_000 + excludeIds.size * 2_000) : 3_000;
+      if (allTried) {
+        excludeIds.clear();
+        for (const pid of policyIds) excludeIds.add(pid);
+      }
+      const errReply = (err as { replyText?: string })?.replyText;
+      onProgress?.({
+        stage: "queued",
+        percent: 10,
+        message: code === "GEMINI_IMAGE_TEXT_ONLY" ? "Gemini 未返回图片，正在自动换号重试…" : `正在自动重试${kindLabel}生成…`,
+        ...(errReply ? { replyText: errReply } : {}),
+      });
       await sleepAbortable(delayMs, signal);
     }
   }
 }
+
+const geminiImageFollowUpPrompt = "请直接调用图片生成工具，根据上面的要求立即生成并输出最终图片，不要只回复文字。(Please generate the image directly using the image generation tool now. Do not reply with text only.)";
 
 export async function generateImage(params: { accountId?: string; prompt: string; images?: MediaInput[]; ratio?: string; signal?: AbortSignal; onProgress?: (progress: GeminiProgress) => void }): Promise<MediaAsset[]> {
   const images = params.images ?? [];
@@ -897,18 +1208,60 @@ export async function generateImage(params: { accountId?: string; prompt: string
     return runPage(row.id, async page => {
       params.onProgress?.({ stage: "preparing", percent: 5, message: "正在打开 Gemini 图片创作器（后台无头）…" });
       await openComposer(page, "image", email, params.signal, { skipNavigate: true });
-      if (images.length) { const paths = await writeReferences(images, row.id); await uploadMediaReferences(page, paths, "image"); await new Promise(r => setTimeout(r, 2000)); }
+
+      const ensureImageChip = async () => {
+        if (await isImageToolSelected(page)) return;
+        await openComposer(page, "image", email, params.signal, { skipNavigate: true }).catch(() => {});
+        if (!(await isImageToolSelected(page))) {
+          await navigate(page, "/image", params.signal).catch(() => {});
+          await sleepAbortable(1500, params.signal);
+        }
+      };
+      await ensureImageChip();
+
+      if (images.length) {
+        const paths = await writeReferences(images, row.id);
+        await uploadMediaReferences(page, paths, "image");
+        await new Promise(r => setTimeout(r, 1500));
+      }
       await closeComposerOverlays(page);
+      // 上传参考图与关闭浮层后再确认一次图片工具 chip，未选中才补选，绝不重复点已选中的工具。
+      await ensureImageChip();
+
       const before = await captureBaseline(page.browser(), "image");
-      const marker = { ...(await responseMarker(page)), pages: await page.browser().pages() };
-      const rawPrompt = `${params.ratio && params.ratio !== "auto" ? `Aspect ratio: ${params.ratio}. ` : ""}${params.prompt.trim()}`;
+      const countModels = () => page.evaluate(() => document.querySelectorAll("model-response").length).catch(() => 0);
+      const marker: ResponseMarker = { selector: "model-response", count: await countModels(), pages: await page.browser().pages() };
+      const ratioHint = params.ratio && params.ratio !== "auto" ? `Aspect ratio: ${params.ratio}. ` : "";
+      const rawPrompt = `Please generate an image directly using the image generation tool (do not reply with text only). ${ratioHint}${params.prompt.trim()}`;
       const prompt = await ensureEnglishPrompt(rawPrompt, params.signal);
-      params.onProgress?.({ stage: "submitting", percent: 10, message: "正在提交 Gemini 英文生图指令…" });
-      await submitPrompt(page, prompt);
-      params.onProgress?.({ stage: "queued", percent: 15, message: "Gemini 已接收图片任务，正在排队…" });
-      return [{ mediaType: "image", type: "binary", data: await download(page, "image", before, params.onProgress, marker, params.signal), mimeType: "image/png", name: `gemini-${Date.now()}.png` }];
+      params.onProgress?.({ stage: "submitting", percent: 10, message: "正在提交 Gemini 生图指令…" });
+      await submitPrompt(page, prompt, ensureImageChip);
+      params.onProgress?.({ stage: "queued", percent: 15, message: "Gemini 已接收图片任务，正在确认回复…" });
+
+      for (let turn = 0; ; turn++) {
+        const outcome = await pollGeminiImageTurn(page, before, params.onProgress, marker, params.signal);
+        if (outcome.kind === "image") {
+          return [{ mediaType: "image", type: "binary", data: outcome.bytes, mimeType: outcome.mimeType, name: `gemini-${Date.now()}.png` }];
+        }
+        if (outcome.kind === "policy") {
+          throw Object.assign(new Error(outcome.text), { code: "GEMINI_CONTENT_POLICY", status: 422, replyText: outcome.text });
+        }
+
+        // 非政策类纯文字：同会话追发一次生图指令，仍纯文字则抛可重试错误换号重试。
+        if (turn === 0) {
+          params.onProgress?.({ stage: "generating", percent: 32, message: "Gemini 仅返回文字，正在自动追发生图指令…", replyText: outcome.text });
+          for (const item of await allCandidates(page.browser(), "image").catch(() => [] as { page: Page; url: string }[])) {
+            if (!before.includes(item.url)) before.push(item.url);
+          }
+          marker.count = await countModels();
+          await submitPrompt(page, geminiImageFollowUpPrompt, ensureImageChip);
+          params.onProgress?.({ stage: "queued", percent: 25, message: "已追发生图指令，正在等待图片…", replyText: outcome.text });
+          continue;
+        }
+        throw Object.assign(new Error(outcome.text), { code: "GEMINI_IMAGE_TEXT_ONLY", status: 503, replyText: outcome.text });
+      }
     }, params.signal);
-  });
+  }, { modeAImage: true });
 }
 
 export async function generateVideo(params: { accountId?: string; prompt: string; images?: MediaInput[]; videos?: MediaInput[]; duration?: number; ratio?: string; signal?: AbortSignal; onProgress?: (progress: GeminiProgress) => void }): Promise<MediaAsset[]> {

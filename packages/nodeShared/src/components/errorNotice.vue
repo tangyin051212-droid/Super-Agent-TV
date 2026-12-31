@@ -1,7 +1,7 @@
 <template>
   <span class="errorNotice" role="alert">
-    <span ref="summary" class="summary">{{ translate(displayMessage) }}</span>
-    <button type="button" @click.stop="openReport">{{ translate('反馈到 GitHub') }}</button>
+    <span ref="summary" class="summary" :class="{ raw: raw }">{{ raw ? displayMessage : translate(displayMessage) }}</span>
+    <button v-if="!raw" type="button" @click.stop="openReport">{{ translate('反馈到 GitHub') }}</button>
   </span>
 </template>
 
@@ -10,7 +10,7 @@ import { computed, ref, watch } from "vue";
 import { errorHints, errorKind } from "@super-agent-tv/i18n/errors";
 import { translate } from "@super-agent-tv/i18n/vue";
 
-const props = defineProps<{ message: unknown; source?: "node" | "notice" | "startup" | "runtime" }>();
+const props = defineProps<{ message: unknown; source?: "node" | "notice" | "startup" | "runtime"; raw?: boolean }>();
 const summary = ref<HTMLElement>();
 const kind = computed(() => errorKind(props.message));
 // 只放行应用自己定义的媒体状态，供应商自由文本仍使用通用错误提示。
@@ -88,6 +88,10 @@ const mediaMessages = new Set([
   "豆包未提交：请在账号设置中检查豆包登录状态及验证提示。", "豆包未提交：该账号没有此模型的使用权限。",
 ]);
 const displayMessage = computed(() => {
+  if (props.raw) {
+    const text = typeof props.message === "string" ? props.message : String(props.message ?? "");
+    return text.trim().slice(0, 4000);
+  }
   const rawFirst = typeof props.message === "string" ? props.message.split("\n")[0]!.trim() : "";
   // 内联报错不展示「复查任务 / 明日免费恢复」等焦虑或过时文案；豆包点数不足直接说明点数不足。
   const sanitize = (s: string) => s
@@ -132,6 +136,7 @@ function openReport() {
   overflow-wrap: anywhere;
 
   .summary { white-space: normal; line-height: 1.5; }
+  .summary.raw { white-space: pre-wrap; }
   button {
     background: none;
     border: none;

@@ -109,6 +109,13 @@ class Program {
         Application.Run(form);
     }
 
+    static async System.Threading.Tasks.Task EnsureInitAsyncSafe() {
+        var initTask = EnsureInitAsync();
+        var done = await System.Threading.Tasks.Task.WhenAny(initTask, System.Threading.Tasks.Task.Delay(30000));
+        if (!object.ReferenceEquals(done, initTask)) return;
+        try { await initTask; } catch { try { if (controller != null) { controller.Close(); controller = null; } } catch {} }
+    }
+
     static async System.Threading.Tasks.Task EnsureInitAsync() {
         if (controller != null) return;
         var opts = new CoreWebView2EnvironmentOptions();
@@ -177,7 +184,11 @@ class Program {
             return;
         }
 
-        await EnsureInitAsync();
+        await EnsureInitAsyncSafe();
+        if (controller == null) {
+            WriteLine("ERR|" + id + "|" + B64Encode("WebView2 初始化超时，正在重试。"));
+            return;
+        }
         var core = controller.CoreWebView2;
         var ser = new System.Web.Script.Serialization.JavaScriptSerializer { MaxJsonLength = 100 * 1024 * 1024 };
 
@@ -217,10 +228,22 @@ class Program {
                 { "awaitPromise", true },
                 { "returnByValue", true }
             });
-            string res = await core.CallDevToolsProtocolMethodAsync("Runtime.evaluate", paramsJson);
+            var evalTask = core.CallDevToolsProtocolMethodAsync("Runtime.evaluate", paramsJson);
+            var doneEval = await System.Threading.Tasks.Task.WhenAny(evalTask, System.Threading.Tasks.Task.Delay(25000));
+            if (!object.ReferenceEquals(doneEval, evalTask)) {
+                WriteLine("ERR|" + id + "|" + B64Encode("ChatGPT 页面脚本执行超时（25s），已跳过该次挂起调用。"));
+                return;
+            }
+            string res = await (System.Threading.Tasks.Task<string>)evalTask;
             WriteLine("RES|" + id + "|" + B64Encode(res ?? ""));
         } else if (cmd == "cdp") {
-            string res = await core.CallDevToolsProtocolMethodAsync(arg1, string.IsNullOrEmpty(arg2) ? "{}" : arg2);
+            var cdpTask = core.CallDevToolsProtocolMethodAsync(arg1, string.IsNullOrEmpty(arg2) ? "{}" : arg2);
+            var doneCdp = await System.Threading.Tasks.Task.WhenAny(cdpTask, System.Threading.Tasks.Task.Delay(30000));
+            if (!object.ReferenceEquals(doneCdp, cdpTask)) {
+                WriteLine("ERR|" + id + "|" + B64Encode("CDP " + arg1 + " 执行超时（30s）。"));
+                return;
+            }
+            string res = await (System.Threading.Tasks.Task<string>)cdpTask;
             WriteLine("RES|" + id + "|" + B64Encode(res ?? ""));
         } else if (cmd == "show") {
             if (arg1 == "1") {

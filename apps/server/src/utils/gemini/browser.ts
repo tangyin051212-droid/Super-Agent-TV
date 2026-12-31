@@ -6,6 +6,7 @@ import { existsSync, readFile, writeFile, unlink } from "@super-agent-tv/file";
 import { join } from "node:path";
 import { cleanBrowserEnv } from "@/utils/muse/browserSession";
 import { buildHeadlessUserAgentOverride } from "@/utils/media/browserHeadless";
+import { resolveLiveProxy } from "@/utils/chatgpt/apiClient";
 import { ensureProfile, type GeminiAccount, type GeminiStoredCookie } from "./accountStore";
 
 export const geminiOrigin = "https://gemini.google.com";
@@ -49,7 +50,14 @@ async function closeEntry(key: string, entry: BrowserEntry, force = false) {
   if (!force && !entry.closeRequested && !entry.owned) return;
   if (browsers.get(key) !== entry) return;
   browsers.delete(key);
-  await entry.browser.close().catch(() => {});
+  // browser.close() 在部分异常下会挂起：最多等 8 秒，超时强制结束本进程托管的 Chrome 子进程并断开 CDP。
+  await Promise.race([
+    entry.browser.close().catch(() => {}),
+    new Promise<void>(resolve => setTimeout(resolve, 8000)).then(() => {
+      try { entry.browser.process()?.kill(); } catch {}
+    }),
+  ]);
+  try { entry.browser.disconnect(); } catch {}
   await unlink(markerPath(ensureProfile(key))).catch(() => {});
 }
 
@@ -231,12 +239,14 @@ export async function launchVisibleGeminiBrowser(userDataDir: string): Promise<B
     });
   });
 
+  const proxyUrl = await resolveLiveProxy().catch(() => "");
   const args = [
     "--new-window",
     `--user-data-dir=${userDataDir}`,
     `--remote-debugging-port=${port}`,
     "--remote-debugging-address=127.0.0.1",
     "--remote-allow-origins=*",
+    ...(proxyUrl ? [`--proxy-server=${proxyUrl}`, "--proxy-bypass-list=localhost;127.0.0.1;<local>"] : []),
     "--disable-blink-features=AutomationControlled",
     "--no-first-run",
     "--no-default-browser-check",
@@ -382,7 +392,8 @@ export async function withBrowser<T>(row: GeminiAccount, run: (browser: Browser)
 
     let created = false;
     let nextEntry: BrowserEntry | undefined;
-    const connected = await connectProfileBrowser(userDataDir, wantHeadless);
+    const proxyUrl = await resolveLiveProxy().catch(() => "");
+    const connected = proxyUrl ? undefined : await connectProfileBrowser(userDataDir, wantHeadless);
     if (connected) {
       nextEntry = { browser: connected, refs: 0, holds: 0, closeRequested: false, owned: false, headless: wantHeadless };
     } else {
@@ -410,6 +421,7 @@ export async function withBrowser<T>(row: GeminiAccount, run: (browser: Browser)
           "--disable-renderer-backgrounding",
           "--disable-blink-features=AutomationControlled",
           "--autoplay-policy=no-user-gesture-required",
+          ...(proxyUrl ? [`--proxy-server=${proxyUrl}`, "--proxy-bypass-list=localhost;127.0.0.1;<local>"] : []),
         ],
         env: cleanBrowserEnv(),
       });
@@ -552,7 +564,8 @@ export async function readAccount(page: Page, expectedEmail?: string, signal?: A
       const guest = Array.from(document.querySelectorAll<HTMLElement>("button,a")).some(el =>
         el.getBoundingClientRect().width > 0 && /^(登录|登入|sign in|log in)$/i.test(el.innerText.trim()));
       const unavailable = /目前不支持你所在的地区|isn.t currently supported in your country|isn't available in your country/i.test(document.querySelector("main, #xap-skip-link-target")?.textContent ?? "");
-      return { label, avatar, guest, unavailable };
+      const subscriptionEnded = /你的\s*Google\s*AI\s*(?:Pro|Ultra)\s*订阅已到期|Your\s+Google\s+AI\s+(?:Pro|Ultra)\s+subscription\s+(?:has\s+)?ended/i.test(document.body?.innerText || "");
+      return { label, avatar, guest, unavailable, subscriptionEnded };
     });
     if (!state) return;
     if (state.unavailable) throw geminiError("Gemini 官网提示当前地区不可用。", 503);
@@ -564,7 +577,7 @@ export async function readAccount(page: Page, expectedEmail?: string, signal?: A
     }
     const email = match[2]!;
     if (expectedEmail && email.toLowerCase() !== expectedEmail.toLowerCase()) throw geminiError("Gemini 账号已更换，为避免误用额度，请重新登录原账号。", 401);
-    const plan = /(?:^|\s|\))(Google AI\s+)?(Pro|Ultra|Plus|Free)\b/i.exec(normalizedLabel.replace(/Google One 会员/g, "Pro"))?.[2];
+    const plan = state.subscriptionEnded ? "Free" : (/(?:^|\s|\))(Google AI\s+)?(Pro|Ultra|Plus|Free)\b/i.exec(normalizedLabel.replace(/Google One 会员/g, "Pro"))?.[2]);
     if (!expectedEmail && (!plan || !state.avatar) && Date.now() - started < 5500) return;
     return { email, name: match[1]!.trim() || undefined, avatar: state.avatar, plan, checkedAt: Date.now() };
   }, 35000, "无法核实 Gemini 账号，请在设置中重新读取账号信息。", signal);

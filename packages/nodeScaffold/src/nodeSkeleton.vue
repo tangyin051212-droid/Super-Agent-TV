@@ -156,7 +156,7 @@
         </div>
         <div v-if="progress && !loading" class="generationProgressOverlay" :class="{ generating: generationStage === 'generating' }" role="status" aria-live="polite">
           <generationHalftone v-if="generationStage === 'generating'" />
-          <div class="progressCard">
+          <div class="progressCard" :class="{ hasReply: !!progress.replyText }">
             <div class="circularProgress" :class="{ indeterminate: progress.indeterminate }" role="img" :aria-label="progress.text">
               <svg viewBox="0 0 48 48" aria-hidden="true">
                 <circle class="progressRingTrack" cx="24" cy="24" r="19" />
@@ -171,6 +171,9 @@
             <div class="progressMeta">
               <span v-if="progress.detail" class="progressDetail" :title="progress.detail">{{ progress.detail }}</span>
               <span class="progressElapsed">{{ formatElapsed(progress.elapsedSec) }}</span>
+            </div>
+            <div v-if="progress.replyText" class="progressReplyBox nodrag nopan nowheel" @pointerdown.stop @mousedown.stop @wheel.stop>
+              <div class="progressReplyText">{{ progress.replyText }}</div>
             </div>
           </div>
         </div>
@@ -1182,6 +1185,43 @@ watch(
 
       .progressElapsed {
         flex-shrink: 0;
+      }
+
+      .progressCard.hasReply {
+        width: min(340px, 96%);
+        max-height: 100%;
+        gap: 7px;
+
+        .circularProgress {
+          width: 42px;
+          height: 42px;
+        }
+        .circularProgress .progressPercent {
+          font-size: 12px;
+        }
+      }
+
+      .progressReplyBox {
+        pointer-events: auto;
+        width: 100%;
+        max-height: 112px;
+        overflow-y: auto;
+        padding: 7px 9px;
+        border-radius: 8px;
+        background: var(--el-fill-color-light);
+        border: 1px solid var(--el-border-color-lighter);
+        cursor: text;
+        user-select: text;
+        text-align: left;
+      }
+
+      .progressReplyText {
+        font-size: 12px;
+        line-height: 1.5;
+        color: var(--el-text-color-primary);
+        white-space: pre-wrap;
+        overflow-wrap: anywhere;
+        word-break: break-word;
       }
     }
 

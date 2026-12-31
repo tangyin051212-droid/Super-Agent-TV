@@ -308,17 +308,42 @@ export async function getAccountSession(row: ChatGptAccount, options: { injectCo
   return session;
 }
 
-export async function withAccountLock<T>(accountId: string, run: () => Promise<T>): Promise<T> {
+export async function withAccountLock<T>(accountId: string, run: () => Promise<T>, signal?: AbortSignal): Promise<T> {
   const previous = accountLocks.get(accountId) ?? Promise.resolve();
   let release!: () => void;
   const current = new Promise<void>(resolve => { release = resolve; });
   accountLocks.set(accountId, current);
-  await previous.catch(() => undefined);
+  let acquired = false;
   try {
+    // 等待前序任务释放锁时也响应取消信号；不破坏锁链完整性。
+    if (signal) {
+      let onAbort!: () => void;
+      try {
+        await Promise.race([
+          previous.catch(() => undefined),
+          new Promise<never>((_resolve, reject) => {
+            onAbort = () => reject(signal.reason ?? new DOMException("生成已取消", "AbortError"));
+            if (signal.aborted) onAbort();
+            else signal.addEventListener("abort", onAbort, { once: true });
+          }),
+        ]);
+      } finally {
+        signal.removeEventListener("abort", onAbort);
+      }
+      signal.throwIfAborted();
+    } else {
+      await previous.catch(() => undefined);
+    }
+    acquired = true;
     return await run();
   } finally {
-    release();
-    if (accountLocks.get(accountId) === current) accountLocks.delete(accountId);
+    if (acquired) {
+      release();
+      if (accountLocks.get(accountId) === current) accountLocks.delete(accountId);
+    } else {
+      // 未获取锁便取消/退出：等前序释放后再释放本次占位，避免后续任务与仍在运行的前序并发。
+      void previous.catch(() => undefined).then(() => release());
+    }
   }
 }
 

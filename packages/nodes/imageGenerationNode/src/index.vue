@@ -52,9 +52,9 @@
         <input ref="fileInput" class="fileInput" type="file" accept="image/*" aria-label="选择图片" :disabled="uploading || generating || deleting" @change="uploadImage" />
       </div>
     </mediaNodePreview>
-    <div v-if="inlineGenerationError && !generating" class="nodeErrorOverlay nodrag nopan" role="alert" @pointerdown.stop @mousedown.stop>
+    <div v-if="inlineGenerationError && !generating" class="nodeErrorOverlay nodrag nopan nowheel" role="alert" @pointerdown.stop @mousedown.stop @wheel.stop>
       <div class="nodeErrorOverlayBody">
-        <errorNotice :message="inlineGenerationError" source="node" />
+        <errorNotice :message="inlineGenerationError" source="node" raw />
       </div>
       <button type="button" class="nodeErrorDismiss" aria-label="关闭提示" @click.stop="dismissInlineError">×</button>
     </div>
@@ -825,7 +825,7 @@ nodeTools.register({
   right: 14px;
   bottom: 22px;
   z-index: 8;
-  max-height: 42%;
+  max-height: 80%;
   overflow: auto;
   padding: 10px 12px;
   border-radius: 10px;
@@ -841,6 +841,8 @@ nodeTools.register({
 .nodeErrorOverlayBody { flex: 1; min-width: 0; }
 .nodeErrorDismiss {
   flex-shrink: 0;
+  position: sticky;
+  top: 0;
   border: 0;
   background: transparent;
   color: var(--el-text-color-secondary);

@@ -312,17 +312,24 @@ function updateTaskProgress(task: MediaTask, next: ProviderProgress) {
   if (!stageChanged && !next.exact && prev?.percent !== undefined) {
     finalPercent = percent === undefined ? prev.percent : Math.max(prev.percent, percent);
   }
-  // 同一请求里如果已有更靠后的精确进度，不被低阶段通用探测回退（显式重试切回 submitting/queued 时带消息允许更新）。
-  if (prev && !next.exact && stageRank[next.stage] < stageRank[prev.stage]
+  // 同一请求里如果已有更靠后的精确进度，不被低阶段通用探测回退（显式重试切回 submitting/queued 或带最新 replyText 时允许更新）。
+  const hasNewReplyText = typeof next.replyText === "string" && next.replyText.trim().length > 0;
+  if (prev && !next.exact && stageRank[next.stage] < stageRank[prev.stage] && !hasNewReplyText
     && !message?.includes("重试") && !message?.includes("切换") && !message?.includes("排队") && !message?.includes("等待")) {
     return;
   }
+
+  // replyText 未传时沿用上一段平台原文（重试/切号途中卡片持续显示原文），显式传空字符串才清除。
+  const replyText = next.replyText !== undefined
+    ? (next.replyText.trim() ? next.replyText.trim().slice(0, 2000) : undefined)
+    : prev?.replyText;
 
   task.progress = {
     stage: next.stage,
     ...(finalPercent !== undefined ? { percent: finalPercent } : {}),
     ...(message ? { message } : {}),
     ...(next.exact ? { exact: true } : {}),
+    ...(replyText ? { replyText } : {}),
     updatedAt: now,
     stageStartedAt: stageChanged ? now : prev.stageStartedAt,
   };
@@ -447,12 +454,14 @@ function sleepWithSignal(ms: number, signal?: AbortSignal): Promise<void> {
 }
 
 // 只有明确的参数/输入文件不合法才允许终态失败；网络、超时、限流、额度、退登、页面异常、平台拒绝、文字回复等全部自动重试与切换账号。
-const nonRetryableParamPattern = /参数错误|参数无效|所选媒体模型不存在|请输入(?:图片|视频|音频)?(?:生成)?提示词|提示词不能为空|仅支持\s*720p|不支持该画幅比例|时长须为|参考图最多支持|参考图数量超过模型上限|生图最多支持|生视频最多支持|音乐最多支持|参考素材最多支持|Dola 网页暂无音乐生成技能|参考媒体(?:须为|为空|类型须为|需要工作目录)|参考 \d+ 指向的素材不存在|引用标记 .* 没有对应素材/i;
+const nonRetryableParamPattern = /参数错误|参数无效|所选媒体模型不存在|请输入(?:图片|视频|音频)?(?:生成)?提示词|提示词不能为空|仅支持\s*720p|不支持该画幅比例|时长须为|参考图最多支持|参考图数量超过模型上限|生图最多支持|生视频最多支持|音乐最多支持|参考素材最多支持|Dola 网页暂无音乐生成技能|参考媒体(?:须为|为空|类型须为|需要工作目录)|参考 \d+ 指向的素材不存在|引用标记 .* 没有对应素材|拒绝生成该内容/i;
+
+const terminalReplyCodes = new Set(["CHATGPT_REFUSAL", "CHATGPT_CONTENT_POLICY", "GEMINI_CONTENT_POLICY", "GEMINI_IMAGE_REFUSAL"]);
 
 function isNonRetryableTaskError(cause: unknown): boolean {
   if (!cause || typeof cause !== "object") return false;
   const e = cause as { code?: unknown; message?: unknown; name?: unknown };
-  if (e.code === "INVALID_MEDIA_PARAMS") return true;
+  if (e.code === "INVALID_MEDIA_PARAMS" || terminalReplyCodes.has(String(e.code ?? ""))) return true;
   return nonRetryableParamPattern.test(String(e.message ?? ""));
 }
 
@@ -528,11 +537,14 @@ async function execute(task: MediaTask, initialResume: boolean) {
             if (record.state !== "running") return;
             const notSubmitted = isMediaNotSubmitted(causeForRetry);
             record.state = "failed";
-            console.error(`[媒体任务失败-参数错误] taskId=${record.taskId} provider=${record.request?.providerId} model=${record.request?.modelId} cause=`, causeForRetry instanceof Error ? causeForRetry.message : causeForRetry);
+            console.error(`[媒体任务终态停止] taskId=${record.taskId} provider=${record.request?.providerId} code=${(causeForRetry as { code?: string })?.code ?? ""} cause=${causeForRetry instanceof Error ? causeForRetry.message.slice(0, 300) : String(causeForRetry)}`);
             const result = errorFromCause(causeForRetry);
-            const realMsg = causeForRetry instanceof Error ? causeForRetry.message.trim() : String(causeForRetry || "").trim();
-            const keepRealMsg = realMsg.length >= 2 && realMsg.length <= 600;
-            record.result = { ...result, message: keepRealMsg ? realMsg.slice(0, 500) : result.message, code: result.code === 200 ? 500 : result.code, data: null };
+            const preferReply = terminalReplyCodes.has(String((causeForRetry as { code?: unknown })?.code ?? ""))
+              ? String((causeForRetry as { replyText?: unknown })?.replyText ?? "").trim()
+              : "";
+            const realMsg = preferReply || (causeForRetry instanceof Error ? causeForRetry.message.trim() : String(causeForRetry || "").trim());
+            const keepRealMsg = realMsg.length >= 2 && realMsg.length <= 2400;
+            record.result = { ...result, message: keepRealMsg ? realMsg.slice(0, 2000) : result.message, code: result.code === 200 ? 500 : result.code, data: null };
             await persist(task);
             if (record.state === "failed") await releaseCharge(task, notSubmitted);
           });

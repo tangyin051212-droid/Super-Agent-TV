@@ -24,6 +24,28 @@ export async function isVideoToolSelected(page: Page): Promise<boolean> {
     return /描述视频|描述影片|描述你的视频|describe.{0,20}video/i.test(ph);
   }).catch(() => false);
 }
+export async function isImageToolSelected(page: Page): Promise<boolean> {
+  checkOrigin(page);
+  return page.evaluate(() => {
+    if (location.origin !== "https://gemini.google.com") return false;
+    if (location.pathname === "/image" || location.pathname.startsWith("/image/")) return true;
+    const vis = (el: Element) => (el as HTMLElement).getClientRects().length > 0;
+    const scope = document.querySelector("input-area-v2, input-container") || document;
+    const chips = [...scope.querySelectorAll('button, [role="button"], [role="chip"], input-companion-chip, [class*="chip"]')].filter(vis);
+    const chipHit = chips.some(el => {
+      const t = ((el as HTMLElement).innerText || "").trim().split("\n")[0]!.trim();
+      const al = (el.getAttribute("aria-label") || "").trim();
+      if (/上传|upload/i.test(al)) return false;
+      if (/^(?:图片|图像|制作图片|生成图片|Image|Images|Create image|Create images)$/i.test(t)) return true;
+      return /图片|图像|image/i.test(al) && /已选中|selected|关闭|移除|取消|close|remove/i.test(al);
+    });
+    if (chipHit) return true;
+    const eds = [...document.querySelectorAll('.ql-editor[contenteditable="true"], rich-textarea [contenteditable="true"]')].filter(vis);
+    const ph = eds.map(e => e.getAttribute("data-placeholder") || e.getAttribute("placeholder") || "").join(" ");
+    return /描述你的图片|描述图片|描述要创作|describe.{0,24}image/i.test(ph);
+  }).catch(() => false);
+}
+
 const toolNames = {
   image: /^(?:制作图片|生成图片|建立圖像|生成圖片|create images?|generate images?)$/i,
   video: /^(?:制作视频|生成视频|建立影片|生成影片|create videos?|generate videos?)$/i,

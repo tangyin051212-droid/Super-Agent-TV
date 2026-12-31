@@ -65,6 +65,8 @@ interface ProviderProgress {
   exact?: boolean;
   /** 需要主动提醒用户的运行中事件（如账号额度耗尽降为 C 级或生成失败已自动切号重试）。 */
   notice?: ProviderNotice;
+  /** 平台本轮返回的文字原文（例如生图收到纯文字回复时实时展示在节点卡片上；传空字符串清除）。 */
+  replyText?: string;
 }
 
 interface ProviderContext<TConfig = Record<string, unknown>> {
