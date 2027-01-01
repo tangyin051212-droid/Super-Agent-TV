@@ -69,7 +69,7 @@
         <el-button v-if="inpaintGuideUrl && editor?.mode !== 'inpaint'" class="inpaintInfo" text :icon="IconBrush" @click="inpaintPreviewVisible = true">查看重绘标注</el-button>
         <imageEditComposer :disabled="generating || deleting || uploading || editor?.busy" />
         <promptInput v-if="editor?.mode === 'inpaint'" v-model="data.inpaintPromptModel" v-model:text="data.inpaintPrompt" :references="referenceMentions" :materials="materialMentions" :selectMaterial="selectMaterialReference" :selectAsset="selectAssetReference" :placeholder="'描述涂抹区域要变成什么，例如：换成黑色皮夹克，其他区域保持不变'" expandable />
-        <promptInput v-else v-model="data.promptModel" v-model:text="data.prompt" :references="referenceMentions" :materials="materialMentions" :selectMaterial="selectMaterialReference" :selectAsset="selectAssetReference" :placeholder="outputFile ? '描述要修改的内容，例如：保留人物，只把背景换成雨夜街道' : '描述画面内容，输入 @ 添加参考图'" expandable />
+        <promptInput v-else ref="promptEditor" v-model="data.promptModel" v-model:text="data.prompt" :references="referenceMentions" :materials="materialMentions" :selectMaterial="selectMaterialReference" :selectAsset="selectAssetReference" :placeholder="outputFile ? '描述要修改的内容，例如：保留人物，只把背景换成雨夜街道' : '描述画面内容，输入 @ 添加参考图'" expandable />
         <label v-if="comfyTextToImage" class="mjOption" :title="mjStyleAvailable ? '开启 Krea2 双采优化和放大' : '当前模型没有可用的 MJ 双采工作流'">
           <el-switch v-model="mjStyleEnabled" aria-label="MJ" size="small" :disabled="!mjStyleAvailable || generating || deleting" />
           <span>MJ</span>
@@ -210,6 +210,7 @@ const toolDialog = ref<InstanceType<typeof mediaToolDialog>>();
 const toolsDisabled = computed(() => !!(generating.value || deleting.value || uploading.value || editor.value?.busy || lighting.value?.generating || multiAngle.value?.generating || gridSplit.value?.splitting || panorama.value?.busy));
 const gridSplit = ref<InstanceType<typeof imageGridSplit>>();
 const editor = ref<InstanceType<typeof imageEditor>>();
+const promptEditor = ref<InstanceType<typeof promptInput>>();
 const creatingVariation = ref(false);
 const generateInpaint = useImageInpaint((input, signal, recoveryData) => generationState.generate("image", input, signal, recoveryData));
 const paintToolbar = ref<HTMLElement>();
@@ -577,6 +578,7 @@ const provideSymbol = provide as unknown as (key: symbol, value: unknown) => voi
 provideSymbol(InPlaceImageRunnerKey, async (task: ImageVariationInput) => runInPlaceImageVariation(task));
 
 async function submitGeneration() {
+  await promptEditor.value?.flush();
   if (!outputFile.value || data.value.inpaint) return startGeneration();
   if (!generationPrompt.value) throw new Error("请输入编辑提示词");
   const { done } = await runInPlaceImageVariation({

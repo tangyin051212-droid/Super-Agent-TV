@@ -398,7 +398,7 @@ async function executeMedia(
     }
     const { provider } = await configuredProvider(request, mediaType, signal, directory, data => task!.save({ providerData: data }), true, modelRouteCipher, report);
     if (!checkpoint?.providerData || !provider.resumeTask) {
-      throw Object.assign(new Error("该任务没有可恢复的供应商凭据，将自动重新提交生成"), { code: "MEDIA_RESUME_UNAVAILABLE" });
+      throw Object.assign(new Error("该任务没有可恢复的供应商凭据，无法查询原任务"), { code: "MEDIA_RESUME_UNAVAILABLE" });
     }
     requireGenerationMode(task);
     finish();

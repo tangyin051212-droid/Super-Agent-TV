@@ -194,6 +194,13 @@ export function useNodeGeneration(outputs: Readonly<Ref<NodeOutputs>>, cancel: (
         return { stage: "generating" as const, text, percent: raw.percent, indeterminate: !(raw.exact && raw.percent !== undefined), detail: undefined as string | undefined };
       }
       if (raw.stage === "queued") {
+        if (task.mediaType === "image" && (task.providerId === "chatgptWeb" || task.providerId === "geminiWeb")) {
+          const text = /上一项任务/.test(msgText) ? "正在等待上一项任务结束"
+            : /额度|冷却/.test(msgText) ? "正在等待可用额度"
+            : /账号|换号/.test(msgText) ? "正在连接可用账号"
+              : /已接收|已提交|已发送|回执/.test(msgText) ? "正在确认模型回执" : "正在排队";
+          return { stage: "queued" as const, text, percent: raw.percent, indeterminate: true, detail: undefined as string | undefined };
+        }
         const confirmed = /已接收|已受理|已收到|已确认|确认参数|核对/.test(msgText) && !/重试|切换|冷却|额度/.test(msgText);
         return { stage: "queued" as const, text: confirmed ? "正在确认模型回执" : "正在排队", percent: raw.percent, indeterminate: true, detail: undefined as string | undefined };
       }
@@ -324,9 +331,12 @@ export function useNodeGeneration(outputs: Readonly<Ref<NodeOutputs>>, cancel: (
     if (tasks.length === 1) {
       const task = tasks[0]!;
       const rawP = taskProgressMap.value[task.taskId];
-      const replyText = rawP?.replyText?.trim() || undefined;
+      const webImage = task.mediaType === "image" && (task.providerId === "chatgptWeb" || task.providerId === "geminiWeb");
+      const reply = rawP?.replyText?.trim();
+      const replyText = webImage && /^(?:ChatGPT|Gemini)[:：]?$/i.test(reply ?? "") ? undefined : reply || undefined;
       const item = computeSingleProgress(task, rawP, nowMs);
       if (replyText) {
+        if (webImage) return { ...item, detail: "平台回复原文", replyText, elapsedSec };
         const retrying = rawP?.stage === "queued" || /重试|切换|换号|冷却/.test(rawP?.message ?? "");
         return {
           ...item,

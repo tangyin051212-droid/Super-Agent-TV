@@ -314,7 +314,8 @@ function updateTaskProgress(task: MediaTask, next: ProviderProgress) {
   }
   // 同一请求里如果已有更靠后的精确进度，不被低阶段通用探测回退（显式重试切回 submitting/queued 或带最新 replyText 时允许更新）。
   const hasNewReplyText = typeof next.replyText === "string" && next.replyText.trim().length > 0;
-  if (prev && !next.exact && stageRank[next.stage] < stageRank[prev.stage] && !hasNewReplyText
+  const webPreparation = isWebImage(task.record) && prev && stageRank[prev.stage] < stageRank.generating;
+  if (prev && !webPreparation && !next.exact && stageRank[next.stage] < stageRank[prev.stage] && !hasNewReplyText
     && !message?.includes("重试") && !message?.includes("切换") && !message?.includes("排队") && !message?.includes("等待")) {
     return;
   }
@@ -453,7 +454,11 @@ function sleepWithSignal(ms: number, signal?: AbortSignal): Promise<void> {
   });
 }
 
-// 只有明确的参数/输入文件不合法才允许终态失败；网络、超时、限流、额度、退登、页面异常、平台拒绝、文字回复等全部自动重试与切换账号。
+// 网页生图由各渠道在发送前选择账号、发送后等待原会话。任务层无法判断网页是否已经接收，不能重新发送。
+function isWebImage(record: TaskRecord) {
+  return record.mediaType === "image" && (record.request?.providerId === "geminiWeb" || record.request?.providerId === "chatgptWeb");
+}
+
 const nonRetryableParamPattern = /参数错误|参数无效|所选媒体模型不存在|请输入(?:图片|视频|音频)?(?:生成)?提示词|提示词不能为空|仅支持\s*720p|不支持该画幅比例|时长须为|参考图最多支持|参考图数量超过模型上限|生图最多支持|生视频最多支持|音乐最多支持|参考素材最多支持|Dola 网页暂无音乐生成技能|参考媒体(?:须为|为空|类型须为|需要工作目录)|参考 \d+ 指向的素材不存在|引用标记 .* 没有对应素材|拒绝生成该内容/i;
 
 const terminalReplyCodes = new Set(["CHATGPT_REFUSAL", "CHATGPT_CONTENT_POLICY", "GEMINI_CONTENT_POLICY", "GEMINI_IMAGE_REFUSAL"]);
@@ -531,7 +536,7 @@ async function execute(task: MediaTask, initialResume: boolean) {
         return;
       }
 
-      if (isNonRetryableTaskError(causeForRetry)) {
+      if (isWebImage(record) || isNonRetryableTaskError(causeForRetry)) {
         try {
           await locked(task.key, async () => {
             if (record.state !== "running") return;
@@ -620,6 +625,18 @@ async function execute(task: MediaTask, initialResume: boolean) {
   }
 }
 
+async function recoverTask(task: MediaTask) {
+  const canResume = await resumable(task);
+  if (!canResume && isWebImage(task.record)) {
+    task.record.state = "failed";
+    task.record.result = error("网页生图已中断，无法确认原任务结果。为避免重复生成，请先在平台查看原会话。", null, 409);
+    await persist(task);
+    await releaseCharge(task);
+    return;
+  }
+  await launch(task, canResume);
+}
+
 async function launch(task: MediaTask, resume: boolean, exclusive = false) {
   if (task.active) return;
   if (task.record.ownerUserId && (!task.record.modelRouteCipher || !task.record.chargeId)) invalid("媒体任务扣费记录无效", 409);
@@ -692,7 +709,7 @@ export async function start(cwd: string, taskId: string, mediaType: "image" | "v
         !== serialize({ mediaType, request: parsed, nodeId: attachment.nodeId, canvasPath: attachment.canvasPath })) invalid("相同任务 ID 不能用于不同的生成请求", 409);
       if (current.persistenceError) await persist(current);
       if (current.record.state === "running" && !current.active && (!current.record.ownerUserId || await prepareCharge(current, true))) {
-        await launch(current, await resumable(current));
+        await recoverTask(current);
       }
       await reconcileCharge(current);
       return snapshot(current, owner);
@@ -740,13 +757,10 @@ export async function status(cwd: string, taskIds: string[], resume = false, own
       await reconcileCharge(task);
       if (!task.active && task.record.state === "running" && (!task.record.ownerUserId || await prepareCharge(task, true))) {
         // 服务重启/进程异常退出导致仍在 running 的任务失去执行句柄：自动恢复执行，不让节点永久卡死或变成 interrupted。
-        const canResume = await resumable(task);
-        await launch(task, canResume);
+        await recoverTask(task);
       }
       if (!task.active && task.record.state === "interrupted" && resume) {
-        // 节点继续任务时：有可恢复凭据则续接原任务，无凭据则自动重新提交，直至成功取回。
-        const canResume = await resumable(task);
-        if (!task.record.ownerUserId || await prepareCharge(task, true)) await launch(task, canResume);
+        if (!task.record.ownerUserId || await prepareCharge(task, true)) await recoverTask(task);
       }
       return snapshot(task, owner);
     });

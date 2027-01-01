@@ -201,10 +201,10 @@ function releaseNodeFocus(instance: xSender) {
   }
 }
 
-function syncModel(value = sender?.getModel() ?? model.value) {
+function syncModel(value = sender?.getModel() ?? model.value, rebuild = false) {
   // 输入法组字时只同步文本，等 compositionend 后再替换参考标签，保留正在编辑的 DOM。
   const next = sender?.chatEditor.isComposition ? value : normalizeModel(value);
-  if (sender && JSON.stringify(sender.getModel()) !== JSON.stringify(next)) {
+  if (sender && (rebuild || JSON.stringify(sender.getModel()) !== JSON.stringify(next))) {
     const instance = sender;
     const editor = instance.chatElement.richText;
     const selection = instance.getSelection();
@@ -264,6 +264,16 @@ function updateModel(value: AnyTagProps[][]) {
   if (JSON.stringify(getStoredModel(model.value)) !== JSON.stringify(next)) model.value = next;
   text.value = getPromptText(next);
 }
+
+async function flush() {
+  const instance = sender;
+  if (!instance) return;
+  // XSender 在下一帧才将最后一次原生输入同步到模型，提交前等它完成。
+  await instance.nextTick();
+  if (sender === instance && !instance.chatEditor.isComposition) updateModel(instance.getModel());
+}
+
+defineExpose({ flush });
 
 watch(model, (value) => {
   if (sender && JSON.stringify(getStoredModel(value)) !== JSON.stringify(getStoredModel(sender.getModel()))) syncModel(value);
@@ -341,6 +351,17 @@ watch(senderElement, (element, _previous, onCleanup) => {
   editor.setAttribute("role", "textbox");
   editor.setAttribute("aria-label", "生成提示词");
   editor.setAttribute("aria-multiline", "true");
+  // Chromium 全选替换时可能移除 Write 包装层，留下直接挂在段落下的文本。
+  // XSender 1.4.6 此时会读到旧节点。仅修复失去包装层的纯文本，不改动引用标签和输入法组字。
+  const restorePlainText = (event: Event) => {
+    if (sender !== instance || chatEditor.isComposition || !(event instanceof InputEvent) || event.isComposing) return;
+    if (!event.inputType.startsWith("insert") || editor.querySelector(".chat-write-input, .imageReference")) return;
+    const lines = Array.from(editor.children);
+    if (!lines.length || !lines.every(line => line.matches(".chat-grid-wrap") && !line.children.length)) return;
+    event.stopImmediatePropagation();
+    syncModel(lines.map(line => [{ type: "Write", text: (line.textContent ?? "").replace(/\uFEFF/g, "") }]), true);
+  };
+  editor.addEventListener("input", restorePlainText, true);
   instance.bus.on("textPrompt", xSender.EventSet.EVENT_COMMON_CHANGE, () => {
     syncModel();
     updateMentionMenu();
@@ -382,6 +403,7 @@ watch(senderElement, (element, _previous, onCleanup) => {
     releaseNodeFocus(instance);
     sender = undefined;
     closeMentionMenu();
+    editor.removeEventListener("input", restorePlainText, true);
     editor.removeEventListener("copy", copyText);
     editor.removeEventListener("cut", copyText);
     editor.removeEventListener("keyup", updateMentionCursor);
