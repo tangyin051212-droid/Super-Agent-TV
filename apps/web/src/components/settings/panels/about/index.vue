@@ -6,7 +6,8 @@
         <h3>Super-Agent-TV</h3>
         <div class="brandMeta">
           <span v-if="currentVersion">v{{ currentVersion }}</span>
-          <el-tag v-if="clientBuild?.channel || snapshot?.channel" type="info" size="small" round>{{ clientBuild?.channel || snapshot?.channel }}</el-tag>
+          <el-tag v-if="isPreviewBuild" type="warning" size="small" round>预览版</el-tag>
+          <el-tag v-else-if="clientBuild?.channel || snapshot?.channel" type="info" size="small" round>{{ clientBuild?.channel || snapshot?.channel }}</el-tag>
         </div>
       </div>
     </div>
@@ -164,6 +165,7 @@ const repositoryUrl = "https://github.com/tangyin051212-droid/Super-Agent-TV";
 const clientBuild = ref<{ version: string; channel: string }>();
 const currentVersion = computed(() => actualPlatform.isDesktop && actualPlatform.isRemoteConnection
   ? clientBuild.value?.version || "" : snapshot.value?.version || import.meta.env.appVersion);
+const isPreviewBuild = computed(() => currentVersion.value === "1.0.0.6");
 const sourceSaving = ref(false);
 const working = computed(() => !!action.value);
 const privacyVisible = ref(false);

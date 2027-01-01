@@ -22,7 +22,7 @@ export type VersionRelease = {
  */
 export const versionReleases = markMessages<VersionRelease[]>([
   {
-    version: "1.0.0.7",
+    version: "1.0.0.6",
     categories: [
       {
         title: "网页生图修复",
@@ -39,8 +39,9 @@ export const versionReleases = markMessages<VersionRelease[]>([
         title: "桌面更新",
         sections: [{
           notes: [
-            { label: "更新提醒", text: "启动时检查 GitHub 新版本。可暂缓到下次启动，或关闭提醒。在设置的「常规」和「关于」页可重新开启或手动检查。" },
+            { label: "更新提醒", text: "启动时检查 GitHub 新版本。可暂缓到下次启动，或关闭提醒。在设置的「关于」页可重新开启或手动检查。" },
             { label: "Windows 安装", text: "下载中断后可继续。校验完成后可一键重启，在原目录覆盖安装并保留数据。" },
+            { label: "预览版提示", text: "当前是 1.0.0.6 预览版，建议在独立目录验证后再覆盖正式版本。" },
           ],
         }],
       },

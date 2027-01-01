@@ -8,7 +8,7 @@
 
 <p align="center">
   <a href="https://github.com/tangyin051212-droid/Super-Agent-TV/releases/latest">
-    <img src="https://img.shields.io/badge/Windows_%E4%B8%80%E9%94%AE%E5%AE%89%E8%A3%85%E5%8C%85-v1.0.0.5_%E6%AD%A3%E5%BC%8F%E7%89%88-da7756?style=for-the-badge&logo=windows&logoColor=white" alt="下载 Windows 安装包" />
+    <img src="https://img.shields.io/badge/Windows_%E4%B8%80%E9%94%AE%E5%AE%89%E8%A3%85%E5%8C%85-v1.0.0.6_%E9%A2%84%E8%A7%88%E7%89%88-da7756?style=for-the-badge&logo=windows&logoColor=white" alt="下载 Windows 预览版安装包" />
   </a>
   &nbsp;
   <a href="https://github.com/tangyin051212-droid/Super-Agent-TV/releases">
@@ -246,11 +246,11 @@
 
 ### 1. Windows 一键安装包（推荐 · 开箱即用）
 
-**当前正式版：`v1.0.0.5`**（正式版安装包，可直接覆盖此前的同名预览构建）。包含内置节点、技能、媒体渠道与 MCP 服务端，内置 WebView2 运行依赖，安装时按需下载 Bun 运行时。
+**当前预览版：`v1.0.0.6`**（预览版安装包，仅用于测试新功能，不替代 1.0.0.5 正式版）。包含内置节点、技能、媒体渠道与 MCP 服务端，内置 WebView2 运行依赖，安装时按需下载 Bun 运行时。
 
-👉 **[下载正式版 `Super-Agent-TV-1.0.0.5-Setup.exe`（Windows x64）](https://github.com/tangyin051212-droid/Super-Agent-TV/releases/latest/download/Super-Agent-TV-1.0.0.5-Setup.exe)**
+👉 **[下载预览版 `Super-Agent-TV-1.0.0.6-Setup.exe`（Windows x64）](https://github.com/tangyin051212-droid/Super-Agent-TV/releases/download/v1.0.0.6/Super-Agent-TV-1.0.0.6-Setup.exe)**
 
-手动升级时，请先保存工作并退出客户端，在原目录运行覆盖安装，保留同目录的 `data/`。可在[最新发布页](https://github.com/tangyin051212-droid/Super-Agent-TV/releases/latest)查看已发布的安装包与源码。
+手动升级预览版时，请先保存工作并退出客户端，在原目录运行覆盖安装，保留同目录的 `data/`。预览版可能包含未完全验证的变化，正式使用请继续选择 [1.0.0.5 正式版](https://github.com/tangyin051212-droid/Super-Agent-TV/releases/tag/v1.0.0.5)。
 
 ### 2. 本地源码运行（Windows / macOS / Linux）
 
@@ -268,19 +268,19 @@ bun run build:server
 bun run start:server
 ```
 
-开发模式使用 `bun run dev`。在 PowerShell 中运行 `$env:appVersion = '1.0.0.7'; $env:NODE_ENV = 'production'; bun run package:desktop` 打包本次 Windows 构建。
+开发模式使用 `bun run dev`。在 PowerShell 中运行 `$env:appVersion = '1.0.0.6'; $env:NODE_ENV = 'production'; bun run package:desktop` 打包本次 Windows 构建。
 
 ### 桌面更新与覆盖安装
 
-从 `1.0.0.7` 起，正式桌面客户端默认在每次启动时检查 GitHub Releases。已选择自定义更新源的用户沿用该设置。发现新版本时可选择以下操作。
+从 `1.0.0.6` 起，桌面客户端默认在每次启动时检查 GitHub Releases。已选择自定义更新源的用户沿用该设置。发现新版本时可选择以下操作。
 
 - **暂不提示** 仅跳过这次提醒，下次启动重新检查。
-- **永不提示** 关闭自动检查。进入 **设置 → 常规** 或 **设置 → 关于** 可重新开启，也可在关闭时选择 **检查更新**。
+- **永不提示** 关闭自动检查。进入 **设置 → 关于** 可重新开启，也可在关闭时选择 **检查更新**。
 - **立即下载安装** 先下载并校验安装包。网络中断或退出后，可在更新弹窗选择 **继续下载**。保存工作后点击 **重启并安装**，Windows 会在原目录更新应用并保留数据。若发布页缺少可验证的安装包，请从 GitHub 手动下载。
 
 ### 每次构建新版本前
 
-1. 必须与上一正式版本逐项比较。先核对 Git 标签和发布包，再运行 `git log <上一正式标签>..HEAD` 和 `git diff <上一正式标签>`，包括尚未提交的改动。本次从已回退的 `v1.0.0.5` 构建，跳过撤回的 `1.0.0.6`。
+1. 必须与上一正式版本逐项比较。先核对 Git 标签和发布包，再运行 `git log <上一正式标签>..HEAD` 和 `git diff <上一正式标签>`，包括尚未提交的改动。本次预览版从 `v1.0.0.5` 正式版构建。
 2. 将用户可见的新增、修复、行为变化和升级注意事项同步到 [更新日志](CHANGELOG.md) 和 [客户端更新说明](apps/web/src/components/updateBox/updateNotes.ts)。确认安装包、应用版本、更新说明和待发布标签一致。保留上一正式版记录。
 3. 在独立目录验证覆盖安装和首次启动，核对弹窗明确显示本次更新、原目录和用户数据保留。核对发布资产的版本、文件名与 SHA-256 后再发布。在测试通过前不得提交或发布本次构建。
 

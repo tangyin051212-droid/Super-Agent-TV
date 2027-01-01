@@ -11,7 +11,7 @@ export default {
   app: {
     name: "Super-Agent-TV",
     identifier: "local.superAgentTv.desktop",
-    version: process.env.appVersion ?? "1.0.0.7",
+    version: process.env.appVersion ?? "1.0.0.6",
     urlSchemes: ["super-agent-tv"],
   },
   build: {

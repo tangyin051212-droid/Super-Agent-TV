@@ -21,21 +21,6 @@
           @change="(value) => updateUiSettings({ startupAnimation: value === true })" />
       </div>
     </section>
-    <section v-if="actualPlatform.isLocalDesktop && !publicWeb && desktopUpdateSnapshot?.channel !== 'dev'" class="settingSection" aria-labelledby="updateTitle">
-      <div class="settingHeader">
-        <div class="settingInfo">
-          <h3 id="updateTitle">版本更新</h3>
-          <p class="description">{{ desktopUpdateSource === "github" ? "启动时自动检查 GitHub 更新" : "启动时自动检查更新" }}</p>
-        </div>
-        <div class="updateControls">
-          <el-switch aria-label="启动时检查更新并提醒" :modelValue="desktopAutoUpdate" :loading="desktopAutoUpdateSaving"
-            @change="value => saveDesktopAutoUpdate(value === true)" />
-          <el-button size="small" :loading="desktopUpdateChecking" @click="openDesktopUpdate">
-            {{ desktopUpdateSnapshot?.updating || hasDesktopUpdate ? "查看更新" : "检查更新" }}
-          </el-button>
-        </div>
-      </div>
-    </section>
     <section class="settingSection" aria-labelledby="agentNotificationsTitle">
       <div class="settingHeader">
         <div class="settingInfo">
@@ -82,10 +67,6 @@ import { generalSettings, uiSettings, updateGeneralSettings, updateUiSettings } 
 import { currentUser, publicWeb } from "@/stores/multiTenant";
 import { getNotificationPermission, requestNotificationPermission } from "@/lib/notification";
 import { actualPlatform } from "@/lib/platform";
-import {
-  desktopAutoUpdate, desktopAutoUpdateSaving, desktopUpdateChecking, desktopUpdateSnapshot,
-  desktopUpdateSource, hasDesktopUpdate, openDesktopUpdate, saveDesktopAutoUpdate,
-} from "@/stores/desktopUpdate";
 import extensionAssociationsDialog from "./extensionAssociationsDialog.vue";
 
 const associationsVisible = ref(false);
@@ -123,12 +104,6 @@ onBeforeUnmount(() => window.removeEventListener("focus", refreshNotificationPer
       gap: 24px;
 
       > .el-switch { flex-shrink: 0; }
-
-      .updateControls {
-        display: flex;
-        align-items: center;
-        gap: 12px;
-      }
 
       .settingInfo {
         min-width: 0;
