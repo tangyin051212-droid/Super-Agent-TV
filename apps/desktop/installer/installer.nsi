@@ -17,6 +17,7 @@ VIAddVersionKey /LANG=2052 "CompanyName" "Super-Agent-TV"
 VIAddVersionKey /LANG=2052 "FileDescription" "Super-Agent-TV 安装程序"
 VIAddVersionKey /LANG=2052 "FileVersion" "${appFileVersion}"
 VIAddVersionKey /LANG=2052 "ProductVersion" "${appVersion}"
+VIAddVersionKey /LANG=2052 "Comments" "Super-Agent-TV StageOnly v1"
 VIAddVersionKey /LANG=2052 "LegalCopyright" "Copyright (c) Super-Agent-TV"
 ; ACT: 编译时签署内嵌卸载器；不运行安装包来提取卸载器，签名失败即停止。
 !ifdef windowsSignCommand
@@ -27,6 +28,7 @@ Var removeUserData
 Var removeUserDataCheckbox
 Var installStep
 Var installDetail
+Var stageOnly
 
 Name "${appName}"
 Caption "${appName}"
@@ -57,8 +59,20 @@ UninstPage custom un.showUninstallOptions un.leaveUninstallOptions
 !include webview2.nsh
 !include nsDialogs.nsh
 !include x64.nsh
+!include FileFunc.nsh
 
 Function .onInit
+  ; 更新助手将新版本先释放到独立目录，不能改写快捷方式、注册表和当前安装记录。
+  StrCpy $stageOnly 0
+  ${If} ${Silent}
+    ${GetParameters} $0
+    ClearErrors
+    ${GetOptions} "$0" "/STAGEONLY" $1
+    ${IfNot} ${Errors}
+      StrCpy $stageOnly 1
+    ${EndIf}
+    ClearErrors
+  ${EndIf}
 !if "${appArch}" == "arm64"
   ${IfNot} ${IsNativeARM64}
     MessageBox MB_OK|MB_ICONSTOP "此安装包适用于 Windows ARM64，请下载与你的电脑架构对应的版本。" /SD IDOK
@@ -201,7 +215,9 @@ installApp:
     Goto installFailed
   ${EndIf}
   IfFileExists "$PLUGINSDIR\runtimeBin\bun.exe" 0 installFailed
-  Call ensureWebView2
+  ${If} $stageOnly == 0
+    Call ensureWebView2
+  ${EndIf}
   !insertmacro ensureAppStopped "安装"
   ClearErrors
   StrCpy $installStep "释放应用解压助手"
@@ -254,6 +270,9 @@ installApp:
   StrCpy $installStep "检查应用启动文件"
   IfFileExists "$INSTDIR\app\bin\launcher.exe" 0 installFailed
   IfFileExists "$INSTDIR\app\Resources\app\startupLauncher.exe" 0 installFailed
+  ${If} $stageOnly == 1
+    Goto installDone
+  ${EndIf}
   StrCpy $installStep "设置应用启动目录"
   SetOutPath "$INSTDIR\app\bin"
   IfErrors installFailed

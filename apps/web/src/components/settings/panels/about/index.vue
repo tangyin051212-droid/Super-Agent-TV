@@ -19,7 +19,7 @@
             <span>版本更新</span>
           </div>
           <div v-if="actualPlatform.isLocalDesktop && snapshot?.channel !== 'dev'" class="cardDescription updateReminder">
-            <span>启动时检查更新并提醒</span>
+            <span>{{ updateSource === "github" ? "启动时自动检查 GitHub 更新" : "启动时自动检查更新" }}</span>
             <el-switch size="small" aria-label="启动时检查更新并提醒" :modelValue="desktopAutoUpdate" :loading="desktopAutoUpdateSaving"
               @change="value => saveDesktopAutoUpdate(value === true)" />
           </div>
@@ -37,8 +37,8 @@
               <el-option label="自定义源" value="custom" />
             </el-select>
             <el-badge isDot :hidden="!hasDesktopUpdate">
-              <el-button size="small" type="primary" :loading="checking || (action === 'read' && !snapshot?.updating)" :disabled="sourceSaving" @click="openUpdate">
-                {{ snapshot?.installFailure ? "查看更新失败原因" : snapshot?.updateReady ? "更新已就绪" : snapshot?.updating || action === "download" ? "查看更新进度" : "检查更新" }}
+              <el-button size="small" type="primary" :loading="checking || (action === 'read' && !snapshot?.updating)" :disabled="sourceSaving" @click="openDesktopUpdate">
+                {{ snapshot?.installFailure ? "重新检查更新" : snapshot?.updateReady ? "更新已就绪" : snapshot?.updating || action === "download" ? "查看更新进度" : snapshot?.resumable ? "继续下载" : "检查更新" }}
               </el-button>
             </el-badge>
           </template>
@@ -150,7 +150,7 @@ import {
   desktopUpdateChecking as checking,
   desktopUpdateChecked,
   desktopUpdateStarting,
-  desktopUpdateDialogMode,
+  openDesktopUpdate,
   desktopReleasePageUrl as releasePageUrl,
   desktopAutoUpdate,
   desktopAutoUpdateSaving,
@@ -201,17 +201,6 @@ onMounted(async () => {
   }
 });
 onBeforeUnmount(() => controller.abort());
-
-function openUpdate() {
-  if (sourceSaving.value || !actualPlatform.isLocalDesktop) return;
-  desktopUpdateDialogMode.value = "manual";
-  if (working.value || snapshot.value?.updateReady || snapshot.value?.installFailure) return;
-  if (snapshot.value?.channel === "dev") {
-    updateError.value = translate("开发版本不提供更新检查，请使用正式桌面客户端。");
-    return;
-  }
-  void runDesktopUpdate("check").catch(() => { /* 错误与交接状态由全局 Store 保留。 */ });
-}
 
 async function saveUpdateSource(source: string) {
   if (actualPlatform.isRemoteConnection) return;

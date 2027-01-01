@@ -60,7 +60,8 @@ function getInstallFailure(local: Awaited<ReturnType<DesktopRuntime["updater"]["
   let installedNewerVersion = false;
   try { installedNewerVersion = compareVersions(local.version, attempt.targetVersion) > 0; }
   catch { /* 本地版本异常也属于核验失败，保留合法的更新目标。 */ }
-  if (local.channel === attempt.channel && (local.version === attempt.targetVersion && local.hash === attempt.targetHash
+  // 仅发布 Setup 的版本无 SDK 构建号。助手在交接前核对 EXE 摘要，启动时再按实际构建号确认。
+  if (local.channel === attempt.channel && (local.version === attempt.targetVersion && (local.hash === attempt.targetHash || attempt.installer === true)
     || installedNewerVersion)) {
     try { conf.delete("desktopUpdateAttempt"); }
     catch (error) { console.error("清理已完成更新核验记录失败：", error); }
@@ -87,6 +88,8 @@ interface GithubReleaseCheck {
   version: string;
   updateAvailable: boolean;
   releaseUrl: string;
+  notes?: string;
+  installer?: { baseUrl: string; asset: { file: string; size: number; sha256: string } };
 }
 
 interface DesktopState {
@@ -98,6 +101,7 @@ interface DesktopState {
   updateError: string | Error;
   updateProgress?: updateSnapshot["updateProgress"];
   githubReleaseCheck?: GithubReleaseCheck;
+  releaseNotes?: string;
   checkedBaseUrl?: string;
   lastBaseUrl?: string;
 }
@@ -130,14 +134,25 @@ async function checkGithubLatestRelease(localVersion: string): Promise<GithubRel
       return { version: localVersion, updateAvailable: false, releaseUrl: githubReleasesUrl };
     }
     if (response.ok) {
-      const data = await response.json() as { tag_name?: unknown; html_url?: unknown };
+      const data = await response.json() as { tag_name?: unknown; html_url?: unknown; body?: unknown;
+        assets?: Array<{ name?: unknown; size?: unknown; digest?: unknown }> };
       const releaseUrl = typeof data.html_url === "string" && data.html_url.startsWith("https://github.com/") ? data.html_url : githubReleasesUrl;
       const remoteVersion = typeof data.tag_name === "string" ? parseReleaseSemver(data.tag_name) : null;
       if (!remoteVersion) return { version: localVersion, updateAvailable: false, releaseUrl };
+      const name = `Super-Agent-TV-${remoteVersion}${process.arch === "arm64" ? "-win-arm64" : ""}-Setup.exe`;
+      const asset = Array.isArray(data.assets) ? data.assets.find(item => item?.name === name) : undefined;
+      // 只接受本仓库、当前架构及确切版本的已校验安装包。正文或重定向提供的任意地址不能用来执行安装。
+      const installer = (data.tag_name === `v${remoteVersion}` || data.tag_name === remoteVersion)
+        && typeof asset?.size === "number" && Number.isSafeInteger(asset.size) && asset.size > 0 && asset.size <= 512 * 1024 * 1024
+        && typeof asset.digest === "string" && /^sha256:[a-f0-9]{64}$/.test(asset.digest)
+        ? { baseUrl: `https://github.com/${githubRepo}/releases/download/${data.tag_name}`,
+          asset: { file: name, size: asset.size, sha256: asset.digest.slice(7) } } : undefined;
       return {
         version: remoteVersion,
         updateAvailable: compareVersions(remoteVersion, localVersion) > 0,
         releaseUrl,
+        notes: typeof data.body === "string" ? data.body.slice(0, 20000) : undefined,
+        installer,
       };
     }
     apiError = new Error(`GitHub API HTTP ${response.status}`);
@@ -237,6 +252,7 @@ export async function getDesktopUpdate(req: Request): Promise<updateSnapshot> {
   const updateBaseUrl = getUpdateBaseUrl();
   const validUpdate = state.checkedBaseUrl === updateBaseUrl;
   const githubCheck = validUpdate ? state.githubReleaseCheck : undefined;
+  const resumable = validUpdate && !githubCheck && !state.downloadingUpdate && !state.applyingUpdate && !!update?.resumable;
   const applyError = state.applyingUpdate && state.updateHandoffComplete ? update?.error : undefined;
   const installFailure = getInstallFailure(local, applyError);
   if (applyError) state.applyingUpdate = false;
@@ -245,7 +261,7 @@ export async function getDesktopUpdate(req: Request): Promise<updateSnapshot> {
     || (state.lastBaseUrl === updateBaseUrl ? state.updateError || (validUpdate && !githubCheck ? update?.error || "" : "") : "")
     || update?.installError || "";
   return {
-    version, channel, hash,
+    version, channel, hash, installedAt: local.installedAt,
     latestVersion: githubCheck ? githubCheck.version : validUpdate ? update?.version || "" : "",
     latestHash: githubCheck ? "" : validUpdate ? update?.hash || "" : "",
     error: translateError(error),
@@ -255,8 +271,10 @@ export async function getDesktopUpdate(req: Request): Promise<updateSnapshot> {
     updating: state.downloadingUpdate || state.applyingUpdate,
     canUpdate: !githubCheck && typeof updater.downloadUpdate === "function" && typeof updater.applyUpdate === "function",
     releaseUrl: githubCheck?.releaseUrl || githubReleasesUrl,
+    releaseNotes: validUpdate ? state.releaseNotes : undefined,
+    resumable,
     usesSystemInstaller: updater.usesSystemInstaller,
-    updateProgress: state.downloadingUpdate && validUpdate && !githubCheck ? update?.updateProgress ?? state.updateProgress : undefined,
+    updateProgress: (state.downloadingUpdate || resumable) && validUpdate && !githubCheck ? update?.updateProgress ?? state.updateProgress : undefined,
   };
 }
 
@@ -268,11 +286,15 @@ export async function checkDesktopUpdate(req: Request): Promise<void> {
   state.checkingUpdate = true;
   state.updateError = "";
   state.githubReleaseCheck = undefined;
+  state.releaseNotes = undefined;
   const updateBaseUrl = getUpdateBaseUrl();
   state.checkedBaseUrl = undefined;
   state.lastBaseUrl = updateBaseUrl;
   try {
     const local = await updater.getLocalInfo();
+    // 启动时已展示安装失败详情，用户主动重新检查后才结束旧事务。不能清除尚在交接中的记录。
+    const failure = getInstallFailure(local);
+    if (failure && conf.get("desktopUpdateAttempt")?.attemptId === failure.attemptId) conf.delete("desktopUpdateAttempt");
     const manifestError = (await withUpdateSource(updater, updateBaseUrl, () => updater.checkForUpdate())).error || "";
     if (!manifestError) {
       await assertUpdateVersion(updater, state);
@@ -281,7 +303,11 @@ export async function checkDesktopUpdate(req: Request): Promise<void> {
     }
     if (updateBaseUrl === updateBaseUrls.github && local.channel !== "dev") {
       // GitHub Release 仅发布安装包而无增量清单时，直接通过 GitHub Releases 检测新版本。
-      state.githubReleaseCheck = await checkGithubLatestRelease(local.version);
+      const release = await checkGithubLatestRelease(local.version);
+      if (release.updateAvailable && release.installer && local.channel === "stable" && updater.useWindowsInstaller) {
+        await updater.useWindowsInstaller(release.version, release.installer.baseUrl, release.installer.asset);
+      } else state.githubReleaseCheck = release;
+      state.releaseNotes = release.notes;
       state.checkedBaseUrl = updateBaseUrl;
       state.updateError = "";
       return;
@@ -366,7 +392,8 @@ export async function applyDesktopUpdate(req: Request): Promise<void> {
       return;
     }
     const local = await updater.getLocalInfo();
-    attempt = { attemptId: crypto.randomUUID(), runtimeId: updateRuntimeId, channel: local.channel, targetVersion: target.version, targetHash: target.hash };
+    attempt = { attemptId: crypto.randomUUID(), runtimeId: updateRuntimeId, channel: local.channel, targetVersion: target.version, targetHash: target.hash,
+      installer: target.installer };
     // ACT: SDK 可能直接退出进程，必须在交接前写入 app 外的数据目录。
     conf.set("desktopUpdateAttempt", attempt);
     await withUpdateSource(updater, updateBaseUrl, () => updater.applyUpdate!());

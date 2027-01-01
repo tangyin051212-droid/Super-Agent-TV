@@ -116,7 +116,7 @@ async function start() {
     const previousRunning = readRunningMarker(dataDirectory);
     if (previousCrash) {
       console.warn(`检测到上次异常终止（${previousCrash.at}）：${previousCrash.reason}`);
-    } else if (previousRunning && previousRunning.pid !== process.pid) {
+    } else if (previousRunning && previousRunning.pid !== process.pid && !process.env.SUPER_AGENT_TV_UPDATE_TRANSACTION) {
       console.warn(`检测到上次未正常退出（PID=${previousRunning.pid}, 启动于 ${previousRunning.startedAt}）`);
     }
     markRunning(dataDirectory, appVersion.version);

@@ -115,8 +115,13 @@ internal static class updateHelper
             hash = matching(plan, "hash", "^[a-zA-Z0-9]{1,128}$");
             if (Regex.IsMatch(hash, "^(CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9])$", RegexOptions.IgnoreCase))
                 throw new InvalidOperationException("更新 hash 不能是 Windows 设备名称。");
-            string expectedDigest = matching(plan, "archiveSha256", "^[a-fA-F0-9]{64}$");
+            bool installer = plan.ContainsKey("installerSha256");
+            string expectedDigest = matching(plan, installer ? "installerSha256" : "archiveSha256", "^[a-fA-F0-9]{64}$");
             var oldInfo = verifyApp(Path.Combine(candidate, "app"), identifier, channel, null, null);
+            var current = new Version(text(oldInfo, "version"));
+            var target = new Version(version);
+            if (target < current || (installer && (channel != "stable" || hash != expectedDigest || target == current)))
+                throw new InvalidOperationException("安装包与当前更新目标不一致。");
             string mutexName;
             using (var sha = SHA256.Create()) mutexName = BitConverter.ToString(sha.ComputeHash(utf8.GetBytes(candidate.ToUpperInvariant()))).Replace("-", "");
             mutex = new Mutex(false, "Local\\SuperAgentTvUpdate-" + mutexName);
@@ -124,7 +129,7 @@ internal static class updateHelper
             catch (AbandonedMutexException) { locked = true; }
             if (!locked) throw new InvalidOperationException("当前安装正在执行另一个更新。");
             root = candidate;
-            string archive = Path.Combine(cache, hash + ".tar");
+            string archive = Path.Combine(cache, installer ? "setup-" + expectedDigest + ".exe" : hash + ".tar");
             ensurePlainPath(archive);
             string stage = Path.Combine(cache, "stage-" + transaction);
             string backup = Path.Combine(cache, "appPrevious-" + transaction);
@@ -145,14 +150,25 @@ internal static class updateHelper
                 using (var sha = SHA256.Create())
                     if (!String.Equals(BitConverter.ToString(sha.ComputeHash(archiveStream)).Replace("-", ""), expectedDigest, StringComparison.OrdinalIgnoreCase))
                         throw new InvalidOperationException("更新包 SHA-256 校验失败。");
-                archiveStream.Position = 0;
-                string archiveRoot = validateTar(archiveStream);
-                string tar = systemTar();
-                if (!CreateDirectoryW(stage, IntPtr.Zero)) throw new Win32Exception(Marshal.GetLastWin32Error(), "无法创建独立的更新暂存目录。");
-                ensurePlainPath(stage);
-                extract(tar, archive, stage, archiveRoot);
-                ensurePlainTree(stage);
-                verifyApp(stage, identifier, channel, version, hash);
+                if (installer)
+                {
+                    var product = FileVersionInfo.GetVersionInfo(archive);
+                    if (product.ProductName != "Super-Agent-TV" || product.ProductVersion != version)
+                        throw new InvalidOperationException("安装程序名称或版本与更新计划不一致。");
+                    if (product.Comments != "Super-Agent-TV StageOnly v1")
+                        throw new InvalidOperationException("此安装包不支持暂存更新，请使用完整安装包手动更新。");
+                }
+                else
+                {
+                    archiveStream.Position = 0;
+                    string archiveRoot = validateTar(archiveStream);
+                    string tar = systemTar();
+                    if (!CreateDirectoryW(stage, IntPtr.Zero)) throw new Win32Exception(Marshal.GetLastWin32Error(), "无法创建独立的更新暂存目录。");
+                    ensurePlainPath(stage);
+                    extract(tar, archive, stage, archiveRoot);
+                    ensurePlainTree(stage);
+                    verifyApp(stage, identifier, channel, version, hash);
+                }
                 if (!File.Exists(planPath)) throw new InvalidOperationException("更新已取消。");
                 long quitDeadline = (long)(DateTime.UtcNow - new DateTime(1970, 1, 1, 0, 0, 0, DateTimeKind.Utc)).TotalMilliseconds + 60000;
                 writeFile(Path.Combine(cache, "update-" + transaction + ".ready"), serializer.Serialize(new { transactionId = transaction, helperPid = Process.GetCurrentProcess().Id, quitDeadline = quitDeadline }));
@@ -166,9 +182,15 @@ internal static class updateHelper
                 ensurePlainPath(root);
                 ensurePlainPath(Path.Combine(root, "app"));
                 ensurePlainPath(cache);
-                apply(root, stage, backup, oldInfo, identifier, channel, version, transaction, hash);
+                apply(root, stage, backup, oldInfo, identifier, channel, version, transaction, ref hash, installer ? archive : null);
             }
             writeResult(root, transaction, true, null, version, hash);
+            if (installer)
+            {
+                try { File.Delete(archive); }
+                catch (IOException) { }
+                catch (UnauthorizedAccessException) { }
+            }
             return 0;
         }
         catch (Exception error)
@@ -363,13 +385,44 @@ internal static class updateHelper
         }
     }
 
-    private static void apply(string root, string stage, string backup, Dictionary<string, object> oldInfo, string identifier, string channel, string version, string transaction, string hash)
+    private static void installSetup(string installer, string root)
+    {
+        // NSIS 要求 /D 为最后一个参数，即使安装路径含空格也不加引号。不经过 shell。
+        using (var process = Process.Start(new ProcessStartInfo(installer, "/S /STAGEONLY /D=" + root)
+        {
+            UseShellExecute = false,
+            WorkingDirectory = root,
+            CreateNoWindow = true
+        }))
+        {
+            if (process == null) throw new InvalidOperationException("无法启动更新安装包。");
+            if (!process.WaitForExit(600000))
+            {
+                stopApp(process);
+                throw new InvalidOperationException("更新安装超时。");
+            }
+            if (process.ExitCode != 0) throw new InvalidOperationException("安装程序返回错误码 " + process.ExitCode + "。");
+        }
+    }
+
+    private static void apply(string root, string stage, string backup, Dictionary<string, object> oldInfo, string identifier, string channel, string version, string transaction, ref string hash, string installer)
     {
         string app = Path.Combine(root, "app");
         bool originalMoved = false, moved = false;
         Process launched = null;
         try
         {
+            if (installer != null)
+            {
+                // 下载运行时和解压都在同卷的暂存目录完成，中断时原有程序仍可启动。
+                if (!CreateDirectoryW(stage, IntPtr.Zero)) throw new Win32Exception(Marshal.GetLastWin32Error(), "无法创建安装暂存目录。");
+                ensurePlainPath(stage);
+                installSetup(installer, stage);
+                ensurePlainTree(stage);
+                stage = Path.Combine(stage, "app");
+                var installed = verifyApp(stage, identifier, channel, version, null);
+                hash = matching(installed, "hash", "^[a-zA-Z0-9]{1,64}$");
+            }
             moveDirectory(app, backup);
             originalMoved = true;
             moveDirectory(stage, app);

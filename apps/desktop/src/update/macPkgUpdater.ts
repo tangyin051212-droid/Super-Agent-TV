@@ -4,7 +4,7 @@ import { t } from "@super-agent-tv/server/i18n";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { openMacInstaller, verifyMacInstaller } from "./macInstaller";
-import { downloadPackage, matches, packageAssetName, readInstalledVersion, readPackageManifest, validAsset, type packageAsset, type versionInfo } from "./packageDownload";
+import { downloadPackage, matches, partialProgress, readInstalledVersion, readPackageManifest, validAsset, type packageAsset, type versionInfo } from "./packageDownload";
 
 type pkgTarget = { version: string; hash: string; pkg: packageAsset; path: string; baseUrl: string };
 
@@ -88,8 +88,7 @@ export default function createMacPkgUpdater(resourcesDirectory: string) {
       } else {
         staging = await mkdtemp(join(cache, "download"));
         const path = join(staging, target.pkg.file);
-        const alias = `stable-macos-${process.arch}-${target.hash}.pkg`;
-        await downloadPackage(target.baseUrl, target.pkg, packageAssetName(target.baseUrl, alias, target.pkg.file), path, progress => { updateProgress = progress; });
+        await downloadPackage(cache, target.baseUrl, target.pkg, path, progress => { updateProgress = progress; });
         await verifyMacInstaller(path, resourcesDirectory, target);
         await rename(path, target.path);
       }
@@ -122,5 +121,10 @@ export default function createMacPkgUpdater(resourcesDirectory: string) {
     } finally { busy = false; }
   }
 
-  return { getLocalInfo, checkForUpdate, updateInfo: () => ({ ...state, updateProgress }), downloadUpdate, applyUpdate };
+  function updateInfo() {
+    const partial = !busy && target && !state.updateReady && hasPrivateCache() ? partialProgress(cache, target.baseUrl, target.pkg) : undefined;
+    return { ...state, resumable: !!partial, updateProgress: updateProgress ?? partial };
+  }
+
+  return { getLocalInfo, checkForUpdate, updateInfo, downloadUpdate, applyUpdate };
 }

@@ -2,13 +2,12 @@ import { t, translateMessage } from "@super-agent-tv/server/i18n";
 import type { updateSnapshot } from "@super-agent-tv/server/desktop";
 import { execFile } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
-import { copyFileSync, createWriteStream, existsSync, lstatSync, mkdirSync, readFileSync, realpathSync, renameSync, rmSync, writeAtomicSync } from "@super-agent-tv/file";
+import { copyFileSync, existsSync, lstatSync, mkdirSync, readFileSync, realpathSync, renameSync, rmSync, writeAtomicSync } from "@super-agent-tv/file";
 import { file } from "@super-agent-tv/file/bun";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
-import { Readable, Transform } from "node:stream";
-import { pipeline } from "node:stream/promises";
 import { promisify } from "node:util";
+import { downloadPackage, matches, partialProgress, readPackageManifest, readUpdateJson, shaPattern, validAsset, type packageAsset } from "./packageDownload";
 
 const execFileAsync = promisify(execFile);
 const hashPattern = /^[a-zA-Z0-9]{1,64}$/;
@@ -23,8 +22,8 @@ function compareVersions(left: string, right: string): number {
   }
   return 0;
 }
-type versionInfo = { identifier: string; name: string; channel: string; version: string; hash: string; baseUrl: string };
-type preparedUpdate = { version: string; hash: string; archiveSha256: string; arch: string };
+type versionInfo = { identifier: string; name: string; channel: string; version: string; hash: string; baseUrl: string; installedAt?: number };
+type preparedUpdate = { version: string; hash: string; archiveSha256: string; arch: string; baseUrl: string };
 type updateLifecycle = { requestQuitApproval(): unknown; cancelQuitApproval(approval: unknown): void; quitAfterApproval(approval: unknown): void };
 
 export function confirmWindowsUpdateStartup(resourcesDirectory: string, failed = false) {
@@ -48,7 +47,7 @@ export default function createWindowsUpdater(resourcesDirectory: string, lifecyc
   const resultPath = join(extractionDirectory, "updateResult.json");
   const updateHelperPath = join(resourcesDirectory, "app/updateHelper.exe");
   let localInfo: versionInfo;
-  let manifest: { version: string; hash: string; artifact: { file: string } } | undefined;
+  let manifest: { version: string; hash: string; baseUrl: string; artifact: packageAsset | { file: string; build: string } } | undefined;
   let busy = false;
   let applyingTransaction = "";
   let pendingQuitApproval: unknown;
@@ -97,7 +96,8 @@ export default function createWindowsUpdater(resourcesDirectory: string, lifecyc
     if (!regularFile(preparedPath)) return;
     try {
       const record = JSON.parse(readFileSync(preparedPath, "utf8"));
-      if (record.arch === process.arch && typeof record.version === "string" && typeof record.hash === "string" && typeof record.archiveSha256 === "string"
+      if (record.arch === process.arch && record.baseUrl === localInfo.baseUrl
+        && typeof record.version === "string" && typeof record.hash === "string" && typeof record.archiveSha256 === "string"
         && versionPattern.test(record.version) && hashPattern.test(record.hash) && /^[a-f0-9]{64}$/.test(record.archiveSha256)
         && regularFile(join(extractionDirectory, `${record.hash}.tar`))) return record;
     } catch { /* ACT: 缓存损坏可重新下载，不影响用户数据。 */ }
@@ -111,7 +111,8 @@ export default function createWindowsUpdater(resourcesDirectory: string, lifecyc
         || typeof info.baseUrl !== "string" || typeof info.name !== "string" || !/^[a-zA-Z0-9_-]+$/.test(info.name)) {
         throw new Error(t`桌面安装标识无效，请重新安装`);
       }
-      localInfo = info;
+      const record = lstatSync(join(installDirectory, ".electrobun-uninstall.json"), { throwIfNoEntry: false });
+      localInfo = { ...info, installedAt: record?.isFile() ? Math.trunc(record.mtimeMs) : undefined };
     }
     if (existsSync(extractionDirectory)) {
       ensureDirectory();
@@ -153,38 +154,37 @@ export default function createWindowsUpdater(resourcesDirectory: string, lifecyc
     return localInfo;
   }
 
-  function artifactUrl(fileName: string) {
-    const baseUrl = new URL(localInfo.baseUrl.endsWith("/") ? localInfo.baseUrl : `${localInfo.baseUrl}/`);
-    if (!["http:", "https:"].includes(baseUrl.protocol)) throw new Error(t`更新地址无效`);
-    const url = new URL(fileName, baseUrl);
-    url.searchParams.set("transaction", randomUUID());
-    return url;
+  function installerPath(digest: string) {
+    return join(extractionDirectory, `setup-${digest}.exe`);
+  }
+
+  async function useWindowsInstaller(version: string, baseUrl: string, asset: packageAsset) {
+    if (busy) throw new Error(t`正在准备更新，请稍候`);
+    const expectedName = `Super-Agent-TV-${version}${process.arch === "arm64" ? "-win-arm64" : ""}-Setup.exe`;
+    if (localInfo.channel !== "stable" || !versionPattern.test(version) || compareVersions(version, localInfo.version) <= 0
+      || !validAsset(asset, expectedName)) throw new Error(t`更新清单不匹配当前应用`);
+    busy = true;
+    try {
+      const ready = await matches(installerPath(asset.sha256), asset.sha256, asset.size);
+      manifest = { version, hash: asset.sha256, baseUrl, artifact: asset };
+      state = { version, hash: asset.sha256, error: "", updateAvailable: true, updateReady: ready };
+    } finally { busy = false; }
   }
 
   async function checkForUpdate() {
     if (busy) throw new Error(t`正在准备更新，请稍候`);
     busy = true;
     updateProgress = undefined;
-    const controller = new AbortController();
+    manifest = undefined;
     try {
       const info = await getLocalInfo();
+      installError = "";
       state.error = "";
       if (info.channel === "dev") return state;
-      const response = await fetch(artifactUrl(`${info.channel}-win-${process.arch}-update.json`), { signal: AbortSignal.any([controller.signal, AbortSignal.timeout(30000)]) });
-      if (!response.ok) throw new Error(t`检查更新失败：HTTP ${response.status}`);
-      const chunks: Uint8Array[] = [];
-      let size = 0;
-      if (response.body) for await (const chunk of response.body) {
-        size += chunk.byteLength;
-        if (size > 65536) throw new Error(t`更新清单过大`);
-        chunks.push(chunk);
-      }
-      const next = JSON.parse(new TextDecoder().decode(Buffer.concat(chunks, size)));
-      if (!next || next.schemaVersion !== 1 || next.identifier !== info.identifier || next.channel !== info.channel || next.platform !== "win" || next.arch !== process.arch
-        || typeof next.version !== "string" || !versionPattern.test(next.version) || typeof next.hash !== "string" || !hashPattern.test(next.hash) || typeof next.artifact?.file !== "string"
+      const next = await readPackageManifest(info, "win");
+      if (typeof next.artifact?.file !== "string"
         || !next.artifact.file.startsWith(`${info.channel}-win-${process.arch}-`) || !/^[a-zA-Z0-9][a-zA-Z0-9._-]*\.tar\.zst$/.test(next.artifact.file)) throw new Error(t`更新清单不匹配当前应用`);
-      if (compareVersions(next.version, info.version) < 0) throw new Error(t`更新源版本 ${next.version} 早于当前版本 ${info.version}，已阻止降级`);
-      manifest = next;
+      manifest = { version: next.version, hash: next.hash, baseUrl: info.baseUrl, artifact: { file: next.artifact.file, build: next.hash } };
       const prepared = readPrepared();
       state = { version: next.version, hash: next.hash, error: "", updateAvailable: next.hash !== info.hash,
         updateReady: next.hash !== info.hash && prepared?.hash === next.hash && prepared?.version === next.version };
@@ -194,7 +194,6 @@ export default function createWindowsUpdater(resourcesDirectory: string, lifecyc
       state.updateAvailable = false;
       state.updateReady = false;
     } finally {
-      controller.abort();
       busy = false;
     }
     return state;
@@ -206,26 +205,6 @@ export default function createWindowsUpdater(resourcesDirectory: string, lifecyc
     if (!info || info.identifier !== localInfo.identifier || info.channel !== localInfo.channel || typeof info.hash !== "string" || !hashPattern.test(info.hash)
       || typeof info.version !== "string" || !versionPattern.test(info.version)) throw new Error(t`更新包安装标识不匹配`);
     return info;
-  }
-
-  async function download(fileName: string, path: string) {
-    const signal = AbortSignal.timeout(15 * 60_000);
-    const progress: NonNullable<updateSnapshot["updateProgress"]> = { phase: "downloading", received: 0 };
-    updateProgress = progress;
-    const response = await fetch(artifactUrl(fileName), { signal });
-    if (!response.ok) throw new Error(t`下载更新失败：HTTP ${response.status}`);
-    if (!response.body) throw new Error(t`下载更新失败：响应为空`);
-    const contentLength = response.headers.get("content-length");
-    const contentEncoding = response.headers.get("content-encoding");
-    const total = Number(contentLength);
-    if ((!contentEncoding || contentEncoding === "identity") && contentLength && /^\d+$/.test(contentLength) && Number.isSafeInteger(total) && total > 0) progress.total = total;
-    await pipeline(Readable.from(response.body), new Transform({
-      transform(chunk: Buffer, encoding, callback) {
-        progress.received += chunk.byteLength;
-        callback(null, chunk);
-      },
-    }), createWriteStream(path, { flags: "wx", signal }), { signal });
-    progress.phase = "preparing";
   }
 
   async function downloadUpdate() {
@@ -245,6 +224,17 @@ export default function createWindowsUpdater(resourcesDirectory: string, lifecyc
     try {
       ensureDirectory();
       const target = manifest;
+      const progress = (value: NonNullable<typeof updateProgress>) => { updateProgress = value; };
+      if ("sha256" in target.artifact) {
+        const path = installerPath(target.hash);
+        if (existsSync(path) && !regularFile(path)) throw new Error(t`更新包路径不能是链接或目录`);
+        await downloadPackage(extractionDirectory, target.baseUrl, target.artifact, path, progress);
+        state.updateReady = true;
+        return;
+      }
+      const checksum = await readUpdateJson(target.baseUrl, `${localInfo.channel}-win-${process.arch}-checksum.json`);
+      if (checksum?.hash !== target.hash || typeof checksum.tarSha256 !== "string" || !shaPattern.test(checksum.tarSha256)
+        || !Number.isSafeInteger(checksum.tarSize) || checksum.tarSize <= 0) throw new Error(t`更新清单不匹配当前应用`);
       let archivePath = join(extractionDirectory, `${localInfo.hash}.tar`);
       let currentHash = localInfo.hash;
       let usedPatch = false;
@@ -254,7 +244,8 @@ export default function createWindowsUpdater(resourcesDirectory: string, lifecyc
         // ACT: 最多追溯 8 跳；更老的安装直接使用全量包，避免无限补丁链。
         for (let count = 0; currentHash !== target.hash && count < 8; count++) {
           const patchPath = temporaryFile(".patch");
-          await download(`${localInfo.channel}-win-${process.arch}-${currentHash}.patch`, patchPath);
+          const patch = { file: `${localInfo.channel}-win-${process.arch}-${currentHash}.patch`, build: target.hash };
+          await downloadPackage(extractionDirectory, target.baseUrl, patch, patchPath, progress);
           const outputPath = temporaryFile(".tar");
           await execFileAsync(join(installDirectory, "app/bin/bspatch.exe"), [archivePath, outputPath, patchPath], { windowsHide: true, timeout: 10 * 60_000 });
           const info = await readArchiveInfo(outputPath);
@@ -267,15 +258,16 @@ export default function createWindowsUpdater(resourcesDirectory: string, lifecyc
       } catch (error) { console.warn("增量更新不可用，改用完整更新包：", error instanceof Error ? error.message : error); }
       if (!usedPatch) {
         const compressedPath = temporaryFile(".tar.zst");
-        await download(target.artifact.file, compressedPath);
+        await downloadPackage(extractionDirectory, target.baseUrl, target.artifact, compressedPath, progress);
         archivePath = temporaryFile(".tar");
         await execFileAsync(join(installDirectory, "app/bin/zig-zstd.exe"), ["decompress", "-i", compressedPath, "-o", archivePath, "--no-timing"], { windowsHide: true, timeout: 10 * 60_000 });
       }
-      const archiveInfo = await readArchiveInfo(archivePath);
-      if (archiveInfo.hash !== target.hash || archiveInfo.version !== target.version) throw new Error(t`更新包版本与清单不一致`);
       const digest = createHash("sha256");
       for await (const chunk of file(archivePath).stream()) digest.update(chunk);
-      const prepared: preparedUpdate = { hash: target.hash, version: target.version, archiveSha256: digest.digest("hex"), arch: process.arch };
+      const prepared: preparedUpdate = { hash: target.hash, version: target.version, archiveSha256: digest.digest("hex"), arch: process.arch, baseUrl: target.baseUrl };
+      if (prepared.archiveSha256 !== checksum.tarSha256 || lstatSync(archivePath).size !== checksum.tarSize) throw new Error(t`更新包校验失败`);
+      const archiveInfo = await readArchiveInfo(archivePath);
+      if (archiveInfo.hash !== target.hash || archiveInfo.version !== target.version) throw new Error(t`更新包版本与清单不一致`);
       const targetPath = join(extractionDirectory, `${target.hash}.tar`);
       if (existsSync(targetPath) && !regularFile(targetPath)) throw new Error(t`更新包路径不能是链接或目录`);
       renameSync(archivePath, targetPath);
@@ -298,8 +290,9 @@ export default function createWindowsUpdater(resourcesDirectory: string, lifecyc
     await getLocalInfo();
     if (busy) throw new Error(t`已有更新任务正在执行`);
     ensureDirectory();
-    const prepared = readPrepared();
-    if (!prepared || prepared.hash === localInfo.hash || compareVersions(prepared.version, localInfo.version) < 0
+    const installer = manifest && "sha256" in manifest.artifact ? manifest : undefined;
+    const prepared = installer ? { version: installer.version, hash: installer.hash, archiveSha256: installer.hash } : readPrepared();
+    if (!state.updateReady || !prepared || prepared.hash === localInfo.hash || compareVersions(prepared.version, localInfo.version) < 0
       || (manifest && (prepared.hash !== manifest.hash || prepared.version !== manifest.version))) throw new Error(t`请先下载当前版本的更新包`);
     busy = true;
     state.error = "";
@@ -319,7 +312,7 @@ export default function createWindowsUpdater(resourcesDirectory: string, lifecyc
         .map(Number).find(pid => Number.isSafeInteger(pid) && pid > 0 && pid <= 0x7fffffff) ?? process.pid;
       writeAtomicSync(planPath, JSON.stringify({ schemaVersion: 1, transactionId, installDirectory, parentPid,
         identifier: localInfo.identifier, channel: localInfo.channel, version: prepared.version, hash: prepared.hash,
-        archiveSha256: prepared.archiveSha256 }), { exclusive: true });
+        [installer ? "installerSha256" : "archiveSha256"]: prepared.archiveSha256 }), { exclusive: true });
       const handoffUtc = Date.now();
       const handoffStarted = performance.now();
       try {
@@ -376,7 +369,7 @@ export default function createWindowsUpdater(resourcesDirectory: string, lifecyc
       removeUpdateFile(planPath);
       // ACT: 启动助手失败不使已验证的更新包失效，可直接重试；助手运行后的包校验失败仍重新下载。
       if (approval && helperStarted) {
-        removeUpdateFile(preparedPath);
+        if (!installer) removeUpdateFile(preparedPath);
         state.updateReady = false;
       }
       state.error = error instanceof Error ? error.message : String(error);
@@ -384,5 +377,12 @@ export default function createWindowsUpdater(resourcesDirectory: string, lifecyc
     }
   }
 
-  return { getLocalInfo, updateInfo: () => ({ ...state, installError, updateProgress }), checkForUpdate, downloadUpdate, applyUpdate };
+  function updateInfo() {
+    const partial = !busy && manifest && state.updateAvailable && !state.updateReady
+      ? partialProgress(extractionDirectory, manifest.baseUrl, manifest.artifact) : undefined;
+    return { ...state, installError, installer: !!manifest && "sha256" in manifest.artifact,
+      resumable: !!partial, updateProgress: updateProgress ?? partial };
+  }
+
+  return { getLocalInfo, updateInfo, checkForUpdate, useWindowsInstaller, downloadUpdate, applyUpdate };
 }

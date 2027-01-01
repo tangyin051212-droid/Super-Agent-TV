@@ -22,6 +22,43 @@ export type VersionRelease = {
  */
 export const versionReleases = markMessages<VersionRelease[]>([
   {
+    version: "1.0.0.7",
+    categories: [
+      {
+        title: "网页生图修复",
+        sections: [{
+          notes: [
+            { label: "Gemini", text: "平台提示图片已准备就绪时，继续在原会话取图。账号登录失效时会提示处理，不再一直显示排队。" },
+            { label: "ChatGPT", text: "等待网页编辑器就绪后再上传参考图。只取本次回复的成图，排除附件和重新压缩的参考图。账号加载失败时给出提示。" },
+            { label: "提示词编辑", text: "修复图片节点全选替换提示词后，生成任务仍可能使用旧内容的问题。" },
+            { label: "任务恢复", text: "平台回复文字、取图失败或客户端重启时，不再自动重发这两个平台的生图指令。请先核对原任务再决定是否重新生成。" },
+          ],
+        }],
+      },
+      {
+        title: "桌面更新",
+        sections: [{
+          notes: [
+            { label: "更新提醒", text: "启动时检查 GitHub 新版本。可暂缓到下次启动，或关闭提醒。在设置的「常规」和「关于」页可重新开启或手动检查。" },
+            { label: "Windows 安装", text: "下载中断后可继续。校验完成后可一键重启，在原目录覆盖安装并保留数据。" },
+          ],
+        }],
+      },
+    ],
+  },
+  {
+    version: "1.0.0.5",
+    categories: [{
+      title: "账号与生成进度",
+      sections: [{
+        notes: [
+          { label: "账号管理", text: "统一五个平台的账号管理，修复 ChatGPT 登录成功后窗口没有自动关闭的问题。" },
+          { label: "生图进度", text: "图片节点可展示 ChatGPT 与 Gemini 的平台回复原文。" },
+        ],
+      }],
+    }],
+  },
+  {
     version: "1.0.0.4",
     categories: [
       {
@@ -142,7 +179,7 @@ export function getRecentVersionReleases(currentVersion: string): VersionRelease
   const normalized = currentVersion.trim().replace(/^v/i, "");
   const index = versionReleases.findIndex(item => item.version === normalized);
   if (index >= 0) return versionReleases.slice(index, index + 2);
-  return versionReleases.slice(0, 2);
+  return [];
 }
 
 /** 兼容旧引用：默认导出最新两个版本的合并分类。 */

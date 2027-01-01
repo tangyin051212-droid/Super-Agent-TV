@@ -27,6 +27,7 @@ watch(desktopUpdateKey, () => {
   desktopUpdateDialogMode.value = null;
   if (desktopUpdateSnapshot.value) desktopUpdateSnapshot.value = {
     ...desktopUpdateSnapshot.value, latestVersion: "", latestHash: "", error: "", updateAvailable: false, updateReady: false, updateProgress: undefined,
+    releaseNotes: undefined, resumable: false, releaseUrl: undefined,
   };
   desktopUpdateChecked.value = false;
   desktopUpdateError.value = "";
@@ -42,6 +43,7 @@ function getUpdateError(error: unknown) {
 function publishUpdate(snapshot: updateSnapshot, source: string) {
   desktopUpdateSnapshot.value = desktopUpdateKey.value === source ? snapshot : {
     ...snapshot, latestVersion: "", latestHash: "", error: snapshot.installFailure?.message || "", updateAvailable: false, updateReady: false, updateProgress: undefined,
+    releaseNotes: undefined, resumable: false, releaseUrl: undefined,
   };
   desktopUpdateError.value = desktopUpdateSnapshot.value.error;
   return snapshot;
@@ -110,6 +112,18 @@ export async function saveDesktopAutoUpdate(enabled: boolean) {
   }
 }
 
+export function openDesktopUpdate() {
+  if (!actualPlatform.isLocalDesktop || publicWeb.value) return;
+  desktopUpdateDialogMode.value = "manual";
+  const snapshot = desktopUpdateSnapshot.value;
+  if (desktopUpdateAction.value || snapshot?.updateReady || (snapshot?.resumable && !snapshot.installFailure)) return;
+  if (snapshot?.channel === "dev") {
+    desktopUpdateError.value = translate("开发版本不提供更新检查，请使用正式桌面客户端。");
+    return;
+  }
+  void runDesktopUpdate("check").catch(() => { /* 弹窗显示检查错误。 */ });
+}
+
 let startupStarted = false;
 export async function startDesktopUpdate() {
   if (startupStarted || !actualPlatform.isLocalDesktop || publicWeb.value) return;
@@ -158,7 +172,7 @@ export function runDesktopUpdate(nextAction: NonNullable<typeof desktopUpdateAct
     }
     let snapshot: updateSnapshot;
     if ((nextAction === "download" || nextAction === "apply") && desktopUpdateSnapshot.value)
-      desktopUpdateSnapshot.value = { ...desktopUpdateSnapshot.value, updating: true, updateProgress: undefined };
+      desktopUpdateSnapshot.value = { ...desktopUpdateSnapshot.value, updating: true, updateProgress: desktopUpdateSnapshot.value.resumable ? desktopUpdateSnapshot.value.updateProgress : undefined };
     const progressController = nextAction === "download" ? new AbortController() : undefined;
     const progressTask = progressController && observeDownloadProgress(source, AbortSignal.any([controller.signal, progressController.signal]));
     try {

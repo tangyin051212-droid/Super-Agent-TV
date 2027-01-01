@@ -1,4 +1,4 @@
-import { createWriteStream, lstatSync, readFileSync } from "@super-agent-tv/file";
+import { createWriteStream, lstatSync, readFileSync, rename, rm } from "@super-agent-tv/file";
 import { file } from "@super-agent-tv/file/bun";
 import type { updateSnapshot } from "@super-agent-tv/server/desktop";
 import { t } from "@super-agent-tv/server/i18n";
@@ -39,7 +39,7 @@ export async function matches(path: string, sha256: string, size?: number) {
 }
 
 // 系统即将以管理员身份安装此包；包括重定向在内只接受 HTTPS，本机自定义更新源可用 HTTP。
-async function fetchAsset(baseUrl: string, name: string, signal: AbortSignal) {
+async function fetchAsset(baseUrl: string, name: string, signal: AbortSignal, offset = 0) {
   let url = new URL(name, baseUrl.replace(/\/?$/, "/"));
   let requiresHttps = false;
   url.searchParams.set("transaction", randomUUID());
@@ -49,8 +49,9 @@ async function fetchAsset(baseUrl: string, name: string, signal: AbortSignal) {
       (requiresHttps || url.protocol !== "http:" || !["localhost", "127.0.0.1", "[::1]"].includes(url.hostname)))) {
       throw new Error(t`更新地址无效`);
     }
-    const response = await fetch(url, { signal, redirect: "manual" });
-    if (response.ok && response.body) return response.body;
+    const response = await fetch(url, { signal, redirect: "manual",
+      headers: { "Accept-Encoding": "identity", ...(offset ? { Range: `bytes=${offset}-` } : {}) } });
+    if ((response.ok && response.body) || (offset && response.status === 416)) return response;
     await response.body?.cancel();
     const location = response.headers.get("location");
     if (![301, 302, 303, 307, 308].includes(response.status) || !location) throw new Error(t`下载更新失败：HTTP ${response.status}`);
@@ -67,9 +68,9 @@ export function readInstalledVersion(resourcesDirectory: string, channels: strin
   return info;
 }
 
-export async function readPackageManifest(info: versionInfo, platform: "linux" | "macos") {
-  const prefix = `${info.channel}-${platform}-${process.arch}`;
-  const body = await fetchAsset(info.baseUrl, `${prefix}-update.json`, AbortSignal.timeout(30000));
+export async function readUpdateJson(baseUrl: string, name: string) {
+  const { body } = await fetchAsset(baseUrl, name, AbortSignal.timeout(30000));
+  if (!body) throw new Error(t`下载更新失败：响应为空`);
   const chunks: Uint8Array[] = [];
   let length = 0;
   for await (const chunk of body) {
@@ -77,7 +78,11 @@ export async function readPackageManifest(info: versionInfo, platform: "linux" |
     if (length > 65536) throw new Error(t`更新清单过大`);
     chunks.push(chunk);
   }
-  const next = JSON.parse(Buffer.concat(chunks).toString("utf8"));
+  return JSON.parse(Buffer.concat(chunks).toString("utf8"));
+}
+
+export async function readPackageManifest(info: versionInfo, platform: "linux" | "macos" | "win") {
+  const next = await readUpdateJson(info.baseUrl, `${info.channel}-${platform}-${process.arch}-update.json`);
   if (next?.schemaVersion !== 1 || next.identifier !== info.identifier || next.channel !== info.channel
     || next.platform !== platform || next.arch !== process.arch || typeof next.version !== "string" || !versionPattern.test(next.version)
     || typeof next.hash !== "string" || !buildPattern.test(next.hash)) throw new Error(t`更新清单不匹配当前应用`);
@@ -85,22 +90,61 @@ export async function readPackageManifest(info: versionInfo, platform: "linux" |
   return next;
 }
 
-export function packageAssetName(_baseUrl: string, _alias: string, file: string) {
-  return file;
+// 归档和补丁由 Windows 更新器校验最终 TAR；安装包按清单中的 SHA-256 校验。
+type downloadAsset = packageAsset | { file: string; build: string; size?: never; sha256?: never };
+
+function partialPath(cache: string, baseUrl: string, asset: downloadAsset) {
+  const key = createHash("sha256").update(JSON.stringify([baseUrl, asset.file, "build" in asset ? asset.build : asset.sha256])).digest("hex");
+  return join(cache, `download-${key}.part`);
 }
 
-export async function downloadPackage(baseUrl: string, asset: packageAsset, name: string, path: string, setProgress: (progress: downloadProgress) => void) {
+export function partialProgress(cache: string, baseUrl: string, asset: downloadAsset): downloadProgress | undefined {
+  const stat = lstatSync(partialPath(cache, baseUrl, asset), { throwIfNoEntry: false });
+  if (!stat) return;
+  if (!stat.isFile() || stat.nlink !== 1 || stat.isSymbolicLink()) throw new Error(t`更新包路径不能是链接或目录`);
+  if (stat.size > 0 && stat.size <= (asset.size ?? maxSize)) return { phase: "downloading", received: stat.size, total: asset.size };
+}
+
+export async function downloadPackage(cache: string, baseUrl: string, asset: downloadAsset, path: string, setProgress: (progress: downloadProgress) => void) {
   const signal = AbortSignal.timeout(15 * 60_000);
-  const body = await fetchAsset(baseUrl, name, signal);
-  const digest = createHash("sha256");
-  const progress: downloadProgress = { phase: "downloading", received: 0, total: asset.size };
+  const partial = partialPath(cache, baseUrl, asset);
+  const progress: downloadProgress = partialProgress(cache, baseUrl, asset) ?? { phase: "downloading", received: 0, total: asset.size };
   setProgress(progress);
-  await pipeline(Readable.from(body), new Transform({ transform(chunk: Buffer, encoding, callback) {
-    progress.received += chunk.length;
-    if (progress.received > asset.size) return callback(new Error(t`更新包大小与清单不一致`));
-    digest.update(chunk);
-    callback(null, chunk);
-  } }), createWriteStream(path, { flags: "wx", mode: 0o600 }), { signal });
-  if (progress.received !== asset.size || digest.digest("hex") !== asset.sha256) throw new Error(t`更新包校验失败`);
+  if (progress.received !== asset.size) {
+    let response = await fetchAsset(baseUrl, asset.file, signal, progress.received);
+    if (response.status === 416) {
+      await response.body?.cancel();
+      response = await fetchAsset(baseUrl, asset.file, signal);
+    }
+    const range = /^bytes (\d+)-(\d+)\/(\d+)$/.exec(response.headers.get("content-range") ?? "");
+    const length = Number(response.headers.get("content-length"));
+    const encoding = response.headers.get("content-encoding");
+    const append = response.status === 206;
+    const total = append ? Number(range?.[3]) : length || asset.size;
+    const validRange = range && Number(range[1]) === progress.received && Number(range[2]) + 1 === total
+      && (!length || length + progress.received === total);
+    if (!response.body || (encoding && encoding !== "identity") || (append ? !validRange : response.status !== 200)
+      || (asset.size && asset.size !== total) || (total !== undefined && (!Number.isSafeInteger(total) || total <= 0 || total > maxSize))) {
+      await response.body?.cancel();
+      throw new Error(t`更新包大小与清单不一致`);
+    }
+    // Range 被忽略时当前响应是完整文件，不能接在旧数据后面。
+    if (!append || !progress.received) {
+      progress.received = 0;
+      await rm(partial, { force: true });
+    }
+    progress.total = total;
+    await pipeline(Readable.from(response.body), new Transform({ transform(chunk: Buffer, encoding, callback) {
+      progress.received += chunk.length;
+      if (progress.received > (total ?? maxSize)) return callback(new Error(t`更新包大小与清单不一致`));
+      callback(null, chunk);
+    } }), createWriteStream(partial, { flags: progress.received ? "a" : "wx", mode: 0o600 }), { signal });
+    if (total && progress.received !== total) throw new Error(t`更新包大小与清单不一致`);
+  }
   progress.phase = "preparing";
+  if (asset.sha256 && !await matches(partial, asset.sha256, asset.size)) {
+    await rm(partial, { force: true });
+    throw new Error(t`更新包校验失败`);
+  }
+  await rename(partial, path);
 }

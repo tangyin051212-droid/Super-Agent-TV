@@ -31,6 +31,7 @@
     </template>
 
     <article ref="pageBody" class="releasePage" tabindex="0" aria-label="更新内容">
+      <p v-if="!visibleReleases.length">此构建未附带更新说明，请在「设置 → 关于」查看 GitHub 发布页。</p>
       <section v-for="(release, releaseIndex) in visibleReleases" :key="release.version" class="releaseVersionBlock">
         <div class="releaseVersionHeading">
           <span class="releaseVersionTag" dir="ltr">v{{ release.version }}</span>

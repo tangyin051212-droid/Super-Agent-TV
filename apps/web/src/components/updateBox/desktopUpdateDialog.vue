@@ -15,10 +15,10 @@
         </div>
       </div>
       <div
-        v-if="!updateError && !snapshot?.installFailure && (action === 'download' || updateProgress || (snapshot?.updateReady && !updateInProgress))"
+        v-if="!snapshot?.installFailure && (action === 'download' || updateProgress || (snapshot?.updateReady && !updateInProgress))"
         class="updateProgress">
-        <div v-if="updateInProgress" class="progressHeader">
-          <span>{{ updateProgress?.phase === "preparing" ? (snapshot?.usesSystemInstaller ? "正在校验" : "正在解压并校验更新包") : "下载进度" }}</span>
+        <div v-if="updateInProgress || snapshot?.resumable" class="progressHeader">
+          <span>{{ !updateInProgress ? "已保留下载进度" : updateProgress?.phase === "preparing" ? (snapshot?.usesSystemInstaller ? "正在校验" : "正在解压并校验更新包") : "下载进度" }}</span>
           <span v-if="updateProgress && (updateProgress.received > 0 || updateProgress.total)">
             {{ formatBytes(updateProgress.received) }}<template v-if="updateProgress.total"> / {{ formatBytes(updateProgress.total) }}</template>
           </span>
@@ -28,7 +28,7 @@
           :percentage="updatePercentage"
           :status="!updateInProgress && snapshot?.updateReady ? 'success' : undefined" />
       </div>
-      <div v-if="!checking && !updateError && snapshot && hasDesktopUpdate" class="releaseInfo">
+      <div v-if="!checking && snapshot && hasDesktopUpdate" class="releaseInfo">
         <div class="versionComparison">
           <div class="versionItem">
             <span>当前版本</span>
@@ -41,20 +41,23 @@
           </div>
         </div>
         <p v-if="isPatchUpdate" class="patchNotice">这是同版本的小补丁更新，版本号保持不变。</p>
+        <p v-if="snapshot.releaseNotes" class="releaseNotes" tabindex="0">{{ snapshot.releaseNotes }}</p>
         <div v-if="snapshot.channel || snapshot.latestHash" class="releaseMeta">
           <el-tag v-if="snapshot.channel" type="info" size="small" round>{{ snapshot.channel }}</el-tag>
           <code v-if="snapshot.latestHash" :title="snapshot.latestHash">{{ snapshot.latestHash }}</code>
         </div>
       </div>
+      <p v-if="startup" class="reminderTip">选择暂不提示，下次启动时会再次提醒。选择永不提示，将关闭自动检查，可在设置的「关于」页重新开启。</p>
     </div>
     <template #footer>
       <template v-if="startup">
-        <el-button size="small" text :loading="desktopAutoUpdateSaving" @click="saveDesktopAutoUpdate(false)">不再提示</el-button>
-        <el-button size="small" @click="resultVisible = false">稍后更新</el-button>
+        <el-button size="small" text :loading="desktopAutoUpdateSaving" @click="saveDesktopAutoUpdate(false)">永不提示</el-button>
+        <el-button size="small" :disabled="desktopAutoUpdateSaving" @click="resultVisible = false">暂不提示</el-button>
       </template>
       <el-button v-else size="small" @click="resultVisible = false">关闭</el-button>
       <el-button v-if="updateError && !snapshot?.installFailure && !updateInProgress" tag="a" size="small" :href="releasePageUrl" target="_blank" rel="noopener noreferrer">前往 GitHub 发布页</el-button>
-      <el-button v-if="snapshot?.installFailure" tag="a" type="primary" size="small" :href="snapshot.installFailure.downloadUrl" target="_blank" rel="noopener noreferrer">前往下载页</el-button>
+      <el-button v-if="snapshot?.installFailure" tag="a" size="small" :href="snapshot.installFailure.downloadUrl" target="_blank" rel="noopener noreferrer">前往下载页</el-button>
+      <el-button v-if="!updateInProgress && (snapshot?.installFailure || (updateError && !hasDesktopUpdate))" size="small" type="primary" :loading="working" @click="runUpdate('check')">重新检查更新</el-button>
       <el-button v-else-if="snapshot?.updating && !working" size="small" type="primary" @click="runUpdate('read')">重新读取状态</el-button>
       <el-button
         v-else-if="snapshot?.canUpdate && hasDesktopUpdate"
@@ -63,7 +66,7 @@
         :loading="working"
         :disabled="desktopAutoUpdateSaving"
         @click="runUpdate(snapshot.updateReady ? 'apply' : 'download')">
-        {{ startup ? "立即更新" : snapshot.updateReady ? (snapshot.usesSystemInstaller ? "打开系统安装器" : "重启并更新") : "下载更新" }}
+        {{ snapshot.updateReady ? (snapshot.usesSystemInstaller ? "打开系统安装器" : "重启并安装") : snapshot.resumable ? "继续下载" : "立即下载安装" }}
       </el-button>
       <el-button
         v-else-if="!checking && !updateError && hasDesktopUpdate"
@@ -73,7 +76,7 @@
         :href="releasePageUrl"
         target="_blank"
         rel="noopener noreferrer">
-        {{ startup ? "立即更新" : "前往 GitHub 下载" }}
+        前往 GitHub 下载
       </el-button>
     </template>
   </el-dialog>
@@ -119,6 +122,8 @@ const updatePercentage = computed(() => !updateInProgress.value && snapshot.valu
 
 const resultTitle = computed(() => {
   if (snapshot.value?.installFailure) return translate("上次更新未成功");
+  if (snapshot.value?.resumable && !working.value) return translate("可继续下载更新");
+  if (updateError.value && hasDesktopUpdate.value) return translate("更新未完成");
   if (updateError.value) return translate("检查更新未完成");
   if (checking.value) return translate("正在检查更新");
   if (action.value === "read") return translate("正在读取更新状态");
@@ -138,11 +143,12 @@ const resultMessage = computed(() => {
   }
   if (action.value === "apply") return translate("客户端即将关闭，更新完成后会自动重新打开。");
   if (working.value) return translate("正在下载并校验更新包，可以关闭此弹窗继续使用。");
-  if (snapshot.value?.updateReady) return translate("点击“重启并更新”安装新版本，请先完成正在进行的任务。");
+  if (snapshot.value?.updateReady) return translate("请先保存工作。点击“重启并安装”后，将在原安装目录更新并自动重新打开客户端。");
+  if (snapshot.value?.resumable) return translate("已保留上次下载的文件。点击“继续下载”从中断处恢复。");
   if (!snapshot.value?.updateAvailable) return t`当前已是最新版本 v${currentVersion.value}`;
   if (snapshot.value.usesSystemInstaller) return translate("下载完成后，可通过系统安装器更新。");
   return snapshot.value.canUpdate
-    ? translate("有新版本可用，下载完成后可重启更新。")
+    ? translate("下载并校验完成后，可一键重启并安装。")
     : translate("GitHub 仓库已发布新版本，请点击下方按钮前往发布页下载最新安装包。");
 });
 
@@ -150,7 +156,7 @@ function formatBytes(bytes: number) {
   return bytes >= 1024 * 1024 ? `${(bytes / 1024 / 1024).toFixed(1)} MB` : `${(bytes / 1024).toFixed(1)} KB`;
 }
 
-async function runUpdate(nextAction: "read" | "download" | "apply") {
+async function runUpdate(nextAction: "read" | "check" | "download" | "apply") {
   if (working.value || desktopAutoUpdateSaving.value) return;
   desktopUpdateDialogMode.value = "manual";
   try {
@@ -167,6 +173,13 @@ async function runUpdate(nextAction: "read" | "download" | "apply") {
 <style lang="scss" scoped>
 .updateResult {
   padding: 8px 0;
+
+  .reminderTip {
+    margin: 14px 0 0;
+    color: var(--el-text-color-secondary);
+    font-size: 12px;
+    line-height: 1.6;
+  }
 
   .resultHeader {
     display: flex;
@@ -230,6 +243,16 @@ async function runUpdate(nextAction: "read" | "download" | "apply") {
   }
 
   .releaseInfo {
+    .releaseNotes {
+      max-height: min(30vh, 220px);
+      overflow: auto;
+      white-space: pre-wrap;
+      overflow-wrap: anywhere;
+      margin: 12px 0 0;
+      line-height: 1.65;
+      font-size: 13px;
+    }
+
     margin-top: 20px;
     padding: 14px;
     border: 1px solid var(--el-border-color-lighter);

@@ -35,7 +35,8 @@
         </div>
         <template #footer>
           <el-button @click="installFailureVisible = false">稍后</el-button>
-          <el-button tag="a" type="primary" :href="installFailure.downloadUrl" target="_blank" rel="noopener noreferrer">前往下载页</el-button>
+          <el-button tag="a" :href="installFailure.downloadUrl" target="_blank" rel="noopener noreferrer">前往下载页</el-button>
+          <el-button type="primary" @click="installFailureVisible = false; openDesktopUpdate()">重新检查更新</el-button>
         </template>
       </el-dialog>
     </config-provider>
@@ -63,8 +64,7 @@ import { uiSettings } from "@/stores/settings";
 import {
   desktopUpdateSnapshot,
   desktopUpdateDialogMode,
-  desktopUpdateStarting,
-  hasDesktopUpdate,
+  openDesktopUpdate,
   stopDesktopUpdateObservation,
 } from "@/stores/desktopUpdate";
 import { useWorkspaceStore } from "@/stores/workspace";
@@ -99,7 +99,7 @@ const installFailureVisible = ref(false);
 const installFailure = shallowRef<updateSnapshot["installFailure"]>();
 const shownInstallAttempts = new Set<string>();
 
-watch([desktopUpdateSnapshot, desktopUpdateStarting], ([snapshot]) => {
+watch(desktopUpdateSnapshot, snapshot => {
   if (!actualPlatform.isDesktop || !snapshot) return;
   if (snapshot.installFailure) {
     installFailure.value = snapshot.installFailure;
@@ -119,13 +119,11 @@ watch([desktopUpdateSnapshot, desktopUpdateStarting], ([snapshot]) => {
   }
   if (!snapshot.version || !snapshot.hash || snapshot.channel === "dev") return;
   if (installFailure.value) {
-    if (snapshot.error || snapshot.updating || snapshot.version !== installFailure.value.targetVersion || snapshot.hash !== installFailure.value.targetHash) return;
     installFailure.value = undefined;
     installFailureVisible.value = false;
   }
-  // 启动检查只提醒可用更新，不同时弹出当前版本的更新说明。
-  if (desktopUpdateStarting.value || desktopUpdateDialogMode.value || snapshot.updating || snapshot.error || hasDesktopUpdate.value) return;
-  showUpdateBox(snapshot.version, snapshot.hash);
+  // 先展示本地安装说明。联网检查在后台进行，新版本提醒等说明关闭后再展示。
+  if (!snapshot.updating && !desktopUpdateDialogMode.value) showUpdateBox(snapshot.version, snapshot.hash, snapshot.installedAt);
 }, { immediate: true });
 
 function preventPageZoom(event: WheelEvent) {

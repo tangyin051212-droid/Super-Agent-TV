@@ -7,7 +7,7 @@ import { once } from "node:events";
 import { homedir } from "node:os";
 import { isAbsolute, join, resolve } from "node:path";
 import { promisify } from "node:util";
-import { downloadPackage, matches, packageAssetName, readInstalledVersion, readPackageManifest, shaPattern, validAsset, type packageAsset, type versionInfo } from "./packageDownload";
+import { downloadPackage, matches, partialProgress, readInstalledVersion, readPackageManifest, shaPattern, validAsset, type packageAsset, type versionInfo } from "./packageDownload";
 
 const execFileAsync = promisify(execFile);
 type debPatch = packageAsset & { fromHash: string; fromSha256: string };
@@ -20,6 +20,7 @@ export default function createLinuxDebUpdater(resourcesDirectory: string, dataDi
   const bin = resolve(resourcesDirectory, "../bin");
   let local: versionInfo;
   let target: manifestInfo | undefined;
+  let checkedUrl = "";
   let busy = false;
   let state = { version: "", hash: "", updateAvailable: false, updateReady: false, error: "" };
   let updateProgress: updateSnapshot["updateProgress"];
@@ -40,6 +41,7 @@ export default function createLinuxDebUpdater(resourcesDirectory: string, dataDi
         throw new Error(t`更新清单不匹配当前应用`);
       }
       target = next;
+      checkedUrl = info.baseUrl;
       const available = next.hash !== info.hash;
       state = { version: next.version, hash: next.hash, error: "", updateAvailable: available,
         updateReady: available && await matches(join(cache, `${next.hash}.deb`), next.deb.sha256, next.deb.size) };
@@ -50,8 +52,8 @@ export default function createLinuxDebUpdater(resourcesDirectory: string, dataDi
     return state;
   }
 
-  function download(asset: packageAsset, name: string, path: string) {
-    return downloadPackage(local.baseUrl, asset, name, path, progress => { updateProgress = progress; });
+  function download(asset: packageAsset, path: string) {
+    return downloadPackage(cache, local.baseUrl, asset, path, progress => { updateProgress = progress; });
   }
 
   async function findBase(sha256: string) {
@@ -88,7 +90,7 @@ export default function createLinuxDebUpdater(resourcesDirectory: string, dataDi
             const base = await findBase(patch.fromSha256);
             if (base) {
               const patchPath = join(staging, "update.patch");
-              await download(patch, patch.file, patchPath);
+              await download(patch, patchPath);
               await execFileAsync("/usr/bin/prlimit", [`--fsize=${deb.size}`, "--", join(bin, "bspatch"), base, nextPath, patchPath], { timeout: 10 * 60_000 });
               if (!await matches(nextPath, deb.sha256, deb.size)) throw new Error(t`更新包校验失败`);
               patched = true;
@@ -99,7 +101,7 @@ export default function createLinuxDebUpdater(resourcesDirectory: string, dataDi
           }
         }
         if (!patched) {
-          await download(deb, packageAssetName(local.baseUrl, `${prefix}-${target.hash}.deb`, deb.file), nextPath);
+          await download(deb, nextPath);
         }
         await rename(nextPath, finalPath);
         console.log(`DEB 更新包已准备：${local.version} → ${target.version}，${patched ? "Patch" : "全量"}`);
@@ -152,5 +154,10 @@ export default function createLinuxDebUpdater(resourcesDirectory: string, dataDi
     }
   }
 
-  return { getLocalInfo, checkForUpdate, updateInfo: () => ({ ...state, updateProgress }), downloadUpdate, applyUpdate };
+  function updateInfo() {
+    const partial = !busy && target && state.updateAvailable && !state.updateReady ? partialProgress(cache, checkedUrl, target.deb) : undefined;
+    return { ...state, resumable: !!partial, updateProgress: updateProgress ?? partial };
+  }
+
+  return { getLocalInfo, checkForUpdate, updateInfo, downloadUpdate, applyUpdate };
 }
