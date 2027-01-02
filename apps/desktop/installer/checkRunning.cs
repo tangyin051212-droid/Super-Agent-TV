@@ -56,6 +56,7 @@ internal static class checkRunning
             foreach (string file in Directory.EnumerateFiles(appDirectory, "*.exe", SearchOption.AllDirectories))
                 processNames.Add(Path.GetFileNameWithoutExtension(file));
 
+            var wait = Stopwatch.StartNew();
             foreach (string processName in processNames)
             {
                 foreach (Process process in Process.GetProcessesByName(processName))
@@ -81,6 +82,8 @@ internal static class checkRunning
                             }
                             if (getFinalPath(imagePath.ToString()).StartsWith(appPrefix, StringComparison.OrdinalIgnoreCase))
                             {
+                                // 同一安装目录下的所有进程共享一次退出宽限期，覆盖桌面清理及外部 MCP 断开。
+                                if (process.WaitForExit((int)Math.Max(0, 6000 - wait.ElapsedMilliseconds))) continue;
                                 Console.WriteLine(processName + " (PID " + process.Id + ")");
                                 return 1;
                             }

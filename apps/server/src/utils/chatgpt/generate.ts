@@ -3,11 +3,12 @@ import { join } from "node:path";
 import { unlink, writeFile } from "@super-agent-tv/file";
 import { account, ensureProfile, saveAccount, type ChatGptAccount } from "./accountStore";
 import { apiFetch, ensureAccessToken, headersForAccount } from "./apiClient";
-import { chatGptError, closeBrowser, getAccountSession, withAccountLock, type WebView2Session } from "./browser";
+import { chatGptError, closeBrowser, getAccountSession, getOpenSession, withAccountLock, type WebView2Session } from "./browser";
 import { isFreePlan, isFreeQuotaExhausted, matchQuotaNoticeText } from "./quota";
 import { getPoolCandidates, markAccountQuotaCooldown } from "./pool";
 import { recordImageGenerated } from "./engine";
 import { ensureEnglishPrompt } from "@/utils/media/promptEnglish";
+import { bindTaskAccount } from "@/utils/media/taskAccount";
 import { imageFingerprint, nearlySameImage } from "@/utils/media/imageFingerprint";
 import { isPolicyRefusalText, sniffRasterImage } from "@/utils/media/platformReply";
 
@@ -683,6 +684,28 @@ function shortAccountName(row: ChatGptAccount) {
   return row.identity?.email || row.identity?.name || row.label || "ChatGPT 账号";
 }
 
+export async function showChatGptTaskAccount(accountId: string, checkCurrent: () => void) {
+  checkCurrent();
+  const existing = getOpenSession(account(accountId));
+  if (existing) return existing.show(true);
+  await withAccountLock(accountId, async () => {
+    checkCurrent();
+    const row = account(accountId);
+    const active = getOpenSession(row);
+    if (active) return active.show(true);
+    const session = await getAccountSession(row, { headless: true, injectCookie: true });
+    try {
+      checkCurrent();
+      await session.navigate(chatGptOriginUrl() + "/");
+      checkCurrent();
+      await session.show(true);
+    } catch (cause) {
+      if (getOpenSession(row) === session) await closeBrowser(row);
+      throw cause;
+    }
+  });
+}
+
 async function runSingleAccountAttempt(
   accountId: string,
   trimmedPrompt: string,
@@ -701,7 +724,16 @@ async function runSingleAccountAttempt(
     }
 
     onProgress?.({ stage: "preparing", percent: 10, message: `正在后台连接 ChatGPT 账号（${shortAccountName(row)}）…` });
-    const session = await getAccountSession(row, { headless: true, injectCookie: true });
+    const connecting = getAccountSession(row, { headless: true, injectCookie: true });
+    // 当前 WebView2 已持有正确的账号和会话，不能走设置页的重新导航流程。
+    let viewing = false;
+    const unbind = bindTaskAccount(signal, row.id, async checkCurrent => {
+      const connected = await connecting;
+      checkCurrent();
+      viewing = true;
+      return connected.show(true);
+    });
+    const session = await connecting.catch(error => { unbind(); throw error; });
     const turn = { id: "" };
     let retrieved = false;
     let poisonedSession = false;
@@ -747,6 +779,8 @@ async function runSingleAccountAttempt(
       }
       throw error;
     } finally {
+      unbind();
+      if (viewing) await session.hide();
       if (poisonedSession || !session.alive) await closeBrowser(row).catch(() => undefined);
       // 尚未取回成图时保留原会话，方便用户核对平台结果。
       if (retrieved && turn.id) {
@@ -793,6 +827,7 @@ export async function generateImage(
     }
 
     triedIds.add(nextAccount.id);
+    bindTaskAccount(signal, nextAccount.id);
     let attemptedSend = false;
     try {
       return await runSingleAccountAttempt(nextAccount.id, trimmedPrompt, allImages, ratio, () => { attemptedSend = true; }, signal, onProgress);

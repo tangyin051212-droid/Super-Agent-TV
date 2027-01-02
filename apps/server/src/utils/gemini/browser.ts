@@ -195,21 +195,25 @@ export async function harvestGoogleCookies(page: Page): Promise<GeminiStoredCook
   }
 }
 
-export async function injectCookiesToPage(page: Page, cookies: GeminiStoredCookie[] | undefined) {
-  if (!cookies?.length) return;
+export function geminiCookieParams(cookies: GeminiStoredCookie[]) {
   const nowSec = Date.now() / 1000;
-  const list = cookies
-    .filter(c => c && c.name && typeof c.value === "string" && (!c.expires || c.expires > nowSec + 5))
+  return cookies
+    .filter(c => c && c.name && typeof c.value === "string" && (!c.expires || c.expires === -1 || c.expires > nowSec + 5))
     .map(c => ({
       name: c.name,
       value: c.value,
-      ...(c.domain ? { domain: c.domain } : { url: "https://gemini.google.com/" }),
+      ...(c.domain ? { domain: c.domain } : { url: `${geminiOrigin}/` }),
       path: c.path || "/",
       ...(typeof c.secure === "boolean" ? { secure: c.secure } : {}),
       ...(typeof c.httpOnly === "boolean" ? { httpOnly: c.httpOnly } : {}),
       ...(typeof c.expires === "number" && c.expires > 0 ? { expires: c.expires } : {}),
       ...(c.sameSite && ["Strict", "Lax", "None"].includes(c.sameSite) ? { sameSite: c.sameSite as "Strict" | "Lax" | "None" } : {}),
     }));
+}
+
+export async function injectCookiesToPage(page: Page, cookies: GeminiStoredCookie[] | undefined) {
+  if (!cookies?.length) return;
+  const list = geminiCookieParams(cookies);
   if (!list.length) return;
   const client = await page.createCDPSession();
   try {

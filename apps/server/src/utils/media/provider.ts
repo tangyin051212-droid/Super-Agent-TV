@@ -17,7 +17,7 @@ import { convertAudio } from "@/utils/media/audioProcessor";
 import { createProviderKeyPool, splitApiKeys } from "@/utils/media/keyPool";
 import { safeFetch } from "@/utils/media/safeFetch";
 import { generateMuseImage, generateMuseVideo, resumeMuseResult } from "@/utils/muse";
-import { generateDoubaoImage, generateDoubaoMusic, generateDoubaoVideo } from "@/utils/doubao";
+import { generateDoubaoImage, generateDoubaoMusic, generateDoubaoVideo, resumeDoubaoImage } from "@/utils/doubao";
 import { generateAudio as generateGeminiAudio, generateImage as generateGeminiImage, generateVideo as generateGeminiVideo } from "@/utils/gemini";
 import { generateImage as generateChatGptImage } from "@/utils/chatgpt";
 import { createWorkspaceFfmpeg } from "@/utils/ffmpeg";
@@ -746,8 +746,10 @@ export async function loadMediaProviderSource(source: string, config: Record<str
     ? async (data: ProviderTaskData) => {
         try {
           await saveTaskData(parseTaskData(data, providerConfig));
-          emitProgress?.({ stage: "queued", percent: 15, message: "任务已提交，正在排队…" });
+          // 同一会话内可多次补充回执，实际阶段由网页引擎上报。
+          if (id !== "muse" && id !== "doubao") emitProgress?.({ stage: "queued", percent: 15, message: "任务已提交，正在排队…" });
         } catch (cause) {
+          if (id === "muse" || id === "doubao") throw cause;
           console.warn("[任务回执保存跳过]", cause instanceof Error ? cause.message : String(cause));
         }
       }
@@ -777,7 +779,8 @@ export async function loadMediaProviderSource(source: string, config: Record<str
       } : undefined,
       doubao: id === "doubao" && !isEnabled() ? {
         generateMusic: params => generateDoubaoMusic({ ...params, signal, onProgress: emitProgress }),
-        generateImage: params => generateDoubaoImage({ ...params, signal, onProgress: emitProgress }),
+        generateImage: params => generateDoubaoImage({ ...params, signal, onProgress: emitProgress, saveReceipt: saveValidatedTaskData }),
+        resumeTask: (data: ProviderTaskData) => resumeDoubaoImage(data, signal, emitProgress, saveValidatedTaskData),
         generateVideo: async params => [await generateDoubaoVideo({ ...params, signal, onProgress: emitProgress })],
       } : undefined,
       gemini: id === "geminiWeb" && !isEnabled() ? {

@@ -463,7 +463,8 @@ internal static class updateHelper
         process = null;
         string bin = Path.Combine(root, "app", "bin");
         string launcher = Path.Combine(root, "app", "Resources", "app", "startupLauncher.exe");
-        if (!File.Exists(launcher)) launcher = Path.Combine(bin, "launcher.exe");
+        // 仅回滚到没有托管启动器的旧版时允许使用原来的 SDK 入口。
+        if (transaction == null && !File.Exists(launcher)) launcher = Path.Combine(bin, "launcher.exe");
         ensurePlainPath(launcher);
         string startedPath = transaction == null ? null : Path.Combine(root, "self-extraction", "update-" + transaction + ".started.json");
         if (startedPath != null)
@@ -748,6 +749,12 @@ internal static class updateHelper
         ensurePlainPath(path);
         ensurePlainPath(Path.Combine(app, "bin", "launcher.exe"));
         if (!File.Exists(Path.Combine(app, "bin", "launcher.exe"))) throw new FileNotFoundException("应用启动文件缺失。");
+        if (version != null)
+        {
+            string managedLauncher = Path.Combine(app, "Resources", "app", "startupLauncher.exe");
+            ensurePlainPath(managedLauncher);
+            if (!File.Exists(managedLauncher)) throw new FileNotFoundException("更新包缺少桌面启动器。");
+        }
         var info = readJson(path);
         if (text(info, "identifier") != identifier || text(info, "channel") != channel
             || (version != null && text(info, "version") != version) || (hash != null && text(info, "hash") != hash))

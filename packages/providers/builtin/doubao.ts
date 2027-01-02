@@ -46,6 +46,7 @@ type Context = {
   signal?: AbortSignal;
   tool: {
     doubao?: {
+      resumeTask?(data: Record<string, unknown>): Promise<MediaAsset[]>;
       generateMusic?(params: { model?: string; modelId?: string; platform?: "doubao" | "dola"; prompt: string }): Promise<MediaAsset[]>;
       generateImage(params: {
         model: string;
@@ -129,7 +130,7 @@ const doubaoRatios = ["auto", "16:9", "9:16", "1:1", "4:3", "3:4", "21:9"];
 export default {
   id: "doubao",
   label: "豆包 / Dola",
-  version: "1.6.2",
+  version: "1.6.3",
   readme: "内置 **豆包 (`doubao.com`) / Dola (`dola.com`)** 独立账号池引擎，生图、生视频、生音乐均在后台无头浏览器静默完成，不在前端显示或创建任务。\n\n- **账号分开管理**：豆包模型只调度「设置 → 豆包账号」中的账号；Dola 模型只调度「设置 → Dola 账号」中的账号，互不混用。\n- **豆包点数估算**：豆包已取消每日免费额度，生图/生视频均按官方额度点数扣减；节点展示「点数估算：约 X 点」（参考官方额度消耗明细实测：Seedream 4.5 为 6 点/张、5.5 为 12 点/张；Seedance 2.0 Mini 约 53.04 点/秒、2.0 Fast 84.62 点/秒），实际扣点以豆包官网额度消耗明细为准。\n- **无水印原图取回**：在取回阶段通过 `/im/chain/single` 与官方无水印接口获取 `image_ori_raw` / `cgen_wm0` 无损原图与原画视频，并自动归档后台新建的官方会话（只归档不删除，不污染网页会话列表）。\n- **参考图上限**：豆包视频最多 9 张，Dola 视频最多 10 张；生图最多 10 张。",
   rules: [],
   models: [
@@ -832,6 +833,12 @@ export default {
     }
 
     return null;
+  },
+
+  async resumeTask(this: Context, data: Record<string, unknown>): Promise<MediaAsset[]> {
+    this.signal?.throwIfAborted();
+    if (!this.tool.doubao?.resumeTask) throw new Error("无法续取豆包原图，请检查原会话，未重复提交");
+    return this.tool.doubao.resumeTask(data);
   },
 
   async generateImage(this: Context, request: ImageRequest): Promise<MediaAsset[]> {

@@ -1,4 +1,13 @@
 <template>
+  <el-popover v-if="!disabled && replies.length" trigger="click" placement="bottom" width="min(360px, calc(100vw - 24px))" :showArrow="false">
+    <template #reference><el-button text>Muse 回复</el-button></template>
+    <div class="savedReplies nodrag nopan nowheel" tabindex="0" @pointerdown.stop @mousedown.stop @dblclick.stop @wheel.stop>
+      <div v-for="task in replies" :key="task.taskId" class="savedReply">
+        <strong>{{ task.timedOut ? "等待超时" : task.state === "succeeded" ? "生成完成" : task.state === "cancelled" ? "已取消" : task.state === "failed" ? "生成失败" : "生成中断" }}</strong>
+        <div class="replyText">{{ task.replyText }}</div>
+      </div>
+    </div>
+  </el-popover>
   <el-button :icon="IconHistory" :disabled="disabled" text title="历史记录" aria-label="历史记录" @click.stop="visible = true">历史记录</el-button>
   <el-dialog v-model="visible" :title="`${mediaType === 'image' ? '图片' : '视频'}历史记录`" width="min(760px, calc(100vw - 32px))" appendToBody destroyOnClose>
     <div v-loading="loading" class="mediaHistory nodrag nopan nowheel" @pointerdown.stop @mousedown.stop @dblclick.stop @keydown.stop>
@@ -40,18 +49,24 @@
 import errorNotice from "./errorNotice.vue";
 import { computed, ref, watch } from "vue";
 import { useNode } from "@vue-flow/core";
-import { ElAlert, ElButton, ElDialog, ElEmpty, ElLoading, ElPagination } from "element-plus";
+import { ElAlert, ElButton, ElDialog, ElEmpty, ElLoading, ElPagination, ElPopover } from "element-plus";
 import { IconHistory } from "@tabler/icons-vue";
 import { useNodeFiles } from "@super-agent-tv/nodes-scaffold/workspaceFiles";
 import { useNodePersistence } from "@super-agent-tv/nodes-scaffold/nodeDocument";
 import type { NodeMediaValue } from "@super-agent-tv/nodes-scaffold/values";
 import { useMediaPreview } from "../mediaPreview";
 import { getMediaMimeType } from "../mediaTypes";
+import type { NodeGenerationTask } from "../useNodeGeneration";
 
 const props = defineProps<{ mediaType: "image" | "video"; current?: NodeMediaValue; disabled?: boolean }>();
 const emit = defineEmits<{ select: [value: NodeMediaValue] }>();
 const vLoading = ElLoading.directive;
-const { id } = useNode();
+const { id, node } = useNode();
+const replies = computed(() => {
+  const saved = node.data.mediaTask as NodeGenerationTask | NodeGenerationTask[] | undefined;
+  return [saved ?? []].flat().filter(task => task?.providerId === "muse" && task.nodeId === id && task.mediaType === props.mediaType
+    && task.state !== "running" && task.state !== "submitting" && task.replyText);
+});
 const files = useNodeFiles();
 const visible = ref(false);
 const loading = ref(false);
@@ -138,6 +153,17 @@ function selectOutput() {
 </script>
 
 <style scoped lang="scss">
+.savedReplies {
+  max-height: min(320px, 50vh);
+  overflow: auto;
+  user-select: text;
+
+  .savedReply {
+    & + .savedReply { margin-top: 12px; }
+    .replyText { margin-top: 4px; white-space: pre-wrap; overflow-wrap: anywhere; }
+  }
+}
+
 .mediaHistory {
   min-height: 300px;
 

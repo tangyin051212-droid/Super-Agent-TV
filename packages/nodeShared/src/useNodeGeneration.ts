@@ -1,4 +1,4 @@
-import { computed, inject, onScopeDispose, ref, watch, type Ref } from "vue";
+import { computed, inject, onScopeDispose, provide, reactive, ref, watch, type Ref } from "vue";
 import { useNode, useVueFlow } from "@vue-flow/core";
 import { nodeTools, z } from "@super-agent-tv/nodes-scaffold/nodeTools";
 import { useNodePersistence, type NodePersistenceContext } from "@super-agent-tv/nodes-scaffold/nodeDocument";
@@ -65,6 +65,8 @@ export type NodeGenerationTask = {
   reviewable?: boolean;
   providerData?: unknown;
   recoveryData?: unknown;
+  replyText?: string;
+  timedOut?: boolean;
   applied?: boolean;
 };
 
@@ -84,6 +86,7 @@ type GenerationOptions = {
 };
 type MediaType = NodeGenerationTask["mediaType"];
 type GenerationRequest = NodeImageRequest | NodeVideoRequest | NodeAudioRequest;
+export type NodeTaskAccount = { id: string; index?: number; open: () => Promise<void> };
 
 export type ConfirmMediaCost = (
   request: { providerId: string; providerLabel: string; mediaType: NodeGenerationTask["mediaType"] },
@@ -99,6 +102,7 @@ export function useNodeGeneration(outputs: Readonly<Ref<NodeOutputs>>, cancel: (
   // ACT: 单任务仍保存为对象；批量任务逐项保存状态，全部成功才应用输出。
   const savedData = computed(() => node.data as { mediaTask?: NodeGenerationTask | NodeGenerationTask[] });
   const savedTasks = () => [savedData.value.mediaTask ?? []].flat();
+  const museTask = computed(() => savedTasks()[0]?.providerId === "muse");
   const lifetime = new AbortController();
   const costCancelled = Symbol();
   let execution: { controller: AbortController; context?: NodePersistenceContext; taskId?: string; failure?: Error } | undefined;
@@ -120,6 +124,54 @@ export function useNodeGeneration(outputs: Readonly<Ref<NodeOutputs>>, cancel: (
   const generating = computed(() => status.value === "preparing" || running.value);
   const pendingRecovery = computed(() => !generating.value && needsRecovery());
   const costBlocked = computed(() => status.value === "preparing" || (!generating.value && !pendingRecovery.value && options?.quote?.blocked.value === true));
+
+  // 进度会在任务结束时清空。只记住当前任务是否分配过账号，账号凭据及窗口标识都不写入画布。
+  const assignedTasks = reactive(new Set<string>());
+  function accountId(task: NodeGenerationTask, status?: NodeMediaTaskStatus) {
+    if (!status || status.taskId !== task.taskId || status.nodeId !== id || status.canvasPath !== task.canvasPath) return;
+    return status.accountWindowId ?? status.progress?.accountWindowId;
+  }
+
+  const accountTasks = computed(() => {
+    const context = getPersistence?.();
+    if (!options || !context) return [];
+    return savedTasks().filter(task => ownsTask(task, context) && ["muse", "doubao", "geminiWeb", "chatgptWeb"].includes(task.providerId));
+  });
+  watch(() => accountTasks.value.map(task => task.taskId).join(","), (ids, _, onCleanup) => {
+    assignedTasks.clear();
+    if (!ids || !options) return;
+    let active = true;
+    onCleanup(() => { active = false; });
+    for (const task of accountTasks.value) {
+      if (generating.value && isPending(task)) continue;
+      void options.ai.readMediaTaskAccount(task.directory, task.taskId).then(value => {
+        if (active && accountId(task, value)) assignedTasks.add(task.taskId);
+      }).catch(() => { /* 账号查询失败不改变生成结果或触发任务恢复。 */ });
+    }
+  }, { immediate: true });
+
+  provide("nodeTaskAccounts", computed<NodeTaskAccount[]>(() => {
+    if (!options) return [];
+    const context = getPersistence?.();
+    if (!context) return [];
+    const tasks = savedTasks();
+    return tasks.flatMap((task, index) => {
+      if (!assignedTasks.has(task.taskId) || !ownsTask(task, context)) return [];
+      const { directory, taskId, nodeId, canvasPath } = task;
+      return [{
+        id: taskId,
+        index: tasks.length > 1 ? index + 1 : undefined,
+        async open() {
+          // 已取消的任务仍可查看。点击时重读本次分配，避免切号、服务重启后打开过期窗口。
+          checkTaskContext(task, context);
+          const accountWindowId = accountId(task, await options.ai.readMediaTaskAccount(directory, taskId));
+          checkTaskContext(task, context);
+          if (!accountWindowId) throw new Error("没有找到本次任务对应的账号，请检查账号是否仍可用");
+          return options.ai.openMediaTaskAccount({ directory, taskId, nodeId, canvasPath, accountWindowId });
+        },
+      }];
+    });
+  }));
 
   function stopProgressTicker() {
     if (progressTimer !== undefined) {
@@ -183,6 +235,9 @@ export function useNodeGeneration(outputs: Readonly<Ref<NodeOutputs>>, cancel: (
       // GPT/豆包/Dola/Muse/Gemini 只展示精简阶段文案，不暴露模型型号、素材张数、账号邮箱、内部通道或重试报错细节。
       const noun = task.mediaType === "video" ? "视频" : task.mediaType === "audio" ? "音乐" : "图片";
       const msgText = raw.message ?? "";
+      if (task.providerId === "muse" && raw.step === "textReply") {
+        return { stage: raw.stage, text: `已收到文字，等待${noun}`, percent: raw.percent, indeterminate: true, detail: undefined };
+      }
       if (raw.stage === "saving") {
         return { stage: "saving" as const, text: "正在保存结果", percent: raw.percent ?? 99, indeterminate: false, detail: undefined as string | undefined };
       }
@@ -208,7 +263,7 @@ export function useNodeGeneration(outputs: Readonly<Ref<NodeOutputs>>, cancel: (
         const text = task.mediaType === "image" || /参考图/.test(msgText) ? "正在提交图片" : "正在提交素材";
         return { stage: raw.stage, text, percent: raw.percent, indeterminate: raw.percent === undefined, detail: undefined as string | undefined };
       }
-      let text = "正在准备任务";
+      let text = task.providerId === "muse" && /本地检查/.test(msgText) ? "正在本地检查并适配参考素材" : "正在准备任务";
       if (raw.stage === "submitting") {
         if (/提示词|指令/.test(msgText)) text = "正在输入提示词";
         else if (/回执|确认接收|核对/.test(msgText)) text = "正在确认模型回执";
@@ -331,10 +386,13 @@ export function useNodeGeneration(outputs: Readonly<Ref<NodeOutputs>>, cancel: (
     if (tasks.length === 1) {
       const task = tasks[0]!;
       const rawP = taskProgressMap.value[task.taskId];
+      const item = computeSingleProgress(task, rawP, nowMs);
+      if (task.providerId === "muse" && task.replyText) {
+        return { ...item, detail: "Muse 回复原文", replyText: task.replyText, elapsedSec };
+      }
       const webImage = task.mediaType === "image" && (task.providerId === "chatgptWeb" || task.providerId === "geminiWeb");
       const reply = rawP?.replyText?.trim();
       const replyText = webImage && /^(?:ChatGPT|Gemini)[:：]?$/i.test(reply ?? "") ? undefined : reply || undefined;
-      const item = computeSingleProgress(task, rawP, nowMs);
       if (replyText) {
         if (webImage) return { ...item, detail: "平台回复原文", replyText, elapsedSec };
         const retrying = rawP?.stage === "queued" || /重试|切换|换号|冷却/.test(rawP?.message ?? "");
@@ -360,18 +418,27 @@ export function useNodeGeneration(outputs: Readonly<Ref<NodeOutputs>>, cancel: (
       stage: primary.stage,
       text: !anyIndeterminate && primary.stage === "generating" ? `生成中 ${avgPercent}%` : primary.text,
       detail: `已完成 ${completed}/${tasks.length}${primary.detail ? ` · ${primary.detail}` : ""}`,
+      ...(museTask.value ? { replyText: tasks.map(task => task.replyText).filter(Boolean).join("\n\n") } : {}),
       percent: anyIndeterminate ? undefined : avgPercent,
       indeterminate: anyIndeterminate,
       elapsedSec,
     };
   });
 
-  const taskStatus = (task: NodeGenerationTask) => ({ taskId: task.taskId, state: task.state, resumable: task.resumable });
+  const taskStatus = (task: NodeGenerationTask) => ({
+    taskId: task.taskId, state: task.state, resumable: task.resumable,
+    ...(task.timedOut ? { timedOut: true } : {}),
+    ...(!generating.value && task.replyText ? { replyText: task.replyText } : {}),
+  });
   const getStatus = () => {
     const tasks = savedTasks();
     const extra = options?.extraTasks?.getStatus();
     const runningNow = generating.value || !!extra?.running;
-    const mergedStatus = runningNow ? "running" : (extra?.status === "failed" ? "failed" : (status.value === "idle" && extra?.status ? extra.status : status.value));
+    let mergedStatus = runningNow ? "running" : (extra?.status === "failed" ? "failed" : (status.value === "idle" && extra?.status ? extra.status : status.value));
+    if (mergedStatus === "idle" && resumeOnly(tasks[0])) {
+      if (tasks.every(task => task.state === "succeeded" && task.applied)) mergedStatus = "succeeded";
+      else if (tasks.some(task => task.state === "failed")) mergedStatus = "failed";
+    }
     const mergedProgress = progress.value ?? (runningNow && extra?.progress ? extra.progress : undefined);
     const mergedError = error.value || (!generating.value && extra?.error ? extra.error : "");
     return { status: mergedStatus, outputs: outputs.value, ...(mergedError ? { error: mergedError } : {}),
@@ -382,7 +449,7 @@ export function useNodeGeneration(outputs: Readonly<Ref<NodeOutputs>>, cancel: (
 
   nodeTools.register({
     name: "getGenerationStatus",
-    description: "查询节点生成状态（idle/running/succeeded/interrupted/failed）、当前输出和最近一次错误。若上次任务意外中断，直接重新发起生成即可。",
+    description: "查询节点生成状态（idle/running/succeeded/interrupted/failed）、当前输出和最近一次错误。中断后先按原任务 ID 核对结果，避免重复生成。",
     parameters: z.strictObject({}),
     execute: getStatus,
   });
@@ -404,9 +471,23 @@ export function useNodeGeneration(outputs: Readonly<Ref<NodeOutputs>>, cancel: (
     return isPending(task) || (task.state === "interrupted" && task.resumable !== false);
   }
 
+  function isDoubaoImage(task?: NodeGenerationTask) {
+    return task?.providerId === "doubao" && task.mediaType === "image" && !task.modelId?.endsWith("-dola");
+  }
+
+  // 平台可能已经生成并计费。续接失败时保留原任务，不能在同一次操作中改为新提交。
+  function resumeOnly(task?: NodeGenerationTask) {
+    return task?.providerId === "muse" || isDoubaoImage(task);
+  }
+
   function needsRecovery() {
     const tasks = savedTasks();
     const previous = tasks[0];
+    if (resumeOnly(previous)) {
+      const context = getPersistence?.();
+      if (context && !tasks.every(task => ownsTask(task, context))) return false;
+      if (tasks.some(task => task.state === "interrupted" && (task.resumable ?? isDoubaoImage(task)))) return true;
+    }
     // 比较已保存的选择，不依赖异步模型列表。中断任务有历史回执时，换模型走新建和费用提醒，不自动复查旧模型。
     if (tasks.length === 1 && previous?.state === "interrupted" && previous.reviewable && previous.mediaType === "video"
       && previous.providerId === "doubao" && !previous.modelId.endsWith("-dola")) {
@@ -422,9 +503,8 @@ export function useNodeGeneration(outputs: Readonly<Ref<NodeOutputs>>, cancel: (
       && ["image", "video", "audio"].includes(task.mediaType);
   }
 
-  function checkTask(task: NodeGenerationTask, context: NodePersistenceContext) {
+  function checkTaskContext(task: NodeGenerationTask, context: NodePersistenceContext) {
     lifetime.signal.throwIfAborted();
-    if (task.state === "cancelled") throw new DOMException("生成已取消", "AbortError");
     // Vue Flow may replace the node object after node:setConfig/node:setPrompt
     // persistence. The stable identity is the node ID, not object reference.
     if (task.canvasPath !== context.canvasPath || getPersistence?.()?.canvasPath !== task.canvasPath || !findNode(id) || !savedTasks().some(item => item.taskId === task.taskId) || task.directory !== context.directory || getPersistence?.()?.directory !== context.directory) {
@@ -432,16 +512,30 @@ export function useNodeGeneration(outputs: Readonly<Ref<NodeOutputs>>, cancel: (
     }
   }
 
+  function checkTask(task: NodeGenerationTask, context: NodePersistenceContext) {
+    checkTaskContext(task, context);
+    if (task.state === "cancelled") throw new DOMException("生成已取消", "AbortError");
+  }
+
   function taskOptions(task: NodeGenerationTask, context: NodePersistenceContext, signal: AbortSignal, persist = true) {
     return {
-      taskId: task.taskId, nodeId: id, canvasPath: task.canvasPath,
+      taskId: task.taskId, providerId: task.providerId, nodeId: id, canvasPath: task.canvasPath,
       async onStatus(value: NodeMediaTaskStatus) {
+        if (resumeOnly(task)) task = savedTasks().find(item => item.taskId === task.taskId) ?? task;
         // 取消与轮询可同时返回，迟到的响应不能覆盖已记录的中断或终态。
         if (cancelling.value && !isPending(task)) return;
         checkTask(task, context);
         if (value.nodeId && value.nodeId !== id) throw new Error("生成任务不属于当前节点");
         if (value.canvasPath && value.canvasPath !== task.canvasPath) throw new Error("生成任务的原画布归属不一致");
+        if (accountId(task, value)) assignedTasks.add(task.taskId);
         const before = JSON.stringify([task.state, task.resumable, task.reviewable, task.providerData]);
+        const previousReply = task.replyText;
+        if (task.providerId === "muse") {
+          // 只保留成品出现前的文字快照，原样替换同轮流式内容，不追加到媒体输出或提示词。
+          const text = value.progress?.replyText || value.replyText;
+          if (text?.trim()) task.replyText = text;
+          if (value.state === "failed" && value.result?.code === 504) task.timedOut = true;
+        }
         if (value.state) task.state = value.state;
         if (value.resumable !== undefined) task.resumable = value.resumable;
         if (value.reviewable) task.reviewable = true;
@@ -477,7 +571,7 @@ export function useNodeGeneration(outputs: Readonly<Ref<NodeOutputs>>, cancel: (
             latestNoticeMap.value = { ...latestNoticeMap.value, [task.taskId]: notice.message };
           }
         }
-        if (persist && before !== JSON.stringify([task.state, task.resumable, task.reviewable, task.providerData])) {
+        if (persist && (previousReply !== task.replyText || before !== JSON.stringify([task.state, task.resumable, task.reviewable, task.providerData]))) {
           const current = getPersistence?.();
           if (!current) throw new Error("画布已关闭，无法保存任务状态");
           await current.save(signal);
@@ -505,8 +599,10 @@ export function useNodeGeneration(outputs: Readonly<Ref<NodeOutputs>>, cancel: (
   async function generateBatch<T extends MediaType>(mediaType: T, items: readonly { input: GenerationRequest; recoveryData?: unknown }[], signal: AbortSignal) {
     if (!options) throw new Error("节点未提供媒体生成能力");
     if (!items.length) throw new Error("没有可提交的生成任务");
-    // 后台静默清理陈旧中断记录，允许用户直接发起新生成，绝不显示「请按原任务 ID 复查」阻断提示。
-    if (needsRecovery()) clearStaleRecoveryTasks();
+    if (needsRecovery()) {
+      if (isDoubaoImage(savedTasks()[0])) throw new Error("原任务仍待取回，未重复提交生成");
+      clearStaleRecoveryTasks();
+    }
     const context = execution ? execution.context : getPersistence?.();
     if (!context || items.some(item => item.input.directory !== context.directory)) throw new Error("画布尚未就绪，无法保存生成任务");
     if (!confirmMediaCost) throw new Error("费用提醒尚未就绪，请重新加载页面后再生成");
@@ -657,9 +753,10 @@ export function useNodeGeneration(outputs: Readonly<Ref<NodeOutputs>>, cancel: (
     recovering = execute(async () => {
       const complete = tasks.every(task => task.state === "succeeded" || canRecover(task));
       const pending = complete ? tasks : tasks.filter(canRecover);
-      if (!pending.every(task => ownsTask(task, context))) throw new Error("保存的任务信息已失效，正在为你重新发起生成");
+      if (!pending.every(task => ownsTask(task, context))) throw new Error(resumeOnly(tasks[0]) ? "原任务与当前画布不匹配，已停止取回" : "保存的任务信息已失效，正在为你重新发起生成");
       const results = await waitAll(pending.map(async task => options.ai.resumeMedia(task.directory, task.taskId, signal, taskOptions(task, context, signal))));
-      if (!complete) throw new Error("部分任务未能继续完成，正在重新发起生成");
+      if (!complete && isDoubaoImage(tasks[0])) throw new Error("部分豆包图片未能取回，未重复提交生成");
+      if (!complete) throw new Error(museTask.value ? "部分 Muse 任务未能完成" : "部分任务未能继续完成，正在重新发起生成");
       for (const task of tasks) checkTask(task, context);
       if (tasks.every(task => task.applied)) return;
       const applied = options.recover ? await options.recover(results, tasks, signal) : results[0] ?? [];
@@ -677,6 +774,7 @@ export function useNodeGeneration(outputs: Readonly<Ref<NodeOutputs>>, cancel: (
 
   async function run(action: (directory: string) => Promise<void>) {
     if (needsRecovery()) {
+      if (resumeOnly(savedTasks()[0])) return resume();
       // 先静默尝试续接未完成任务；若续接失败或无法恢复，清理陈旧记录并立即开始本次新生成，不弹任何「复查」提示。
       try {
         await resume();
@@ -721,10 +819,11 @@ export function useNodeGeneration(outputs: Readonly<Ref<NodeOutputs>>, cancel: (
   watch(() => getPersistence?.()?.canvasPath, path => {
     const task = savedTasks()[0];
     if (!path || !options || !task || generating.value || !needsRecovery() || attemptedTaskId === task.taskId) return;
-    // 仅自动续接仍处于 pending 的任务；已终态失败/超时的任务直接允许重新生成。
-    if (task.state !== "submitting" && task.state !== "running") return;
+    // 补领切换画布时已成功但尚未写入节点的结果。
+    if (!resumeOnly(task) && !isPending(task)) return;
     attemptedTaskId = task.taskId;
     void resume().catch(async () => {
+      if (resumeOnly(task)) return;
       // 后台静默续接失败时直接清理陈旧任务状态，回到可发送状态，不弹全局通知也不在节点上留「复查」残留。
       clearInlineError(id);
       error.value = "";
@@ -741,5 +840,5 @@ export function useNodeGeneration(outputs: Readonly<Ref<NodeOutputs>>, cancel: (
     lifetime.abort();
   });
 
-  return { generating, running, progress, error, costBlocked, pendingRecovery, cancelling, run, generate, generateBatch, resume, cancel: cancelGeneration };
+  return { generating, running, progress, error, costBlocked, pendingRecovery, cancelling, museTask, run, generate, generateBatch, resume, cancel: cancelGeneration };
 }

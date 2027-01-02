@@ -23,6 +23,7 @@ export function readMediaAspect(source: AspectSource, signal?: AbortSignal): Pro
     signal?.addEventListener("abort", abort, { once: true });
     const isVideo = source.mimeType.startsWith("video/");
     const element = document.createElement(isVideo ? "video" : "img");
+    if (isVideo) (element as HTMLVideoElement).preload = "metadata";
     element.crossOrigin = "anonymous";
     element.addEventListener(isVideo ? "loadedmetadata" : "load", () => {
       const width = isVideo ? (element as HTMLVideoElement).videoWidth : (element as HTMLImageElement).naturalWidth;

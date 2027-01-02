@@ -18,7 +18,11 @@ echo  Super-Agent-TV Desktop Launcher (http://localhost:%SUPER_AGENT_TV_PORT%)
 echo ========================================================
 echo.
 
-powershell -NoProfile -ExecutionPolicy Bypass -Command "$c = Get-NetTCPConnection -LocalPort %SUPER_AGENT_TV_PORT% -State Listen -ErrorAction SilentlyContinue; if ($c) { foreach ($item in $c) { if ($item.OwningProcess -gt 0) { Write-Host ('[INFO] Stopping existing process on port %SUPER_AGENT_TV_PORT% (PID ' + $item.OwningProcess + ')...'); Stop-Process -Id $item.OwningProcess -Force -ErrorAction SilentlyContinue } }; Start-Sleep -Milliseconds 600 }; exit 0"
+powershell -NoProfile -Command "if (Get-NetTCPConnection -LocalPort %SUPER_AGENT_TV_PORT% -State Listen -ErrorAction SilentlyContinue) { exit 1 }"
+if errorlevel 1 (
+  echo [INFO] Port %SUPER_AGENT_TV_PORT% is already in use. No processes were stopped.
+  exit /b 1
+)
 
 powershell -NoProfile -ExecutionPolicy Bypass -Command "Add-Type -Namespace TF -Name D -MemberDefinition '[DllImport(\"user32.dll\")] public static extern IntPtr GetProcessWindowStation(); [DllImport(\"user32.dll\")] public static extern IntPtr GetThreadDesktop(uint id); [DllImport(\"kernel32.dll\")] public static extern uint GetCurrentThreadId(); [DllImport(\"user32.dll\", CharSet = CharSet.Unicode)] public static extern bool GetUserObjectInformation(IntPtr h, int i, System.Text.StringBuilder sb, int len, out int need);'; $n = 0; $ws = New-Object System.Text.StringBuilder 128; [void][TF.D]::GetUserObjectInformation([TF.D]::GetProcessWindowStation(), 2, $ws, 256, [ref]$n); $dk = New-Object System.Text.StringBuilder 128; [void][TF.D]::GetUserObjectInformation([TF.D]::GetThreadDesktop([TF.D]::GetCurrentThreadId()), 2, $dk, 256, [ref]$n); Write-Host ('[INFO] Current Desktop: ' + $ws.ToString() + '\' + $dk.ToString())"
 

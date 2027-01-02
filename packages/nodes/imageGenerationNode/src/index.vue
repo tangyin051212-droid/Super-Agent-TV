@@ -1,6 +1,7 @@
 <template>
   <nodeSkeleton
     v-bind="nodeProps"
+    :class="{ floatingError: generationState.museTask.value }"
     :titleDetail="resolution"
     :processing="running || uploading"
     :progress="running ? progress : null"
@@ -13,6 +14,7 @@
     :bottomWidth="660"
     :mediaAspect="previewUrl || inpaintGuideUrl ? imageAspect : 0">
     <template v-if="editor?.mode" #top><div ref="paintToolbar" /></template>
+    <template #titleActions><taskAccountButton compact /></template>
     <template #topActions>
       <el-button :icon="IconTransfer" :loading="uploading" :disabled="toolDialog?.busy || generating || deleting || lighting?.generating || multiAngle?.generating || panorama?.busy" text title="替换图片" aria-label="替换图片" @click.stop="toolMenu?.replaceSource('替换图片')">替换</el-button>
       <el-button :icon="IconBrush" :disabled="toolDialog?.busy || generating || deleting || uploading || lighting?.generating || multiAngle?.generating || panorama?.busy || !previewUrl || gridSplit?.splitting" text title="涂抹需要修改的区域" aria-label="局部重绘" @click.stop="startEditor('inpaint')">局部重绘</el-button>
@@ -142,6 +144,7 @@
 </template>
 
 <script setup lang="ts">
+import taskAccountButton from "@super-agent-tv/node-shared/taskAccountButton";
 import mediaNodePreview from "@super-agent-tv/node-shared/mediaNodePreview";
 import { computed, nextTick, onMounted, onScopeDispose, provide, ref, shallowRef, watch } from "vue";
 import { ElButton, ElCard, ElOption, ElOptionGroup, ElImageViewer, ElDropdown, ElDropdownItem, ElDropdownMenu, ElSwitch } from "element-plus";
@@ -356,7 +359,8 @@ const generationState = useNodeGeneration(outputs, () => generationController?.a
 });
 const { generating, running, progress, costBlocked, cancelling, error: generationError } = generationState;
 const dismissedErrorAt = ref("");
-const inlineGenerationError = computed(() => (generationError.value && generationError.value !== dismissedErrorAt.value ? generationError.value : ""));
+// Muse 的终态提示已由共享任务逻辑写入当前节点，避免再叠加第二层错误遮罩。
+const inlineGenerationError = computed(() => (!generationState.museTask.value && generationError.value && generationError.value !== dismissedErrorAt.value ? generationError.value : ""));
 function dismissInlineError() {
   dismissedErrorAt.value = generationError.value;
 }
@@ -563,7 +567,7 @@ async function runInPlaceImageVariation(task: ImageVariationInput, onSuccess?: (
     outputs.value.image = { dataType: "IMAGE", value: { url: result.path, mimeType: result.mimeType } };
     onSuccess?.();
   }).catch(error => {
-    if (!controller.signal.aborted) showNodeError(error, `${task.label || "图片生成"}未完成`);
+    if (!controller.signal.aborted && !(generationState.museTask.value && generationError.value)) showNodeError(error, `${task.label || "图片生成"}未完成`);
     throw error;
   }).finally(() => {
     if (generationController === controller) generationController = undefined;
@@ -624,7 +628,7 @@ async function startGeneration() {
     if (data.value.inpaint) data.value.inpaint = undefined;
   })
     .catch((error) => {
-      if (!controller.signal.aborted) showNodeError(error, "图片生成未完成");
+      if (!controller.signal.aborted && !(generationState.museTask.value && generationError.value)) showNodeError(error, "图片生成未完成");
     })
     .finally(() => {
       if (generationController === controller) generationController = undefined;

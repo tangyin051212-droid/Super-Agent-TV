@@ -36,7 +36,6 @@ internal static class protocolLauncher
                     // ACT: SDK launcher 不转发 URL 参数；启动后通过本机服务交给待确认队列。
                     string bin = Path.GetFullPath(Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "../../bin"));
                     string launcher = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "startupLauncher.exe");
-                    if (!File.Exists(launcher)) launcher = Path.Combine(bin, "launcher.exe");
                     if (!File.Exists(launcher)) throw new FileNotFoundException("未找到 Super-Agent-TV，请重新安装。");
                     Process.Start(new ProcessStartInfo(launcher)
                     {

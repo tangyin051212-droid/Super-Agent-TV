@@ -24,7 +24,7 @@ function compareVersions(left: string, right: string): number {
 }
 type versionInfo = { identifier: string; name: string; channel: string; version: string; hash: string; baseUrl: string; installedAt?: number };
 type preparedUpdate = { version: string; hash: string; archiveSha256: string; arch: string; baseUrl: string };
-type updateLifecycle = { requestQuitApproval(): unknown; cancelQuitApproval(approval: unknown): void; quitAfterApproval(approval: unknown): void };
+type updateLifecycle = { requestQuitApproval(): unknown; cancelQuitApproval(approval: unknown): void; quitAfterApproval(approval: unknown): Promise<void> };
 
 export function confirmWindowsUpdateStartup(resourcesDirectory: string, failed = false) {
   const transactionId = process.env.SUPER_AGENT_TV_UPDATE_TRANSACTION;
@@ -345,14 +345,14 @@ export default function createWindowsUpdater(resourcesDirectory: string, lifecyc
       // 退出已获批准，留出 HTTP 响应时间后消费同一次批准。
       applyingTransaction = transactionId;
       pendingQuitApproval = approval;
-      setTimeout(() => {
+      setTimeout(async () => {
         if (applyingTransaction !== transactionId) return;
         try {
           // ACT: .ready 可能早于助手超时；退出前重读本次结果，不依赖状态轮询是否已消费它。
           // 同时保留单调时钟预算，系统时间回拨不能延长助手实际的 60 秒等待。
           if (quitDeadline - performance.now() < 5000) throw new Error(t`更新交接已超时，已保留旧版本，请重试`);
           assertUpdatePending(transactionId, planPath, readyPath);
-          lifecycle.quitAfterApproval(approval);
+          await lifecycle.quitAfterApproval(approval);
           pendingQuitApproval = undefined;
         } catch (error) {
           lifecycle.cancelQuitApproval(approval);

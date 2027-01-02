@@ -1,19 +1,21 @@
 import { createHash, randomBytes, randomUUID } from "node:crypto";
-import net, { type AddressInfo } from "node:net";
 import { lookup as dnsLookup } from "node:dns";
 import http from "node:http";
 import https from "node:https";
 import { join } from "node:path";
 import { existsSync, mkdir, readdir, readFile, rm, stat, writeFile } from "@super-agent-tv/file";
-import type { ProviderProgress } from "@super-agent-tv/providers";
+import { z } from "zod";
+import type { ProviderProgress, ProviderTaskData } from "@super-agent-tv/providers";
 import {
   detectDesktopVisibility,
+  findFreePort,
   injectCdpCookies,
   openControlledBrowser,
   type ControlledBrowserSession,
 } from "@/utils/muse/browserSession";
 import { MuseCdpClient } from "@/utils/muse/cdpClient";
 import { applyConsistentHeadlessUserAgent } from "@/utils/media/browserHeadless";
+import { assignedTaskId, bindTaskBrowser, type AccountPage } from "@/utils/media/taskAccount";
 import { ensureEnglishPrompt } from "@/utils/media/promptEnglish";
 import { detectChromiumExecutable as detectMuseChromium } from "@/utils/muse/engine";
 import {
@@ -75,7 +77,6 @@ const doubaoPcVersion = "3.36.0";
 const doubaoVersionCode = "20800";
 const doubaoDefaultBotId = "7338286299411103781";
 const doubaoCompletionPath = "/chat/completion";
-const doubaoSamanthaPath = "/samantha/chat/completion";
 const doubaoAsyncStreamPath = "/samantha/chat/async/stream";
 const doubaoRiskErrorCodes = [710022002, 710022004];
 const doubaoStorageKeys = ["__tea_cache_tokens_497858", "samantha_web_web_id"];
@@ -156,17 +157,6 @@ function sleep(ms: number, signal?: AbortSignal): Promise<void> {
       resolve();
     }, ms);
     signal?.addEventListener("abort", onAbort, { once: true });
-  });
-}
-
-function findFreePort(): Promise<number> {
-  return new Promise((resolve, reject) => {
-    const server = net.createServer();
-    server.once("error", reject);
-    server.listen(0, "127.0.0.1", () => {
-      const port = (server.address() as AddressInfo).port;
-      server.close(err => (err ? reject(err) : resolve(port)));
-    });
   });
 }
 
@@ -411,9 +401,56 @@ async function injectCookiesToPage(page: MuseCdpClient, account: DoubaoAccountRe
   });
 }
 
+async function restorePageStorage(page: MuseCdpClient, account: DoubaoAccountRecord) {
+  const saved = Object.entries(account.localStorage ?? {}).filter(([key, value]) => Boolean(key && value));
+  if (!saved.length) return;
+  const { origin } = platformMeta(account.platform);
+  await page.send("Page.addScriptToEvaluateOnNewDocument", {
+    source: `try {
+      if (location.origin === ${JSON.stringify(origin)}) {
+        for (const [k, v] of ${JSON.stringify(saved)}) {
+          if (!localStorage.getItem(k)) localStorage.setItem(k, v);
+        }
+      }
+    } catch {}`,
+  }).catch(() => {});
+}
+
 const trackedConversationsByPage = new WeakMap<MuseCdpClient, Set<string>>();
 const pageTaskStartTimeByPage = new WeakMap<MuseCdpClient, number>();
 const localIdToCidByPage = new WeakMap<MuseCdpClient, Map<string, string>>();
+
+// acquireForTask 为每次分配返回独立快照。查额度期间已可查看该账号，生成页就绪后再定位到对应会话。
+const taskViews = new WeakMap<DoubaoAccountRecord, { page?: MuseCdpClient; unbind: () => void }>();
+
+export async function doubaoTaskPage(accountId: string, path?: string): Promise<AccountPage> {
+  const account = await doubaoStore.getAccount(accountId);
+  if (!account) throw Object.assign(new Error("未找到本次任务使用的豆包或 Dola 账号"), { status: 404 });
+  const meta = platformMeta(account.platform);
+  return {
+    executablePath: (await detectDoubaoChromium()).path,
+    proxy: account.proxy,
+    url: path && /^\/chat\/\d{6,32}\/?$/.test(path) ? meta.origin + path : meta.chatUrl,
+    async prepare(page) {
+      await restorePageStorage(page, account);
+      await injectCookiesToPage(page, account);
+    },
+  };
+}
+
+function bindDoubaoTask(account: DoubaoAccountRecord, signal: AbortSignal) {
+  const unbind = bindTaskBrowser(signal, account.id, async () => {
+    const current = taskViews.get(account)?.page;
+    const conversation = current && Array.from(trackedConversationsByPage.get(current) ?? []).at(-1);
+    const path = conversation ? `/chat/${conversation}` : await current?.js<string>("location.pathname", { timeoutMs: 2000 }).catch(() => "");
+    return doubaoTaskPage(account.id, path);
+  });
+  taskViews.set(account, { unbind });
+  return () => {
+    taskViews.delete(account);
+    unbind();
+  };
+}
 
 function trackDoubaoEventsFromStream(page: MuseCdpClient, newEvents: string[]): void {
   const ids = new Set<string>(trackDoubaoConversationExtractOnly(newEvents));
@@ -512,6 +549,8 @@ async function fetchOfficialWithoutWatermark(
   signal?: AbortSignal,
 ): Promise<{
   withoutWatermark: boolean;
+  declined?: boolean;
+  downloads?: Map<string, string>;
   imageUrls: string[];
   videos: Array<{ vid: string; downloadUrl?: string; videoModel?: unknown }>;
 }> {
@@ -541,7 +580,7 @@ async function fetchOfficialWithoutWatermark(
       const data = json && json.data;
       if (!data || json.code !== 0) return {};
       return {
-        withoutWatermark: data.without_watermark === true,
+        withoutWatermark: data.without_watermark,
         downloadImage: data.download_image || {},
         previewImage: data.preview_image || {},
         downloadVideo: data.download_video || {},
@@ -550,10 +589,14 @@ async function fetchOfficialWithoutWatermark(
     } catch { return {}; }
   })()`, { awaitPromise: true, timeoutMs: 15000 }).catch(() => null);
 
-  if (!raw || raw.withoutWatermark !== true) return { withoutWatermark: false, imageUrls: [], videos: [] };
+  if (raw?.withoutWatermark !== true) return { withoutWatermark: false, declined: raw?.withoutWatermark === false, imageUrls: [], videos: [] };
 
+  // 按资源 ID 关联正式下载文件。旧版 Dola 仍用其独立的候选列表。
+  const downloads = new Map<string, string>();
   const imageUrls: string[] = [];
   for (const uri of uris) {
+    const url = raw.downloadImage?.[uri]?.url;
+    if (typeof url === "string" && /^https?:\/\//i.test(url)) downloads.set(uri, url);
     for (const candidate of [raw.downloadImage?.[uri]?.url, raw.previewImage?.[uri]?.url]) {
       if (typeof candidate === "string" && /^https?:\/\//i.test(candidate) && !imageUrls.includes(candidate)) {
         imageUrls.push(candidate);
@@ -571,7 +614,7 @@ async function fetchOfficialWithoutWatermark(
       ...(item.video_model ? { videoModel: item.video_model } : {}),
     });
   }
-  return { withoutWatermark: true, imageUrls, videos };
+  return { withoutWatermark: true, downloads, imageUrls, videos };
 }
 
 function isCleanImageUrlCandidate(url: string): boolean {
@@ -590,14 +633,14 @@ function isCleanImageUrlCandidate(url: string): boolean {
  * 从生成事件块中提取「生成的图片」条目（排除用户上传的参考图 attachment_block），按生成顺序排列。
  * 兼容官方三种返回块：2074 creation_block、10084 rich_media_layout_block、10010 gen_image_block、content_type 2010。
  */
-function extractGeneratedImageEntriesFromEvents(events: string[]): Array<{ key: string; uri: string | null; urls: string[] }> {
-  const byKey = new Map<string, { key: string; uri: string | null; urls: string[] }>();
+type GeneratedImageEntry = { key: string; uri: string | null; urls: string[]; originals?: string[] };
+
+function extractGeneratedImageEntriesFromEvents(events: string[]): GeneratedImageEntry[] {
+  const byKey = new Map<string, GeneratedImageEntry>();
 
   const collectFromImageObj = (image: Record<string, unknown>, fallbackKey?: string) => {
     const rawKey = String(image.key ?? image.uri ?? fallbackKey ?? "").trim();
-    const uriFromKey = image.key && typeof image.key === "string" && /^tos-[a-z0-9-]+\//i.test(image.key)
-      ? image.key
-      : extractTosResourceUri(String(image.key ?? image.uri ?? "")) || extractTosResourceUri(rawKey);
+    const uriFromKey = extractTosResourceUri(String(image.key ?? "")) || extractTosResourceUri(String(image.uri ?? ""));
     const candidates = [
       (image.image_ori_raw as { url?: string } | undefined)?.url,
       (image.image_raw as { url?: string } | undefined)?.url,
@@ -610,26 +653,29 @@ function extractGeneratedImageEntriesFromEvents(events: string[]): Array<{ key: 
     ]
       .filter((u): u is string => typeof u === "string" && /^https?:\/\//i.test(u))
       .map(u => u.replace(/\\u0026/g, "&").replace(/&amp;/g, "&"));
-    // 优先干净候选（image_ori_raw / image_raw / 非 watermark 模板），带水印的 URL 排在最后仅作兜底
+    const originals = [image.image_ori_raw, image.image_raw].map(value => unwrapDoubaoEvent(value)?.url)
+      .filter((url): url is string => typeof url === "string" && /^https?:\/\//i.test(url))
+      .map(url => url.replace(/\\u0026/g, "&").replace(/&amp;/g, "&"));
     const cleanCandidates = candidates.filter(isCleanImageUrlCandidate);
     const orderedUrls = [...cleanCandidates, ...candidates.filter(u => !cleanCandidates.includes(u))];
-    const dedupeKey = uriFromKey || orderedUrls[0] || rawKey;
+    const dedupeKey = uriFromKey || originals[0] || orderedUrls[0] || rawKey;
     if (!dedupeKey) return;
     const existing = byKey.get(dedupeKey);
     if (existing) {
       if (!existing.uri && uriFromKey) existing.uri = uriFromKey;
+      existing.originals = [...new Set([...originals, ...existing.originals ?? []])];
       for (const u of orderedUrls) {
         if (!existing.urls.includes(u)) existing.urls.push(u);
       }
     } else {
-      byKey.set(dedupeKey, { key: dedupeKey, uri: uriFromKey, urls: orderedUrls });
+      byKey.set(dedupeKey, { key: dedupeKey, uri: uriFromKey, urls: orderedUrls, originals });
     }
   };
 
   const readCreations = (creations: unknown) => {
     if (!Array.isArray(creations)) return;
     for (const c of creations as Array<Record<string, unknown>>) {
-      if (!c || c.type !== 1) continue;
+      if (!c || Number(c.type) !== 1) continue;
       const image = unwrapDoubaoEvent(c.image) as Record<string, unknown> | null;
       if (image) collectFromImageObj(image, typeof c.id === "string" ? c.id : undefined);
     }
@@ -640,7 +686,7 @@ function extractGeneratedImageEntriesFromEvents(events: string[]): Array<{ key: 
     if (!block) return;
     const bt = Number(block.block_type);
     const content = unwrapDoubaoEvent(block.content) ?? {};
-    const contentObj = (block.content_obj as Record<string, unknown> | undefined) ?? {};
+    const contentObj = unwrapDoubaoEvent(block.content_obj) ?? {};
     if (bt === 2074) {
       readCreations(
         (content.creation_block as Record<string, unknown> | undefined)?.creations
@@ -650,10 +696,11 @@ function extractGeneratedImageEntriesFromEvents(events: string[]): Array<{ key: 
       );
     } else if (bt === 10084) {
       const layout = (content.rich_media_layout_block ?? contentObj.rich_media_layout_block ?? content) as Record<string, unknown>;
+      readCreations(layout.creations);
       const media = Array.isArray(layout?.media) ? layout.media as Array<Record<string, unknown>> : [];
       for (const item of media) {
         const creation = unwrapDoubaoEvent(item?.creation) as Record<string, unknown> | null;
-        if (!creation || creation.type !== 1) continue;
+        if (!creation || Number(creation.type) !== 1) continue;
         const image = unwrapDoubaoEvent(creation.image) as Record<string, unknown> | null;
         if (image) collectFromImageObj(image);
       }
@@ -677,7 +724,9 @@ function extractGeneratedImageEntriesFromEvents(events: string[]): Array<{ key: 
     if (depth > 5) return;
     const container = unwrapDoubaoEvent(val);
     if (!container) return;
-    if (container.user_type === 1 || container.role === "user") return;
+    if (Number(container.user_type) === 1 || container.role === "user") return;
+    if (Array.isArray(container)) return readBlocks(container);
+    if (container.block_type) readBlock(container);
     if (container.message) readContainer(container.message, depth + 1);
     const data = unwrapDoubaoEvent(container.event_data);
     if (data) readContainer(data, depth + 1);
@@ -696,7 +745,7 @@ function extractGeneratedImageEntriesFromEvents(events: string[]): Array<{ key: 
         collectFromImageObj({ ...item, key: item.key ?? item.uri ?? item.id });
       }
     }
-    const packets = unwrapDoubaoEvent((container.ext as Record<string, unknown> | undefined)?.creation_full_content);
+    const packets = unwrapDoubaoEvent(unwrapDoubaoEvent(container.ext)?.creation_full_content);
     if (Array.isArray(packets)) {
       for (const p of packets as Array<{ BlockInfo?: { BlockContent?: unknown } }>) {
         const bc = p?.BlockInfo?.BlockContent;
@@ -747,7 +796,8 @@ type PulledDoubaoChain = {
   statusCode: number;
   messageCount: number;
   text: string;
-  imageEntries: Array<{ key: string; uri: string | null; urls: string[] }>;
+  imageEntries: GeneratedImageEntry[];
+  needsImageConfirmation?: boolean;
   videos: PulledChainVideo[];
 };
 
@@ -769,6 +819,7 @@ export async function pullDoubaoChainMessages(
   conversationId: string,
   platform: DoubaoPlatform,
   signal?: AbortSignal,
+  includeImageResources = false,
 ): Promise<PulledDoubaoChain> {
   signal?.throwIfAborted();
   if (!/^\d{6,32}$/.test(conversationId)) {
@@ -865,22 +916,27 @@ export async function pullDoubaoChainMessages(
         else if (p && typeof p === "object" && typeof p.text === "string") text += p.text + "\n";
       } catch {}
     }
-    if (!blocks && Array.isArray(m.content_block)) blocks = m.content_block as unknown[];
-    if (blocks?.length) {
-      syntheticEvents.push(JSON.stringify({ ...m, content_block: blocks }));
-      collectBlocks(blocks);
-    }
+    if (!blocks?.length && Array.isArray(m.content_block)) blocks = m.content_block;
+    if (!blocks?.length && Array.isArray(m.content)) blocks = m.content;
+    if (blocks?.length) collectBlocks(blocks);
+    if (blocks?.length || includeImageResources) syntheticEvents.push(JSON.stringify(blocks ? { ...m, content_block: blocks } : m));
   }
 
-  // Also collect URLs from stringified video_model fallback (handles nested shapes)
   const allImageEntries = extractGeneratedImageEntriesFromEvents(syntheticEvents)
-    .filter(entry => !isLikelyPlaceholderImageEntry(entry));
+    .filter(entry => includeImageResources || !isLikelyPlaceholderImageEntry(entry));
+  // 仅原会话首轮明确询问是否开始生图、且没有任何工具调用或媒体时才允许确认。
+  const needsImageConfirmation = includeImageResources && statusCode === 0 && rawMsgs.length === 2
+    && syntheticEvents.length === 1 && !allImageEntries.length
+    && !/doubao_create_picture|image_generation|async_task_id|rc_gen_image|image_ori|image_preview|gen_image_block/i.test(syntheticEvents[0]!)
+    && /(?:do you want me to|would you like me to|shall i) (?:directly )?(?:launch|start|generate|create)(?: the)? (?:image|picture)[^?\n]{0,90}\?\s*$|(?:是否|要我|需要我|要不要)(?:直接|现在|立即|开始|为你|帮你|按此提示词){0,4}(?:生成图片|生图|出图)(?:吗)?[？?]\s*$/i.test(text)
+    && !/another (?:image|picture)|regenerat|再生成|重新生成|正在生成/.test(text);
 
   return {
     statusCode,
     messageCount: rawMsgs.length,
     text: text.trim(),
     imageEntries: allImageEntries,
+    needsImageConfirmation,
     videos: [...videosByKey.values()],
   };
 }
@@ -1038,6 +1094,7 @@ export async function withDoubaoAccountPage<T>(
   let proxyRelay: MuseProxyRelay | null = null;
   let handle: WorkerChromeHandle | null = null;
   let pageCdp: MuseCdpClient | null = null;
+  const view = taskViews.get(account);
 
   try {
     const args = [
@@ -1100,6 +1157,7 @@ export async function withDoubaoAccountPage<T>(
     }
 
     pageCdp = await new MuseCdpClient().connect(pageTarget.webSocketDebuggerUrl);
+    if (view) view.page = pageCdp;
     pageTaskStartTimeByPage.set(pageCdp, Date.now());
     await pageCdp.send("Network.enable");
     await pageCdp.send("Page.enable");
@@ -1124,20 +1182,7 @@ export async function withDoubaoAccountPage<T>(
     //   不注入 → 出图；只注入 webdriver 隐藏脚本 → 710022004；只注入 localStorage → 出图。
     // 这里只做一件无害的事：在页面脚本运行前预埋账号已保存的埋点 web_id（localStorage），
     // 帮助设备指纹在首个请求时就已就位，不触碰任何 navigator 属性。
-    const savedStorageEntries = Object.entries(account.localStorage ?? {}).filter(([k, v]) => Boolean(k && v));
-    if (savedStorageEntries.length) {
-      await pageCdp
-        .send("Page.addScriptToEvaluateOnNewDocument", {
-          source: `try {
-            if (location.origin === ${JSON.stringify(meta.origin)}) {
-              for (const [k, v] of ${JSON.stringify(savedStorageEntries)}) {
-                if (!localStorage.getItem(k)) localStorage.setItem(k, v);
-              }
-            }
-          } catch {}`,
-        })
-        .catch(() => {});
-    }
+    await restorePageStorage(pageCdp, account);
 
     await injectCookiesToPage(pageCdp, account);
     await navigateWithRetry(pageCdp, meta.chatUrl, signal);
@@ -1156,6 +1201,7 @@ export async function withDoubaoAccountPage<T>(
 
     return result;
   } finally {
+    view?.unbind();
     // 无论成功、失败还是取消，都在关闭页面之前归档本次后台任务新建的官方会话（只归档不删除）。
     if (pageCdp) {
       await archiveTrackedDoubaoConversations(pageCdp, account.platform).catch(() => {});
@@ -1737,14 +1783,7 @@ export async function startDoubaoInteractiveSession(params: {
           try {
             await pageCdp.send("Network.enable");
             await pageCdp.send("Page.enable");
-            const savedLs = Object.entries(existingAccount.localStorage ?? {}).filter(([k, v]) => Boolean(k && v));
-            if (savedLs.length > 0) {
-              await pageCdp
-                .send("Page.addScriptToEvaluateOnNewDocument", {
-                  source: `try { if (location.origin === ${JSON.stringify(meta.origin)}) { for (const [k, v] of ${JSON.stringify(savedLs)}) { if (!localStorage.getItem(k)) localStorage.setItem(k, v); } } } catch {}`,
-                })
-                .catch(() => {});
-            }
+            await restorePageStorage(pageCdp, existingAccount);
             if (mode === "verify" || mode === "session") {
               await injectCookiesToPage(pageCdp, existingAccount);
             }
@@ -2539,7 +2578,7 @@ export async function runDoubaoSignedStream(
   path: string,
   timeoutMs: number,
   signal?: AbortSignal,
-  onChunk?: (totalEvents: number) => void,
+  onChunk?: (totalEvents: number, chunk: string[]) => void | Promise<void>,
 ): Promise<string[]> {
   const requestId = `db_${Date.now().toString(36)}_${randomHex(6)}`;
   const events: string[] = [];
@@ -2566,9 +2605,9 @@ export async function runDoubaoSignedStream(
       if (pulled.events.length) {
         events.push(...pulled.events);
         trackDoubaoEventsFromStream(page, pulled.events);
-        onChunk?.(events.length);
+        await onChunk?.(events.length, pulled.events);
       }
-      if (pulled.error) throw new Error(pulled.error);
+      if (pulled.error) throw Object.assign(new Error(pulled.error), { partialEvents: events });
       if (pulled.done) return events;
     }
     throw Object.assign(new Error("豆包接口流式响应超时"), { partialEvents: events });
@@ -3068,12 +3107,195 @@ function buildDoubaoImageChatAbilityPayload(
   };
 }
 
+const imageResourceId = z.string().max(1024).regex(/^tos-[a-z0-9-]+\/[^\\\s?~#&]+$/i);
+const doubaoImageReceipt = z.strictObject({
+  browserResult: z.literal("doubaoImage"),
+  accountId: z.string().regex(/^doubao_[a-f0-9]{10}$/),
+  path: z.string().regex(/^\/chat\/\d{6,32}$/).nullable(),
+  count: z.number().int().min(1).max(4),
+  uris: z.array(imageResourceId).max(4),
+  model: z.string().min(1).max(80),
+  ratio: z.string().max(16),
+  confirmed: z.boolean().optional(),
+});
+type ImageReceipt = z.infer<typeof doubaoImageReceipt>;
+type ImageCallbacks = Pick<DoubaoGenerateImageParams, "signal" | "onProgress" | "saveReceipt">;
+
+function imageConversation(events: string[]) {
+  for (const raw of events) {
+    const event = unwrapDoubaoEvent(raw);
+    const data = unwrapDoubaoEvent(event?.event_data) ?? event;
+    for (const obj of [event?.ack_client_meta, data?.ack_client_meta, event?.msg_finish_attr, data?.message, data]) {
+      const id = unwrapDoubaoEvent(obj)?.conversation_id;
+      if (typeof id === "string" && /^\d{6,32}$/.test(id)) return id;
+    }
+  }
+  return extractConversationIdsFromEvents(events)[0];
+}
+
+function usableOriginal(url: string, uri: string, official: boolean) {
+  if (!/^https?:\/\//i.test(url)) return false;
+  const resource = extractTosResourceUri(url);
+  if (resource && resource !== uri) return false;
+  let value: string;
+  try { value = decodeURIComponent(url).toLowerCase(); } catch { return false; }
+  const clean = /cgen_wm0(?!\d)|[?&]lr=unwatermarked(?:&|$)/.test(value);
+  const rest = value.replace(/cgen_wm0(?!\d)|[?&]lr=unwatermarked(?=&|$)/g, "");
+  if (/watermark|(?:^|[_/-])l?wm[_1-9]|_lwm|logo_type=1|downsize|preview|image[-_]thumb|_pre_/.test(rest)) return false;
+  return official || (clean && resource === uri);
+}
+
+async function confirmImageStart(page: MuseCdpClient, cid: string, receipt: ImageReceipt, signal?: AbortSignal) {
+  const text = `Yes, start generating one image now using the image generation tool with ${receipt.model}, aspect ratio ${receipt.ratio}. Use my original prompt and references in this conversation.`;
+  const payload = {
+    client_meta: { local_conversation_id: "", conversation_id: cid, bot_id: doubaoDefaultBotId, last_section_id: "", last_message_index: null },
+    messages: [{
+      local_message_id: randomUUID(), message_status: 0,
+      content_block: [{ block_type: 10000, content: { text_block: { text } }, block_id: randomUUID(), parent_id: "", meta_info: [], extra_info: {} }],
+    }],
+    option: { create_time_ms: Date.now(), need_create_conversation: false, is_regen: false, agent_mode: 1,
+      unique_key: randomUUID(), sse_recv_event_options: { support_chunk_delta: true } },
+    ext: { agent_mode: "1", sub_conv_firstmet_type: "0", is_finish: "1" },
+  };
+  const events = await runDoubaoSignedStream(page, payload, doubaoCompletionPath, 120_000, signal)
+    .catch(error => {
+      signal?.throwIfAborted();
+      return (error as { partialEvents?: string[] }).partialEvents ?? [];
+    });
+  const error = parseDoubaoStreamErrors(events).error;
+  const entries = extractGeneratedImageEntriesFromEvents(events);
+  if (error && !entries.length) throw error;
+  return entries;
+}
+
+// 仅使用生成块中的资源。预览地址可以帮助定位资源，但不能当成成品下载。
+async function collectDoubaoOriginals(
+  page: MuseCdpClient, account: DoubaoAccountRecord, receipt: ImageReceipt,
+  initial: GeneratedImageEntry[], { signal, onProgress, saveReceipt }: ImageCallbacks,
+): Promise<DoubaoGeneratedAsset[]> {
+  const taskId = assignedTaskId(signal);
+  const cid = receipt.path?.slice(6);
+  const sources = new Map<string, string[]>();
+  const assets = new Map<string, DoubaoGeneratedAsset>();
+  const started = Date.now();
+  let pending = initial;
+  let rejections = 0;
+  let replyText = "";
+  for (let round = 0; ; round++) {
+    signal?.throwIfAborted();
+    if (cid && (round || !pending.length)) {
+      const chain = await pullDoubaoChainMessages(page, cid, "doubao", signal, true).catch(() => null);
+      signal?.throwIfAborted();
+      pending = chain?.imageEntries ?? [];
+      if (chain?.text) replyText = chain.text;
+      if (!receipt.uris.length && !receipt.confirmed && chain?.needsImageConfirmation) {
+        await waitForPlatformReady(page, "doubao", true, 60000, signal);
+        // 先记录确认动作，即使确认后的网络响应丢失，也只会继续查询同一会话。
+        receipt.confirmed = true;
+        await saveReceipt?.({ ...receipt, uris: [] });
+        signal?.throwIfAborted();
+        console.info("[豆包原会话确认开始生图]", { taskId });
+        onProgress?.({ stage: "generating", percent: 86, message: "豆包正在等待确认，已在原会话确认开始生图…" });
+        pending = await confirmImageStart(page, cid, receipt, signal);
+      }
+      if (!receipt.uris.length && (!round || round % 5 === 0)) {
+        console.info("[豆包原图查询]", { taskId, round, status: chain?.statusCode, messages: chain?.messageCount, entries: pending.length });
+      }
+      if (!receipt.uris.length && !pending.length && chain && isDoubaoImagePointQuotaText(chain.text)) {
+        throw new Error("豆包提示点数不足，请查看原会话，未重复提交");
+      }
+    }
+    const previous = receipt.uris.length;
+    for (const entry of pending) {
+      const uri = extractTosResourceUri(entry.uri ?? "") ?? [...entry.originals ?? [], ...entry.urls].map(extractTosResourceUri).find(Boolean);
+      if (!uri || !imageResourceId.safeParse(uri).success || /user-avatar|passport-sign|app_icon|9a2cc9beb40cb5f3e801a803dec2aa47/i.test(uri)) continue;
+      if (receipt.uris.length < receipt.count && !receipt.uris.includes(uri)) receipt.uris.push(uri);
+      if (receipt.uris.includes(uri) && entry.originals?.length) sources.set(uri, entry.originals);
+    }
+    pending = [];
+    if (receipt.uris.length !== previous) await saveReceipt?.({ ...receipt, uris: [...receipt.uris] });
+    if (!receipt.uris.length && (!cid || Date.now() - started > 300_000)) {
+      throw new Error("未取得豆包图片资源，请查看原会话，未重复提交");
+    }
+
+    const missing = receipt.uris.filter(uri => !assets.has(uri));
+    if (missing.length) {
+      onProgress?.({ stage: "downloading", percent: 90, exact: true, message: round
+        ? `豆包已生成图片，正在第 ${round} 次重试取回原图，不会重新生成…`
+        : "正在从豆包获取官方无水印原图…" });
+      const result = await fetchOfficialWithoutWatermark(page, { uris: missing }, signal);
+      signal?.throwIfAborted();
+      rejections = result.declined ? rejections + 1 : 0;
+      if (rejections >= 3) throw new Error("豆包未允许导出无水印原图，请在原账号查看作品和导出权限。未保存预览图，未重新生成。");
+      for (const uri of missing) {
+        const official = result.downloads?.get(uri);
+        const candidates = new Set([official, ...sources.get(uri) ?? []]);
+        for (const url of candidates) {
+          signal?.throwIfAborted();
+          if (result.declined || !url || !usableOriginal(url, uri, url === official)) continue;
+          try {
+            // 逐个尝试，只有同一文件的不同网络路径可以并发。
+            const { data } = await downloadMediaBytes(page, url, account, "image", signal);
+            const image = new Bun.Image(data, { maxPixels: 48_000_000 });
+            const { width, height, format } = await image.metadata();
+            if (Math.max(width, height) < 1024 || !["png", "jpeg", "webp"].includes(format)) continue;
+            await image.resize(32, 32).png().bytes();
+            signal?.throwIfAborted();
+            assets.set(uri, { mediaType: "image", type: "binary", data, mimeType: "image/" + format });
+            console.info("[豆包原图取回]", { taskId,
+              index: receipt.uris.indexOf(uri), source: url === official ? "official_download" : "explicit_original",
+              retry: round, width, height, bytes: data.byteLength, sha256: createHash("sha256").update(data).digest("hex"),
+            });
+            break;
+          } catch {
+            signal?.throwIfAborted();
+          }
+        }
+      }
+      if (assets.size === receipt.uris.length && (assets.size === receipt.count || !cid || round >= 2)) {
+        onProgress?.({ stage: "saving", percent: 98, exact: true, message: "豆包原图已取回，正在保存…" });
+        return receipt.uris.map(uri => assets.get(uri)!);
+      }
+      console.warn("[豆包原图待取回]", { taskId, retry: round, received: assets.size, resources: receipt.uris.length,
+        export: result.declined ? "declined" : result.withoutWatermark ? "allowed" : "unavailable",
+        downloads: result.downloads?.size ?? 0 });
+    } else if (assets.size && round >= 2) {
+      return receipt.uris.map(uri => assets.get(uri)!);
+    } else {
+      onProgress?.({ stage: "generating", percent: 86, replyText, message: "正在等待豆包原会话的图片结果…" });
+    }
+    await sleep(receipt.uris.length ? Math.min(30_000, 4000 * (round + 1)) : 4000, signal);
+  }
+}
+
+export async function resumeDoubaoImage(data: ProviderTaskData, signal?: AbortSignal,
+  onProgress?: ImageCallbacks["onProgress"], saveReceipt?: ImageCallbacks["saveReceipt"]) {
+  const saved = doubaoImageReceipt.safeParse(data);
+  if (!saved.success || (!saved.data.path && !saved.data.uris.length)) throw new Error("豆包原图回执无效，未重新生成");
+  const receipt = saved.data;
+  console.info("[豆包原图续取]", { taskId: assignedTaskId(signal), resources: receipt.uris.length });
+  const { account, release } = await doubaoStore.acquireForTask(new Set(), signal, {
+    platform: "doubao", pool: "image", resultAccountId: receipt.accountId,
+  });
+  const unbind = signal && bindDoubaoTask(account, signal);
+  try {
+    return await withDoubaoAccountPage(account, async ({ page }) => {
+      trackDoubaoConversation(page, receipt.path?.slice(6));
+      return collectDoubaoOriginals(page, account, receipt, [], { signal, onProgress, saveReceipt });
+    }, signal);
+  } finally {
+    unbind?.();
+    release();
+  }
+}
+
 async function runDoubaoImageOnPage(
   page: MuseCdpClient,
   account: DoubaoAccountRecord,
   params: DoubaoGenerateImageParams,
   refs: MaterializedRef[],
   timeoutMs: number,
+  attemptState: { sent: boolean },
 ): Promise<DoubaoGeneratedAsset[]> {
   params.onProgress?.({ stage: "submitting", percent: 12, message: "正在连接豆包页面…" });
   await waitForPlatformReady(page, account.platform, account.platform === "doubao", 60000, params.signal);
@@ -3093,242 +3315,43 @@ async function runDoubaoImageOnPage(
   const attachments = refs.length ? await uploadDoubaoRefFilesToTos(page, refs, params.signal) : [];
   params.onProgress?.({ stage: "submitting", percent: 26, message: `正在向豆包提交 ${modelDisplay} 生图任务…` });
 
-  let events: string[] = [];
-  try {
-    events = await runDoubaoSignedStream(
-      page,
-      buildDoubaoImageChatAbilityPayload(modelDisplay, ratio, enPrompt, attachments),
-      doubaoCompletionPath,
-      timeoutMs,
-      params.signal,
-      n => {
-        params.onProgress?.({ stage: "generating", percent: Math.min(86, 32 + n * 2), message: `豆包 ${modelDisplay} 图片生成中…` });
-      },
-    );
-  } catch (streamErr) {
-    if (params.signal?.aborted) throw streamErr;
-    const partial = (streamErr as { partialEvents?: string[] } | null)?.partialEvents;
-    if (/接口流式响应超时/.test(streamErr instanceof Error ? streamErr.message : String(streamErr)) && partial?.length) {
-      events = partial;
-      console.log(`[Doubao:${account.label}] SSE 流超时但已收到 ${partial.length} 个事件，转官方消息链继续等待成品`);
-    } else {
-      throw streamErr;
-    }
-  }
-  let parsed = parseDoubaoStreamErrors(events);
-  for (const cid of extractConversationIdsFromEvents(events)) trackDoubaoConversation(page, cid);
-  const doubaoImgCids = extractConversationIdsFromEvents(events).filter(cid => /^\d{15,24}$/.test(cid));
-  if (parsed.error) {
-    if (isDoubaoImagePointQuotaText(parsed.text, events.join("\n"))) {
-      throw Object.assign(new Error(`豆包生图点数不足：${parsed.text.slice(0, 100)}`), { code: "DOUBAO_QUOTA_LIMIT" });
-    }
-    throw parsed.error;
-  }
-  const rawImgJoined = events.join("\n");
-  if (!extractGeneratedImageEntriesFromEvents(events).length && isDolaImageDailyQuotaText(parsed.text, rawImgJoined) && /doubao_create_picture/.test(rawImgJoined)) {
-    throw Object.assign(new Error("豆包生图点数不足：官方返回当前创作额度/点数不可用，请在豆包官网充值点数或购买额度包后重试。"), { code: "DOUBAO_QUOTA_LIMIT" });
-  }
-  if (!extractGeneratedImageEntriesFromEvents(events).length && isDoubaoImagePointQuotaText(parsed.text, rawImgJoined)) {
-    throw Object.assign(new Error(`豆包生图点数不足（官方提示：${(parsed.text || "额度点数不足").slice(0, 80)}），请在豆包官网充值点数后重试。`), { code: "DOUBAO_QUOTA_LIMIT" });
-  }
-
-  let entries = extractGeneratedImageEntriesFromEvents(events).filter(e => !isLikelyPlaceholderImageEntry(e));
-
-  // 若签名主通道未产出图片块（极少数路由/配置差异），回退 /samantha/chat/completion 生图技能
-  if (!entries.length) {
-    params.onProgress?.({ stage: "generating", percent: 34, message: "正在切换豆包生图技能通道…" });
-    const samanthaPayload = {
-      messages: [
-        {
-          content: JSON.stringify({ text: enPrompt, model: mapImageSkillModel(modelDisplay), ratio }),
-          content_type: 2009,
-          attachments: attachments.map(item => ({
-            type: "image",
-            key: item.uri,
-            extra: { refer_types: "overall" },
-          })),
-          references: [],
-          skill: {
-            skill_type: 3,
-            skill_type_no_default: 3,
-            skill_id: "3",
-            skill_id_no_default: "3",
-          },
-        },
-      ],
-      completion_option: {
-        is_regen: false,
-        with_suggest: true,
-        need_create_conversation: true,
-        launch_stage: 1,
-        is_replace: false,
-        is_delete: false,
-        is_ai_playground: false,
-        memory_type: 2,
-        message_from: 0,
-        use_deep_think: false,
-        use_auto_cot: false,
-        resend_for_regen: false,
-        enable_commerce_credit: false,
-        action_bar_skill_id: 3,
-      },
-      evaluate_option: { web_ab_params: "" },
-      local_conversation_id: `local_${randomHex(16)}`,
-      local_message_id: `msg_${randomHex(16)}`,
-    };
-    events = await runDoubaoSignedStream(page, samanthaPayload, doubaoSamanthaPath, timeoutMs, params.signal, n => {
-      params.onProgress?.({ stage: "generating", percent: Math.min(86, 34 + n * 3), message: `豆包 ${modelDisplay} 图片生成中…` });
-    });
-    parsed = parseDoubaoStreamErrors(events);
-    if (parsed.error) throw parsed.error;
-    for (const cid of extractConversationIdsFromEvents(events)) trackDoubaoConversation(page, cid);
-    entries = extractGeneratedImageEntriesFromEvents(events);
-  }
-
-  if (!entries.length && !parsed.imageUrls.length && !doubaoImgCids.length) {
-    throw new Error(`豆包未返回生成图片（收到 ${events.length} 个事件${parsed.text ? `，回复：${parsed.text.slice(0, 120)}` : ""}）`);
-  }
-
-  if (!entries.length) {
-    entries = parsed.imageUrls
-      .filter(u => isCleanImageUrlCandidate(u) && !/9a2cc9beb40cb5f3e801a803dec2aa47|user-avatar/i.test(u))
-      .map((url) => ({ key: url, uri: extractTosResourceUri(url), urls: [url] }));
-  }
-
-  params.onProgress?.({ stage: "downloading", percent: 90, exact: true, message: "正在通过官方无水印接口取回高清原图…" });
-
-  // 若 SSE 尚未给出 image_ori_raw / image_raw 干净原图，通过官方 /im/chain/single 轮询最终完成块（最多 40s）
-  const hasRawCleanNow = entries.some(e => e.urls.some(u => isCleanImageUrlCandidate(u) && /image_ori_raw|ppe_image_raw|image_raw|cgen_wm0/i.test(u)));
-  if ((!hasRawCleanNow || !entries.length) && doubaoImgCids.length) {
-    // 取消 40s 硬超时：官方原图块未落库前持续轮询消息链直到拿到干净原图（无硬时限，只受取消与额度错误约束）。
-    let chainStableSince = 0;
-    for (;;) {
-      params.signal?.throwIfAborted();
-      await sleep(4000, params.signal);
-      const pulled = await pullDoubaoChainMessages(page, doubaoImgCids[0]!, "doubao", params.signal).catch(() => null);
-      if (!pulled) continue;
-      if (isDoubaoImagePointQuotaText(pulled.text) || isDolaImageDailyQuotaText(pulled.text)) {
-        throw Object.assign(new Error("豆包生图点数不足或当前权益受限，将在其它账号重试。"), { code: "DOUBAO_QUOTA_LIMIT" });
-      }
-      if (pulled.imageEntries.length) {
-        const merged = new Map<string, { key: string; uri: string | null; urls: string[] }>();
-        for (const e of [...pulled.imageEntries, ...entries]) merged.set(e.uri || e.key, e);
-        entries = [...merged.values()];
-        const hasRawNow = entries.some(e => e.urls.some(u => isCleanImageUrlCandidate(u) && /image_ori_raw|ppe_image_raw|image_raw|cgen_wm0/i.test(u)));
-        if (hasRawNow) break;
-        if (!chainStableSince) chainStableSince = Date.now();
-        if (Date.now() - chainStableSince >= 180_000) break; // 已有候选图但原图标记迟迟未更新时先尝试无水印接口，失败仍由外层换号重试
-      }
-      params.onProgress?.({ stage: "generating", percent: 86, message: "正在等待豆包官方高清原图落库…" });
-    }
-  }
-
-  // 1. 批量调用官方 get_without_watermark 获取每张图对应的 cgen_wm0 无水印原图地址
-  const targetEntries = entries.slice(0, count);
-  const collectUriOfEntry = (e: { uri?: string | null; urls?: string[] }): string | null =>
-    e.uri || (e.urls || []).map(u => extractTosResourceUri(u)).find((u): u is string => Boolean(u)) || null;
-  const allTargetUris = [...new Set([
-    ...targetEntries.map(e => collectUriOfEntry(e)),
-    ...parsed.imageUrls.map(u => extractTosResourceUri(u)),
-  ])].filter((u): u is string => typeof u === "string" && Boolean(u) && /rc_gen_image|a9rns2rl98/i.test(u));
-  const officialByUri = new Map<string, string>();
-  if (allTargetUris.length) {
-    const cleanBatch = await fetchOfficialWithoutWatermark(page, { uris: allTargetUris }, params.signal)
-      .catch(() => ({ withoutWatermark: false, imageUrls: [] as string[], videos: [] }));
-    if (cleanBatch.withoutWatermark) {
-      // fetchOfficialWithoutWatermark 已按 uris 传入顺序展开每个 uri 的 download/preview URL，因此当数量>=uris 时顺序对应
-      if (cleanBatch.imageUrls.length === allTargetUris.length) {
-        allTargetUris.forEach((uri, idx) => {
-          const u = cleanBatch.imageUrls[idx];
-          if (u) officialByUri.set(uri, u);
-        });
-      } else {
-        for (const uri of allTargetUris) {
-          const single = await fetchOfficialWithoutWatermark(page, { uris: [uri] }, params.signal)
-            .catch(() => ({ withoutWatermark: false, imageUrls: [] as string[], videos: [] }));
-          const first = single.withoutWatermark && single.imageUrls.length ? single.imageUrls[0]! : undefined;
-          if (first) officialByUri.set(uri, first);
-        }
-      }
-    }
-  }
-
-  // 2. 优先官方 cgen_wm0 无水印原图，其次 image_ori_raw / image_raw 干净原图；并发竞速下载避免单个 CDN 黑洞拖慢整单
-  const assets: DoubaoGeneratedAsset[] = [];
-  const seenDownloadKeys = new Set<string>();
-  const orderedCandidates: Array<{ uri: string | null; urls: string[] }> = [];
-  for (const entry of targetEntries) {
-    const entryUri = collectUriOfEntry(entry);
-    const officialU = (entryUri ? officialByUri.get(entryUri) : undefined) || (allTargetUris.length === 1 && officialByUri.get(allTargetUris[0]!) ? officialByUri.get(allTargetUris[0]!) : undefined);
-    orderedCandidates.push({
-      uri: entryUri,
-      urls: [
-        ...(officialU ? [officialU] : []),
-        ...entry.urls.filter(isCleanImageUrlCandidate),
-      ],
-    });
-  }
-  for (const uri of allTargetUris) {
-    const u = officialByUri.get(uri);
-    if (u && !orderedCandidates.some(c => c.urls.includes(u))) {
-      orderedCandidates.unshift({ uri, urls: [u] });
-    }
-  }
-
-  const downloadStartAt = Date.now();
-  const downloadOneCandidate = async (cand: { uri: string | null; urls: string[] }) => {
-    if (!cand.urls.length) return null;
-    const batchUrls = cand.urls.slice(0, 4);
-    try {
-      const dl = await Promise.any(batchUrls.map(u => downloadMediaBytes(page, u, account, "image", params.signal)));
-      return dl.data.byteLength >= 30_000 ? dl : null;
-    } catch {
-      for (const u of cand.urls.slice(4, 8)) {
-        try {
-          const dl = await downloadMediaBytes(page, u, account, "image", params.signal);
-          if (dl.data.byteLength >= 30_000) return dl;
-        } catch {}
-      }
-      console.warn(`[Doubao:${account.label}] 候选无水印地址并发下载均未成功: ${(cand.urls[0] || cand.uri || "").slice(0, 90)}`);
-      return null;
-    }
+  const receipt: ImageReceipt = { browserResult: "doubaoImage", accountId: account.id, path: null, count, uris: [], model: modelDisplay, ratio };
+  const rememberConversation = async (events: string[]) => {
+    if (receipt.path) return;
+    const cid = imageConversation(events);
+    if (!cid) return;
+    receipt.path = `/chat/${cid}`;
+    trackDoubaoConversation(page, cid);
+    await params.saveReceipt?.({ ...receipt, uris: [] });
   };
 
-  const pendingCandidates = orderedCandidates.filter(c => {
-    const k = c.uri ?? c.urls[0] ?? "";
-    if (!k || seenDownloadKeys.has(k)) return false;
-    seenDownloadKeys.add(k);
-    return true;
-  });
-  for (let i = 0; i < pendingCandidates.length && assets.length < count; i += Math.max(2, count * 2)) {
-    if (Date.now() - downloadStartAt > 75_000) break;
+  const payload = buildDoubaoImageChatAbilityPayload(modelDisplay, ratio, enPrompt, attachments);
+  let events: string[];
+  attemptState.sent = true;
+  console.info("[豆包图片提交]", { taskId: assignedTaskId(params.signal), model: modelDisplay, count, ratio });
+  try {
+    events = await runDoubaoSignedStream(page, payload, doubaoCompletionPath, timeoutMs, params.signal, async (n, chunk) => {
+      await rememberConversation(chunk);
+      params.onProgress?.({ stage: "generating", percent: Math.min(86, 32 + n * 2), message: `豆包 ${modelDisplay} 图片生成中…` });
+    });
+  } catch (error) {
     params.signal?.throwIfAborted();
-    const slice = pendingCandidates.slice(i, i + Math.max(2, count * 2));
-    const settled = await Promise.all(slice.map(c => downloadOneCandidate(c)));
-    for (const dl of settled) {
-      if (assets.length >= count) break;
-      if (dl) assets.push({ mediaType: "image", type: "binary", data: dl.data, mimeType: dl.mimeType });
+    const partial = (error as { partialEvents?: string[] })?.partialEvents;
+    if (!partial?.length) throw error;
+    events = partial;
+  }
+  await rememberConversation(events);
+  const parsed = parseDoubaoStreamErrors(events);
+  const entries = extractGeneratedImageEntriesFromEvents(events);
+  if (!entries.length) {
+    if (parsed.error) throw parsed.error;
+    const raw = events.join("\n");
+    if (isDoubaoImagePointQuotaText(parsed.text, raw) || (isDolaImageDailyQuotaText(parsed.text, raw) && /doubao_create_picture/.test(raw))) {
+      throw Object.assign(new Error("豆包生图点数不足或当前权益受限"), { code: "DOUBAO_QUOTA_LIMIT" });
     }
+    if (!receipt.path) throw new Error("未取得豆包生图回执，请先查看原账号，未重复提交");
   }
-
-  if (assets.length < count && Date.now() - downloadStartAt < 110_000) {
-    for (const entry of entries) {
-      if (assets.length >= count || Date.now() - downloadStartAt > 110_000) break;
-      try {
-        const dl = await downloadImageWithoutWatermark(page, entry.urls.filter(isCleanImageUrlCandidate), entry.uri ? [entry.uri] : [], account, params.signal);
-        if (dl.data.byteLength >= 30_000) {
-          assets.push({ mediaType: "image", type: "binary", data: dl.data, mimeType: dl.mimeType });
-        }
-      } catch {}
-    }
-  }
-
-  if (!assets.length) {
-    throw new Error("豆包图片无水印原图下载失败（官方无水印接口与原图直链均未返回可用图片）");
-  }
-
-  params.onProgress?.({ stage: "saving", percent: 98, exact: true, message: "无水印原图取回完成，正在保存…" });
-  return assets.slice(0, count);
+  return collectDoubaoOriginals(page, account, receipt, entries, params);
 }
 
 // ========================= Doubao DOM Video Composer Automation =========================
@@ -5690,17 +5713,6 @@ function mapAbilityModel(model: string): string {
   return "seedance_v2.0_std";
 }
 
-/** 生图模型在 /samantha 生图技能（content_type 2009）里使用的 model 字段。 */
-function mapImageSkillModel(model: string): string {
-  const v = model.trim().toLowerCase();
-  if (/5\.5/.test(v)) return "seedream-5.5";
-  if (/5\.0\s*pro/.test(v)) return "seedream-5.0-pro";
-  if (/5\.0\s*flash/.test(v)) return "seedream-5.0-flash";
-  if (/4\.5/.test(v)) return "seedream-4.5";
-  if (/4\.0/.test(v)) return "seedream-4.0";
-  if (/3\.0/.test(v)) return "seedream-3.0";
-  return "seedream-4.5";
-}
 
 async function runDoubaoVideoApiFallback(
   page: MuseCdpClient,
@@ -7924,14 +7936,14 @@ type VideoAttemptRunner = (
   attemptState: { sent: boolean },
 ) => Promise<DoubaoGeneratedAsset>;
 
-const defaultImageAttemptRunner: ImageAttemptRunner = async (account, params, timeoutMs) =>
+const defaultImageAttemptRunner: ImageAttemptRunner = async (account, params, timeoutMs, attemptState) =>
   withDoubaoAccountPage(
     account,
     async ({ page, downloadDir }) => {
       const refs = await materializeReferenceImages(params.images, downloadDir, account.proxy, params.signal);
       return account.platform === "dola"
         ? runDolaImageOnPage(page, account, params, refs, timeoutMs)
-        : runDoubaoImageOnPage(page, account, params, refs, timeoutMs);
+        : runDoubaoImageOnPage(page, account, params, refs, timeoutMs, attemptState);
     },
     params.signal,
   );
@@ -8586,7 +8598,10 @@ async function acquireDoubaoRotatedLease(
   for (;;) {
     signal?.throwIfAborted();
     try {
-      return await doubaoStore.acquireForTask(excludeIds, signal, { pool, platform: targetPlatform, requireVip, model: modelKey });
+      const lease = await doubaoStore.acquireForTask(excludeIds, signal, { pool, platform: targetPlatform, requireVip, model: modelKey });
+      if (!signal) return lease;
+      const unbind = bindDoubaoTask(lease.account, signal);
+      return { account: lease.account, release() { unbind(); lease.release(); } };
     } catch (error) {
       signal?.throwIfAborted();
       const msg = error instanceof Error ? error.message : String(error);
@@ -8689,6 +8704,8 @@ export async function generateDoubaoImage(params: DoubaoGenerateImageParams): Pr
       const kind = classifyDoubaoFailure(err.message);
       const shortReason = summarizeFailureReason(err.message, kind);
 
+      // 请求发出后只允许在原会话取回。即使回执丢失，也不能凭网络错误推断平台没有受理。
+      if (targetPlatform === "doubao" && sendAttempt.sent) throw err;
       if (kind === "quota" || (err as { code?: string })?.code === "DOUBAO_QUOTA_LIMIT" || (err as { code?: string })?.code === "DOUBAO_DOLA_IMAGE_DAILY_QUOTA") {
         excludeIds.add(account.id);
         if (targetPlatform === "dola") {
@@ -8702,7 +8719,7 @@ export async function generateDoubaoImage(params: DoubaoGenerateImageParams): Pr
         await doubaoStore.markFailure(account.id, kind, err.message, { pool: "image", model: modelKey }).catch(() => {});
         emitFailoverNotice(params, account, "image", kind, shortReason);
       } else {
-        // 下载失败、无水印原图暂未就绪、页面/CDP/网络异常等：加入本轮软排除优先切换其它账号，下一轮仍可回来重试。
+        // 国内豆包只有提交前的准备错误能进入此处。
         excludeIds.add(account.id);
         const enabledCount = await doubaoStore.getEnabledCount(targetPlatform).catch(() => 1);
         if (excludeIds.size >= enabledCount) excludeIds.clear();

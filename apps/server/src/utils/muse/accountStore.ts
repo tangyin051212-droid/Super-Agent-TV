@@ -854,19 +854,11 @@ class MuseAccountStore {
     return eligible.find(({ account }) => this.hasRoom(account))?.account ?? null;
   }
 
-  async acquireForTask(kind: "image" | "video", signal?: AbortSignal, resumeId?: string, options?: { excludeIds?: ReadonlySet<string>; nonBlocking?: false }): Promise<{ account: MuseAccountRecord; release: () => void }>;
-  async acquireForTask(kind: "image" | "video", signal: AbortSignal | undefined, resumeId: string | undefined, options: { excludeIds?: ReadonlySet<string>; nonBlocking: true }): Promise<{ account: MuseAccountRecord; release: () => void } | null>;
-  async acquireForTask(kind: "image" | "video", signal?: AbortSignal, resumeId?: string, options?: { excludeIds?: ReadonlySet<string>; nonBlocking?: boolean }): Promise<{ account: MuseAccountRecord; release: () => void } | null> {
+  async acquireForTask(kind: "image" | "video", signal?: AbortSignal, resumeId?: string, options?: { excludeIds?: ReadonlySet<string> }) {
     await this.ensureLoaded();
     while (true) {
       signal?.throwIfAborted();
-      let picked: MuseAccountRecord | null = null;
-      try {
-        picked = this.pickCandidate(kind, resumeId, options?.excludeIds);
-      } catch (error) {
-        if (options?.nonBlocking) return null;
-        throw error;
-      }
+      const picked = this.pickCandidate(kind, resumeId, options?.excludeIds);
       if (picked) {
         this.busyIds.set(picked.id, (this.busyIds.get(picked.id) ?? 0) + 1);
         this.activeSlots += 1;
@@ -885,7 +877,6 @@ class MuseAccountStore {
           },
         };
       }
-      if (options?.nonBlocking) return null;
 
       await new Promise<void>((resolve, reject) => {
         const onWake = () => {

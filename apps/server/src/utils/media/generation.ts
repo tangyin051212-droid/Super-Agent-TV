@@ -404,6 +404,10 @@ async function executeMedia(
     finish();
     if (!modelRouteCipher) finish = beginGeneration(provider);
     report({ stage: "generating", percent: 20, message: "正在恢复查询任务进度…" });
+    // 豆包首轮有时只返回确认询问，恢复时使用原任务选定的模型和画幅。
+    if (mediaType === "image" && request.providerId === "doubao" && checkpoint.providerData.browserResult === "doubaoImage") {
+      return provider.resumeTask({ model: request.modelId, ratio: request.ratio ?? "auto", ...checkpoint.providerData });
+    }
     // 恢复只使用已保存的凭据，不重新读取参考文件、预处理或提交生成。
     return provider.resumeTask(checkpoint.providerData);
   };

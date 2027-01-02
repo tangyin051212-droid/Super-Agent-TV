@@ -77,7 +77,7 @@ export default {
   id: "muse",
   label: "Muse",
   version: "3.2.2",
-  readme: "内置 Muse (`muse.ai`) 生图与生视频引擎，不依赖外部 `muse2api` 服务。\n\n- **账号管理**：请打开左上角 **「设置 → Muse 账号」** 直接通过内置浏览器一键登录或导入 Cookie，支持多账号轮换、单账号代理、词元额度查询。\n- **Muse Image**（`muse-image`）：最多 10 张参考图。\n- **Muse Video 2**（`muse-video`）：支持文生视频、图生视频、首尾帧和混合参考。时长 4–30 秒（整秒，默认 10 秒），720p、24 fps、MP4（H.264 + AAC），支持 16:9、9:16、1:1、4:3、3:4、21:9。\n- **视频生成参考**：最多 20 张图片、5 段音频（合计不超过 128 MiB，人声建议每段 10–12 秒）、5 段视频（每段至少 4 秒，合计不超过 30 秒）。参考视频须为 MP4 或 MOV、24 fps、无旋转元数据，尺寸与目标输出一致。",
+  readme: "内置 Muse (`muse.ai`) 生图与生视频引擎，不依赖外部 `muse2api` 服务。\n\n- **账号管理**：请打开左上角 **「设置 → Muse 账号」** 直接通过内置浏览器一键登录或导入 Cookie，支持多账号轮换、单账号代理、词元额度查询。\n- **Muse Image**（`muse-image`）：最多 10 张参考图。\n- **Muse Video 2**（`muse-video`）：支持文生视频、图生视频、首尾帧和混合参考。时长 4–30 秒（整秒，默认 10 秒），720p、24 fps、MP4（H.264 + AAC），支持 16:9、9:16、1:1、4:3、3:4、21:9。\n- **视频生成参考**：最多 20 张图片、5 段音频（合计不超过 128 MiB，人声建议每段 10–12 秒）、5 段视频（每段至少 4 秒，合计不超过 30 秒）。参考视频须为 MP4 或 MOV、24 fps、无旋转元数据，混合参考默认跟随首段视频画幅。若尺寸与目标不同，仅对上传副本等比缩放并居中补边，原素材保持不变。",
   rules: [],
   models: [
     {
@@ -161,7 +161,7 @@ export default {
 
   async resumeTask(this: Context, data: Record<string, unknown>): Promise<MediaAsset[]> {
     this.signal?.throwIfAborted();
-    if (!this.tool.muse?.resumeTask) throw new Error("当前运行环境不支持 Muse 原任务续取，将自动重新提交");
+    if (!this.tool.muse?.resumeTask) throw new Error("当前运行环境不支持 Muse 原任务续取，请检查原会话，未重复提交");
     return this.tool.muse.resumeTask(data);
   },
 };

@@ -25,25 +25,29 @@ const app = await createApp({
   // ACT: 构建产物按应用版本同步内置插件，补齐旧数据目录缺少的新内置工具；同版本重复构建不会再次同步，需要时改用构建哈希。
   pluginRevision: fromSource ? undefined : config.app.version,
 });
-const { initializeMcpRuntime } = await import("./utils/mcp/runtime");
+const { initializeMcpRuntime, stopMcpRuntime } = await import("./utils/mcp/runtime");
 const { startAutomations, stopAutomations } = await import("./agent/runtime/automations");
-const { startMobileLinkRuntime } = await import("./utils/mobileLink");
-const { startMultiTenantRuntime } = await import("./utils/multiTenant");
-const { shutdownMuseRuntime, startMuseQuotaTimer, stopMuseQuotaTimer } = await import("./utils/muse");
-const { scheduleStartupEntitlementRefresh, shutdownDoubaoRuntime, stopDoubaoEntitlementRefresh } = await import("./utils/doubao");
-const { closeBrowsers: closeGeminiBrowsers } = await import("./utils/gemini/browser");
-const { startGeminiQuotaTimer, stopGeminiQuotaTimer } = await import("./utils/gemini");
-const { closeBrowsers: closeChatGptBrowsers, startChatGptQuotaTimer, stopChatGptQuotaTimer } = await import("./utils/chatgpt");
-startGeminiQuotaTimer();
-startChatGptQuotaTimer();
-startMuseQuotaTimer();
-scheduleStartupEntitlementRefresh();
+const { startMobileLinkRuntime, stopMobileLinkRuntime } = await import("./utils/mobileLink");
+const { startMultiTenantRuntime, stopMultiTenantRuntime } = await import("./utils/multiTenant");
+const { startMuseQuotaTimer } = await import("./utils/muse");
+const { scheduleStartupEntitlementRefresh } = await import("./utils/doubao");
+const { startGeminiQuotaTimer } = await import("./utils/gemini");
+const { startChatGptQuotaTimer } = await import("./utils/chatgpt");
+const { stopBackgroundServices } = await import("./utils/backgroundServices");
+let stopping = false;
 await startMultiTenantRuntime(app);
 const server = app.listen(realPort, async (error?: Error) => {
-  if (error) throw error;
+  if (error) { console.error("服务端口监听失败", error); process.exit(1); }
+  if (stopping) return;
   await initializeMcpRuntime(app, `http://127.0.0.1:${realPort}`, resolve(appDirectory, fromSource ? "packages/mcp/src/stdio.ts" : "build/mcp/stdio.js"));
+  if (stopping) return;
   await startMobileLinkRuntime(app).catch(error => console.error("设备互联启动失败：", error));
+  if (stopping) return;
   startAutomations();
+  startGeminiQuotaTimer();
+  startChatGptQuotaTimer();
+  startMuseQuotaTimer();
+  scheduleStartupEntitlementRefresh();
   console.log(`[服务启动成功]: http://localhost:${realPort}`);
   console.log(`[启动耗时]: ${(Date.now() - startTime).toFixed(2)}ms`);
 });
@@ -63,16 +67,15 @@ try {
 }
 
 async function shutdown() {
+  if (stopping) return;
+  stopping = true;
   server.close();
-  await stopAutomations();
-  await shutdownMuseRuntime();
-  stopMuseQuotaTimer();
-  await shutdownDoubaoRuntime();
-  stopDoubaoEntitlementRefresh();
-  await closeGeminiBrowsers();
-  stopGeminiQuotaTimer();
-  await closeChatGptBrowsers();
-  stopChatGptQuotaTimer();
+  server.closeAllConnections();
+  stopMobileLinkRuntime(app);
+  await Promise.race([
+    Promise.allSettled([stopMcpRuntime(), stopAutomations(), stopMultiTenantRuntime(app), stopBackgroundServices()]),
+    Bun.sleep(5000),
+  ]);
   process.exit(0);
 }
 process.once("SIGINT", shutdown);

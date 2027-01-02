@@ -31,6 +31,8 @@ class Program {
 
     [DllImport("kernel32.dll")] static extern IntPtr GetConsoleWindow();
     [DllImport("user32.dll")] static extern bool ShowWindow(IntPtr hWnd, int nCmdShow);
+    [DllImport("user32.dll")] static extern int GetWindowLong(IntPtr hWnd, int index);
+    [DllImport("user32.dll")] static extern int SetWindowLong(IntPtr hWnd, int index, int value);
 
     static void WriteLine(string s) {
         lock (writeLock) {
@@ -67,8 +69,16 @@ class Program {
         form.Height = 880;
         form.StartPosition = FormStartPosition.Manual;
         form.Location = hiddenMode ? new Point(-32000, -32000) : new Point(120, 60);
-        if (hiddenMode) { form.ShowInTaskbar = false; form.Opacity = 0; }
+        if (hiddenMode) form.Opacity = 0;
+        bool taskWindow = hiddenMode;
         form.FormClosing += (s, e) => {
+            // 用户关闭查看窗口时继续后台生成。应用退出仍由 quit 释放 WebView2。
+            if (taskWindow && !hiddenMode &&
+                (e.CloseReason == CloseReason.UserClosing || e.CloseReason == CloseReason.TaskManagerClosing)) {
+                e.Cancel = true;
+                SetTaskWindowVisible(false);
+                return;
+            }
             try { if (controller != null) controller.Close(); } catch {}
         };
         form.FormClosed += (s, e) => {
@@ -88,6 +98,7 @@ class Program {
 
         // 提前创建窗体句柄，但不立即显示；命令统一由 UI 线程 Timer 按序取出执行，避免 BeginInvoke 句柄未就绪竞态。
         IntPtr handle = form.Handle;
+        if (hiddenMode) SetTaskbarStyle(false);
         uiTimer = new System.Windows.Forms.Timer { Interval = 40 };
         uiTimer.Tick += async (s, e) => {
             if (handling) return;
@@ -107,6 +118,24 @@ class Program {
         uiTimer.Start();
 
         Application.Run(form);
+    }
+
+    // 修改 WinForms 的 ShowInTaskbar 会重建句柄并销毁 WebView2。只切换原窗口的扩展样式。
+    static void SetTaskbarStyle(bool visible) {
+        const int exStyle = -20, toolWindow = 0x80, appWindow = 0x40000;
+        int style = GetWindowLong(form.Handle, exStyle) & ~(toolWindow | appWindow);
+        SetWindowLong(form.Handle, exStyle, style | (visible ? appWindow : toolWindow));
+    }
+
+    static void SetTaskWindowVisible(bool visible) {
+        if (hiddenMode == !visible) return;
+        form.Hide();
+        hiddenMode = !visible;
+        form.WindowState = FormWindowState.Normal;
+        form.Opacity = visible ? 1 : 0;
+        form.Location = visible ? new Point(120, 60) : new Point(-32000, -32000);
+        SetTaskbarStyle(visible);
+        form.Show();
     }
 
     static async System.Threading.Tasks.Task EnsureInitAsyncSafe() {
@@ -131,7 +160,6 @@ class Program {
         };
         controller.IsVisible = true;
         if (hiddenMode) {
-            form.ShowInTaskbar = false;
             form.Opacity = 0;
             form.Location = new Point(-32000, -32000);
             form.Show();
@@ -247,22 +275,21 @@ class Program {
             WriteLine("RES|" + id + "|" + B64Encode(res ?? ""));
         } else if (cmd == "show") {
             if (arg1 == "1") {
-                hiddenMode = false;
-                form.ShowInTaskbar = true;
-                form.Opacity = 1;
-                form.Location = new Point(120, 60);
+                SetTaskWindowVisible(true);
             } else if (hiddenMode) {
                 WriteLine("OK|" + id);
                 return;
             }
             form.WindowState = FormWindowState.Normal;
-            form.ShowInTaskbar = true;
             form.Opacity = 1;
             form.Show();
             form.Activate();
             controller.IsVisible = true;
             controller.Bounds = new Rectangle(0, 0, form.ClientSize.Width, form.ClientSize.Height);
             if (arg1 == "1" || !hiddenMode) controller.MoveFocus(CoreWebView2MoveFocusReason.Programmatic);
+            WriteLine("OK|" + id);
+        } else if (cmd == "hide") {
+            SetTaskWindowVisible(false);
             WriteLine("OK|" + id);
         } else if (cmd == "minimize") {
             if (!hiddenMode) form.WindowState = FormWindowState.Minimized;

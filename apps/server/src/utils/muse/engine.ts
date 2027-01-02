@@ -2,9 +2,10 @@ import { imageFingerprint, imageFingerprintPattern, nearlySameImage } from "@/ut
 import { validateVideo } from "@/utils/media/validateVideo";
 import { captureTurn, inspectReply, threadPath } from "./reply";
 import { MuseQuotaError } from "./quota";
-import { maxMuseAudioBytes, maxMuseVideoSeconds, maxRefFiles, maxVideoImages, MuseReferenceError, readReferenceSeconds, validateMuseCounts } from "./references";
+import { maxMuseAudioBytes, maxRefFiles, maxVideoImages, MuseReferenceError, prepareReferenceVideo, validateMuseCounts } from "./references";
 import { z } from "zod";
 import { withTaskTab, withNativeDownload, withForeground } from "@/utils/media/taskTabs";
+import { bindTaskBrowser, type AccountPage } from "@/utils/media/taskAccount";
 import { applyConsistentHeadlessUserAgent } from "@/utils/media/browserHeadless";
 import { ensureEnglishPrompt } from "@/utils/media/promptEnglish";
 import { visibleLogin, loginFromProfile, readAccountPanel, cacheAvatar, cleanSubscriptionLabel, hasMojibakeText, repairMojibakeText } from "@/utils/media/loginIdentity";
@@ -16,7 +17,6 @@ import {
 } from "@/utils/media/errorNotice";
 import { maskedLogin } from "@super-agent-tv/providers/loginAccount";
 import { createHash, randomBytes, randomUUID } from "node:crypto";
-import net, { type AddressInfo } from "node:net";
 import { join } from "node:path";
 import { existsSync, mkdir, readdir, readFile, rm, stat, writeFile } from "@super-agent-tv/file";
 import {
@@ -27,6 +27,7 @@ import {
 import type { ProviderProgress } from "@super-agent-tv/providers";
 import {
   detectDesktopVisibility,
+  findFreePort,
   injectCdpCookies,
   openControlledBrowser,
   type ControlledBrowserSession,
@@ -103,17 +104,6 @@ function sleep(ms: number, signal?: AbortSignal): Promise<void> {
       resolve();
     }, ms);
     signal?.addEventListener("abort", onAbort, { once: true });
-  });
-}
-
-function findFreePort(): Promise<number> {
-  return new Promise((resolve, reject) => {
-    const server = net.createServer();
-    server.once("error", reject);
-    server.listen(0, "127.0.0.1", () => {
-      const port = (server.address() as AddressInfo).port;
-      server.close(err => (err ? reject(err) : resolve(port)));
-    });
   });
 }
 
@@ -495,14 +485,45 @@ export async function closeHeadlessBrowser(): Promise<void> {
   await Promise.race([handle.proc.exited, sleep(3000)]).catch(() => {});
 }
 
+function injectMuseAccount(page: MuseCdpClient, account: MuseAccountRecord) {
+  return injectCdpCookies(page, {
+    cookies: account.cookies,
+    cookiesExp: account.cookiesExp,
+    origin: museOrigin,
+    domain: ".muse.ai",
+    httpOnlyNames: [museEssentialCookie, "hatch_vml"],
+  });
+}
+
+export async function museTaskPage(accountId: string, path?: string): Promise<AccountPage> {
+  const account = await museStore.getAccount(accountId);
+  if (!account) throw Object.assign(new Error("未找到本次任务使用的 Muse 账号"), { status: 404 });
+  return {
+    executablePath: (await detectChromiumExecutable()).path,
+    proxy: await resolveEffectiveMuseProxy(account.proxy),
+    url: path && threadPath.test(path) ? museOrigin + path : museNewThreadUrl,
+    prepare: page => injectMuseAccount(page, account),
+  };
+}
+
 async function withAccountPage<T>(
   account: MuseAccountRecord,
   fn: (ctx: { page: MuseCdpClient; downloadDir: string }) => Promise<T>,
   signal?: AbortSignal,
 ): Promise<T> {
-  return withTaskTab("muse:" + account.id, hold => openAccountWindow(account, hold), async ctx => {
-    return fn(ctx);
-  }, signal);
+  let taskPage: MuseCdpClient | undefined;
+  const unbind = bindTaskBrowser(signal, account.id, async () => {
+    const path = await taskPage?.js<string>("location.pathname", { timeoutMs: 2000 }).catch(() => "");
+    return museTaskPage(account.id, path);
+  });
+  try {
+    return await withTaskTab("muse:" + account.id, hold => openAccountWindow(account, hold), ctx => {
+      taskPage = ctx.page;
+      return fn(ctx);
+    }, signal);
+  } finally {
+    unbind();
+  }
 }
 
 async function openAccountWindow<T>(
@@ -567,13 +588,7 @@ async function openAccountWindow<T>(
     }).catch(() => {});
 
     // 注入账号 Cookie（兼容 __Host-* host-only 前缀规范）
-    await injectCdpCookies(pageCdp, {
-      cookies: account.cookies,
-      cookiesExp: account.cookiesExp,
-      origin: museOrigin,
-      domain: ".muse.ai",
-      httpOnlyNames: [museEssentialCookie, "hatch_vml"],
-    });
+    await injectMuseAccount(pageCdp, account);
 
     const result = await fn({ port: browser.port, browserWsUrl: browser.browserWsUrl, browserContextId, downloadDir });
 
@@ -1160,13 +1175,7 @@ export async function startInteractiveLogin(params: {
         const pageCdp = await new MuseCdpClient().connect(first.wsUrl, 6000);
         try {
           await pageCdp.send("Network.enable");
-          await injectCdpCookies(pageCdp, {
-            cookies: existingAccount.cookies,
-            cookiesExp: existingAccount.cookiesExp,
-            origin: museOrigin,
-            domain: ".muse.ai",
-            httpOnlyNames: [museEssentialCookie, "hatch_vml"],
-          });
+          await injectMuseAccount(pageCdp, existingAccount);
           await pageCdp.send("Page.navigate", { url: targetUrl }, 15000).catch(() => {});
         } finally {
           pageCdp.close();
@@ -1622,13 +1631,7 @@ export async function queryAccountQuota(accountId: string, signal?: AbortSignal)
       }
     });
     await applyConsistentHeadlessUserAgent((method, params, timeout) => cdp.send(method, params, timeout));
-    await injectCdpCookies(cdp, {
-      cookies: account.cookies,
-      cookiesExp: account.cookiesExp,
-      origin: museOrigin,
-      domain: ".muse.ai",
-      httpOnlyNames: [museEssentialCookie, "hatch_vml"],
-    });
+    await injectMuseAccount(cdp, account);
 
     const readSessionState = async (): Promise<{ status: number; netError: boolean }> =>
       cdp.js<{ status: number; netError: boolean }>(
@@ -1935,6 +1938,7 @@ async function uploadReferenceFiles(
   items: Array<{ input: MuseMediaInput; kind: "image" | "video" | "audio" }>,
   signal?: AbortSignal,
   videoRatio?: string,
+  onProgress?: (progress: ProviderProgress) => void,
 ): Promise<ReferenceHashes> {
   const uploadedHashes: ReferenceHashes = { hashes: [], imageHashes: [] };
   if (items.length === 0) return uploadedHashes;
@@ -1968,8 +1972,6 @@ async function uploadReferenceFiles(
       const data = await new Bun.Image(resolved.data, { maxPixels: 48_000_000 }).webp({ quality: 94 }).bytes();
       if (data.byteLength < resolved.data.byteLength) resolved = { data, mimeType: "image/webp" };
     }
-    const sha256 = createHash("sha256").update(resolved.data).digest("hex");
-    uploadedHashes.hashes.push(sha256);
     if (entry.kind === "image") {
       const hash = await imageFingerprint(resolved.data).catch(() => null);
       if (hash) uploadedHashes.imageHashes.push(hash);
@@ -1977,12 +1979,18 @@ async function uploadReferenceFiles(
 
     const fallbackExt = entry.kind === "video" ? "mp4" : entry.kind === "audio" ? "mp3" : "png";
     const ext = extensionFromMime(resolved.mimeType, fallbackExt);
-    const filePath = join(downloadDir, `ref_${i + 1}_${randomBytes(3).toString("hex")}.${ext}`);
+    let filePath = join(downloadDir, `ref_${i + 1}_${randomBytes(3).toString("hex")}.${ext}`);
     await writeFile(filePath, resolved.data);
     if (entry.kind === "video") {
-      videoSeconds += await readReferenceSeconds(filePath, videoRatio ?? "16:9", signal);
-      if (videoSeconds > maxMuseVideoSeconds) throw new MuseReferenceError("Muse 参考视频每段至少 4 秒，合计不能超过 30 秒。");
+      const prepared = await prepareReferenceVideo(filePath, videoRatio ?? "16:9", videoSeconds, signal);
+      videoSeconds += prepared.seconds;
+      if (filePath !== prepared.path) {
+        filePath = prepared.path;
+        resolved.data = await readFile(filePath, { signal });
+      }
     }
+    // 每个附件只保存实际上传内容的指纹，避免将适配后的参考片误收为成片。
+    uploadedHashes.hashes.push(createHash("sha256").update(resolved.data).digest("hex"));
     filePaths.push(filePath);
   }
 
@@ -2026,6 +2034,8 @@ async function uploadReferenceFiles(
     return Object.assign(new Error("Muse 参考素材上传未确认，本次未提交"), { code: "MEDIA_TASK_FAILED" });
   };
   if (!before.formFound || before.failed) throw rejectUpload(before);
+  signal?.throwIfAborted();
+  onProgress?.({ stage: "preparing", percent: 20, message: `正在上传 ${filePaths.length} 个参考素材…` });
   await page.send("DOM.setFileInputFiles", { objectId, files: filePaths });
   const deadline = Date.now() + (items.some(item => item.kind !== "image") ? 180000 : 30000);
   let stable = 0;
@@ -2187,6 +2197,7 @@ async function decodeOriginalImage(data: Uint8Array, ratio?: string) {
 const receiptSchema = z.strictObject({
   browserResult: z.literal("muse"),
   accepted: z.boolean().optional(),
+  sentAt: z.int().positive().optional(),
   replyId: z.string().regex(/^[\w:-]{1,160}$/).optional(),
   accountId: z.string().regex(/^muse_[a-f0-9]{10}$/),
   path: z.string().regex(threadPath),
@@ -2309,30 +2320,30 @@ type MuseRawTarget = { path: string; size: number | null; mime: string | null };
 
 // 页内公共纯 JS 片段：从附件卡片 React props 提取 workspace 路径与大小，并从 fiber hooks 中找到官方 fs 客户端（含 rawFetch）。
 const rawFetchPageSharedJs = `
-  const findPathAndMeta = (card) => {
-    const pk = Object.keys(card).find(k => k.startsWith('__reactProps'));
-    if (!pk) return null;
+  const findTargets = (card, kind) => {
+    const props = Object.keys(card).find(k => k.startsWith('__reactProps'));
     const seen = new Set();
+    const targets = [];
     const walk = (v, d) => {
-      if (d > 9 || v == null || typeof v !== 'object' || seen.has(v)) return null;
+      if (d > 9 || !v || typeof v !== 'object' || seen.has(v)) return;
       seen.add(v);
-      if (Array.isArray(v) && v[0] && typeof v[0].path === 'string' && v[0].path.indexOf('workspace/') >= 0) {
-        const it = v[0];
-        return { path: it.path, size: typeof it.byteLen === 'number' ? it.byteLen : (typeof it.byte_len === 'number' ? it.byte_len : null), mime: it.mime || null };
+      if (typeof v.path === 'string') {
+        const path = v.path.replace(/^sandbox:\\/\\//, '');
+        const mime = String(v.mime || v.mimeType || '');
+        const matches = kind === 'video' ? /\\.(mp4|mov|webm)$/i.test(path) || mime.startsWith('video/')
+          : /\\.(png|jpe?g|webp|avif)$/i.test(path) || mime.startsWith('image/');
+        if (matches && path.startsWith('workspace/') && !path.split('/').includes('..')
+          && !/(?:^|[\\W_])(?:poster|thumb(?:nail)?|preview|placeholder|ref[_-]?\\d+)(?:[\\W_]|$)/i.test(path)) {
+          targets.push({ path, size: v.byteLen ?? v.byte_len ?? null, mime });
+        }
       }
-      for (const k of Object.keys(v)) {
-        if (k === '_owner' || k === 'ref' || k === 'return' || k === '$typeof') continue;
-        try {
-          if (k === 'path' && typeof v[k] === 'string' && v[k].indexOf('workspace/') >= 0 && v[k].indexOf('http') !== 0) {
-            return { path: v[k], size: typeof v.byteLen === 'number' ? v.byteLen : null, mime: v.mime || null };
-          }
-          const r = walk(v[k], d + 1);
-          if (r) return r;
-        } catch (e) {}
+      for (const key of Object.keys(v)) {
+        if (['_owner', 'ref', 'return', '$$typeof'].includes(key)) continue;
+        walk(v[key], d + 1);
       }
-      return null;
     };
-    return walk(card[pk], 0);
+    if (props) walk(card[props], 0);
+    return targets;
   };
   const findFsHolder = (card) => {
     const fk = Object.keys(card).find(k => k.startsWith('__reactFiber'));
@@ -2357,76 +2368,39 @@ const rawFetchPageSharedJs = `
   };
 `;
 
-async function findMuseRawDownloadTargets(page: MuseCdpClient, kind: "image" | "video"): Promise<MuseRawTarget[]> {
-  return page.js<MuseRawTarget[]>(`(() => {
-    ${rawFetchPageSharedJs}
-    const cards = [...document.querySelectorAll('[data-testid^="hatch-chat-attachment-presentation-"], [data-testid="hatch-chat-attachment"], [data-testid^="hatch-chat-artifact-"]')]
-      .filter(el => el.getClientRects().length > 0);
-    const kind = ${JSON.stringify(kind)};
-    const out = [];
-    const seen = new Set();
-    for (const card of cards) {
-      const meta = findPathAndMeta(card);
-      if (!meta || !meta.path) continue;
-      const clean = meta.path.startsWith('sandbox://') ? meta.path.slice(10) : meta.path;
-      if (!clean.startsWith('workspace/') || seen.has(clean)) continue;
-      const isVideo = clean.toLowerCase().indexOf('.mp4') >= 0 || (meta.mime || '').indexOf('video/') === 0 || (card.getAttribute('data-testid') || '').indexOf('video') >= 0;
-      if (kind === 'video' && !isVideo) continue;
-      if (kind === 'image' && isVideo) continue;
-      seen.add(clean);
-      out.push({ path: clean, size: meta.size, mime: meta.mime });
-    }
-    return out;
-  })()`, { timeoutMs: 15000 }).catch((err) => {
-    console.warn("[Muse 原片目标解析失败]", err instanceof Error ? err.message.slice(0, 200) : String(err).slice(0, 200));
-    return [] as MuseRawTarget[];
-  });
-}
-
-// 通过页面自身已连接 Muse 官方 Noise 网关的 fs.rawFetch 分段读取原片字节。
-// metaaivm.com 直连域名在本地网络下被关闭（ERR_CONNECTION_CLOSED），必须走官方 Noise 通道；
-// 单次 2MB 分段避免 4MB+ 触发 60s 的 fs.raw 请求超时，并发 3 路并逐块重试直至完整取回。
+// 文件元数据、大小和每一段字节均从本次回复绑定的目标卡片读取，禁止跨会话扫描。
 async function downloadMuseViaRawFetch(
   page: MuseCdpClient,
+  reply: Reply,
   kind: "image" | "video",
+  validate: (data: Uint8Array) => Promise<MuseGeneratedAsset | null>,
   signal?: AbortSignal,
   onProgress?: (progress: ProviderProgress) => void,
-): Promise<Uint8Array | null> {
-  let targets = await findMuseRawDownloadTargets(page, kind);
-  for (let attempt = 0; !targets.length && attempt < 6; attempt++) {
-    signal?.throwIfAborted();
-    await page.js(`(() => {
-      window.scrollTo(0, document.body.scrollHeight);
-      for (const el of document.querySelectorAll('div, main')) {
-        if (el.scrollHeight > el.clientHeight + 200 && el.clientHeight > 200) el.scrollTop = el.scrollHeight;
-      }
-      return true;
-    })()`, { timeoutMs: 5000 }).catch(() => {});
-    await sleep(2500, signal);
-    targets = await findMuseRawDownloadTargets(page, kind);
-  }
-  if (!targets.length) return null;
-
-  for (const target of targets) {
+): Promise<MuseGeneratedAsset | null> {
+  const shared = `${rawFetchPageSharedJs}
+    const kind = ${JSON.stringify(kind)};
+    const targets = cards.flatMap(card => findTargets(card, kind).map(meta => ({ card, meta })));
+  `;
+  const targets = await reply.readTargets<MuseRawTarget[]>(`${shared}
+    return targets.map(item => item.meta);
+  `);
+  const seen = new Set<string>();
+  for (const target of targets ?? []) {
     signal?.throwIfAborted();
     if (!page.isOpen) throw new Error("Muse 页面连接已断开");
-    const cleanPath = target.path;
-
-    let totalSize = target.size && target.size > 0 ? target.size : 0;
-    if (!totalSize) {
-      totalSize = await page.js<number>(`(async () => {
-        ${rawFetchPageSharedJs}
-        const card = [...document.querySelectorAll('[data-testid^="hatch-chat-attachment-presentation-"], [data-testid="hatch-chat-attachment"], [data-testid^="hatch-chat-artifact-"]')]
-          .find(c => c.getClientRects().length > 0) || document.querySelector('[data-testid^="hatch-chat-attachment"]');
-        if (!card) return 0;
-        const h = findFsHolder(card);
-        if (!h || typeof h.stat !== 'function') return 0;
-        const st = await h.stat(${JSON.stringify(cleanPath)});
-        return st && st.ok && st.data && st.data.size ? Number(st.data.size) : 0;
-      })()`, { awaitPromise: true, timeoutMs: 20000 }).catch(() => 0);
-    }
-    if (!Number.isFinite(totalSize) || totalSize <= 0 || totalSize > 100 * 1024 * 1024) continue;
-
+    if (seen.has(target.path)) continue;
+    seen.add(target.path);
+    const holder = `${shared}
+      const path = ${JSON.stringify(target.path)};
+      const target = targets.find(item => item.meta.path === path);
+      const h = target && findFsHolder(target.card);
+    `;
+    const totalSize = target.size || await reply.readTargets<number>(`${holder}
+      if (!h || typeof h.stat !== 'function') return 0;
+      const st = await h.stat(path);
+      return st?.ok ? Number(st.data?.size) : 0;
+    `, 20000);
+    if (!totalSize || !Number.isSafeInteger(totalSize) || totalSize <= 0 || totalSize > 100 * 1024 * 1024) continue;
     const chunkSize = 2 * 1024 * 1024; // 2 MB/段，单段实测 ~15-25s，远离 60s 网关超时
     const chunkCount = Math.ceil(totalSize / chunkSize);
     const fullBuffer = Buffer.alloc(totalSize);
@@ -2434,8 +2408,9 @@ async function downloadMuseViaRawFetch(
     let completedBytes = 0;
     let lastReportedPct = -1;
 
-    const worker = async (workerId: number) => {
-      while (true) {
+    let failed = false;
+    const worker = async () => {
+      while (!failed) {
         signal?.throwIfAborted();
         if (!page.isOpen) throw new Error("Muse 页面连接已断开");
         const myIndex = nextIndex++;
@@ -2444,17 +2419,13 @@ async function downloadMuseViaRawFetch(
         const end = Math.min(start + chunkSize, totalSize) - 1;
         const expectedLen = end - start + 1;
         let attempt = 0;
-        while (true) {
+        while (!failed) {
           signal?.throwIfAborted();
           attempt++;
           try {
-            const b64 = await page.js<string | null>(`(async () => {
-              ${rawFetchPageSharedJs}
-              const cards = [...document.querySelectorAll('[data-testid^="hatch-chat-attachment-presentation-"], [data-testid="hatch-chat-attachment"], [data-testid^="hatch-chat-artifact-"]')].filter(c => c.getClientRects().length > 0);
-              let h = null;
-              for (const c of cards) { h = findFsHolder(c); if (h) break; }
+            const b64 = await reply.readTargets<string>(`${holder}
               if (!h) return null;
-              const r = await h.rawFetch(${JSON.stringify(cleanPath)}, { range: { start: ${start}, end: ${end} } });
+              const r = await h.rawFetch(path, { range: { start: ${start}, end: ${end} } });
               if (!r || !r.ok || !r.data) return null;
               const buf = new Uint8Array(await r.data.arrayBuffer());
               if (buf.length !== ${expectedLen}) return null;
@@ -2464,7 +2435,8 @@ async function downloadMuseViaRawFetch(
                 bin += String.fromCharCode.apply(null, Array.from(buf.subarray(i, Math.min(buf.length, i + step))));
               }
               return btoa(bin);
-            })()`, { awaitPromise: true, timeoutMs: 85_000 });
+            `, 85_000);
+            signal?.throwIfAborted();
             if (b64) {
               const buf = Buffer.from(b64, "base64");
               if (buf.length === expectedLen) {
@@ -2489,8 +2461,9 @@ async function downloadMuseViaRawFetch(
             if (!page.isOpen) throw err;
             // 超时或网关瞬断后继续重试当前分块，不放弃整个任务
           }
-          if (attempt >= 10) {
-            throw new Error(`Muse 原片第 ${myIndex + 1}/${chunkCount} 段多次读取未成功，切换页面/账号重试`);
+          if (attempt >= 3) {
+            failed = true;
+            throw new Error(`Muse 原片第 ${myIndex + 1}/${chunkCount} 段多次读取未成功，重新核对本轮附件`);
           }
           await sleep(Math.min(6000, 1500 * attempt), signal);
         }
@@ -2498,12 +2471,14 @@ async function downloadMuseViaRawFetch(
     };
 
     try {
-      await Promise.all([worker(0), worker(1), worker(2)]);
-      return new Uint8Array(fullBuffer);
+      const results = await Promise.allSettled([worker(), worker(), worker()]);
+      const rejected = results.find(result => result.status === "rejected");
+      if (rejected) throw rejected.reason;
+      const asset = await validate(fullBuffer);
+      if (asset) return asset;
     } catch (err) {
       signal?.throwIfAborted();
-      console.warn(`[Muse 分段取回] 分块拉取异常，交由外层重试: ${err instanceof Error ? err.message.slice(0, 140) : String(err).slice(0, 140)}`);
-      return null;
+      console.warn(`[Muse 分段取回] 分块拉取异常，继续核对本轮附件: ${err instanceof Error ? err.message.slice(0, 140) : String(err).slice(0, 140)}`);
     }
   }
   return null;
@@ -2519,17 +2494,22 @@ async function waitForGeneratedMedia(
   accountId: string,
 ): Promise<MuseGeneratedAsset> {
   const { onProgress, aspectRatio, duration, resolution } = params;
-  const signal = params.signal;
   const resuming = !!turn.path;
-  let recorded = resuming;
   let acknowledged = "accepted" in uploadedHashes && uploadedHashes.accepted === true;
   let savedKey = "";
   let previousReason = "";
-  let textOnlySince = 0;
-  let lastTextOnlyKey = "";
-  const sentAt = Date.now();
+  const startedAt = Date.now();
+  const sentAt = "sentAt" in uploadedHashes && typeof uploadedHashes.sentAt === "number"
+    ? Math.min(startedAt, uploadedHashes.sentAt) : startedAt;
+  const label = kind === "video" ? "视频" : "图片";
+  // 旧回执也允许重新打开原会话检查一次，防止应用关闭期间完成的长片被误判超时。
+  const deadline = Math.max(startedAt + 90_000, sentAt + (kind === "video" ? 45 : 12) * 60_000);
+  // 同一截止时间覆盖候选遍历、分块重试和解码。页面调用不能取消时也要按时结束等待。
+  const timeout = AbortSignal.timeout(deadline - startedAt);
+  const signal = params.signal ? AbortSignal.any([params.signal, timeout]) : timeout;
+  const expired = () => museTimeout(`Muse ${label}生成超时，请查看原会话，未重复提交`);
+  let lastBoundAt = startedAt;
   let nextAttempt = 0;
-
   const validate = async (data: Uint8Array | null): Promise<MuseGeneratedAsset | null> => {
     signal?.throwIfAborted();
     if (!data?.byteLength) return null;
@@ -2582,15 +2562,8 @@ async function waitForGeneratedMedia(
     };
     const direct = await trySources(reply.snapshot);
     if (direct) return direct;
-    // 官方 Noise 通道分段拉取原片（适配 metaaivm.com 直连不可达与页面 lightbox 加载慢的情况）
-    if (reply.snapshot.cards > 0 || Date.now() - sentAt >= 20000) {
-      onProgress?.({ stage: "downloading", percent: 90, message: kind === "video" ? "正在通过官方通道取回 Muse 视频原片…" : "正在通过官方通道取回 Muse 原图…" });
-      const rawBytes = await downloadMuseViaRawFetch(page, kind, signal, onProgress);
-      if (rawBytes) {
-        const asset = await validate(rawBytes);
-        if (asset) return asset;
-      }
-    }
+    const original = await downloadMuseViaRawFetch(page, reply, kind, validate, signal, onProgress);
+    if (original) return original;
     for (let i = 0; i < reply.snapshot.cards; i++) {
       signal?.throwIfAborted();
       try {
@@ -2606,159 +2579,160 @@ async function waitForGeneratedMedia(
     return null;
   };
 
-  // 生成等待不设时长上限，直到取得成品、平台明确失败或主动取消。
-  while (true) {
-    signal?.throwIfAborted();
-    if (!page.isOpen) throw new Error("Muse 页面连接已断开，未取得完整生成结果");
-    const reply = await inspectReply(page, turn, kind).catch(() => null);
-    if (!reply && !recorded && Date.now() - sentAt >= 90000) throw new Error("Muse 未确认本轮消息，未重复提交");
-    const reason = reply?.snapshot.reason || "replyUnavailable";
-    if (reason !== previousReason) {
-      // 已受理也可能还在排队，只有明确的执行状态才能切入生成态。
-      const stage = !acknowledged ? "submitting" : reply?.snapshot.status === "generating" ? "generating" : "queued";
-      onProgress?.({ stage, step: reason, message: "正在核对 Muse 本轮消息与附件…" });
-      previousReason = reason;
-    }
-    if (reply) {
+  async function poll() {
+    for (;;) {
+      signal?.throwIfAborted();
+      if (!page.isOpen) throw new Error("Muse 页面连接已断开，请查看原会话，未重复提交");
+      if (Date.now() >= deadline) throw expired();
+      const reply = await inspectReply(page, turn, kind).catch(() => null);
       try {
-        const { status, percent, urls, downloads, cards, path, matched } = reply.snapshot;
-        if (!recorded && status !== "login" && !(matched && path) && Date.now() - sentAt >= 90000) {
-          throw new Error("Muse 未确认本轮消息，未重复提交");
+        signal.throwIfAborted();
+        const snapshot = reply?.snapshot;
+        const reason = snapshot?.reason ?? "replyUnavailable";
+        if (reason !== previousReason) {
+          console.info("[Muse 回执]", kind, reason, snapshot?.status);
+          previousReason = reason;
         }
-        if (status === "login") throw new MuseAuthError("Muse 登录已失效");
-        const confirmed = matched && !!path && (status === "queued" || status === "generating" || (status === "ready" && !!(urls.length || downloads || cards)));
-        const accepted = acknowledged || confirmed;
-        const key = [path, turn.replyId, accepted].join("|");
-        if (matched && path && savedKey !== key && status !== "quota" && status !== "busy" && status !== "failed" && status !== "textOnly") {
-          await params.saveReceipt?.(parseReceipt({
-            browserResult: "muse", accountId, path, kind, accepted, ...(turn.replyId ? { replyId: turn.replyId } : {}), userCount: turn.userCount, promptHash: turn.promptHash,
-            hashes: uploadedHashes.hashes, imageHashes: uploadedHashes.imageHashes,
-            aspectRatio: aspectRatio?.trim() || null, duration: duration ?? null, resolution: resolution?.trim() || null,
-          }));
-          savedKey = key;
-          recorded = true;
+        if (snapshot?.status === "login") throw new MuseAuthError("Muse 登录已失效");
+        const now = Date.now();
+        const bound = snapshot?.matched && !!snapshot.path;
+        if (!bound && now - lastBoundAt >= (acknowledged ? 180_000 : 90_000)) {
+          throw museTimeout("Muse 本轮会话确认超时，请在平台查看原消息，未重复提交");
         }
-        if (status === "quota") {
-          const weeklyVideo = kind === "video" && reply.snapshot.weeklyVideo === true;
-          // 复查仅报告原任务的结果，旧回复不能重新冻结当前周期的额度。
-          if (!resuming) await museStore.markLimited(accountId, weeklyVideo ? "weeklyVideo" : kind);
-          throw new MuseQuotaError(weeklyVideo);
-        }
-        if (status === "busy") throw new MuseServiceBusyError("Muse 服务繁忙");
-        if (status === "failed") {
-          throw Object.assign(
-            new Error(`Muse 本轮未启动${kind === "video" ? "视频" : "图片"}生成任务（平台回复未能直接生成）：${(reply.snapshot.replyText || "").slice(0, 140)}`),
-            { code: "MUSE_TEXT_ONLY_REPLY", status: 503 },
-          );
-        }
-        if (!acknowledged && recorded && confirmed) {
-          acknowledged = true;
-          onProgress?.({ stage: "queued", percent: 26, step: "sent", message: "Muse 已收到本轮指令" });
-        }
-        const hasMediaCardOrUrl = Boolean(urls.length || downloads || cards);
-        if ((status === "textOnly" || (status === "ready" && !hasMediaCardOrUrl)) && !acknowledged) {
-          // 纯文字回复且本轮从未进入正式生成队列：宽限确认后按“未创建任务”抛给外层自动换号重试，绝不显示「正在取回」。
-          const replyText = (reply.snapshot.replyText || "").replace(/\s+/g, " ").trim();
-          const textKey = replyText || "empty";
-          if (textKey !== lastTextOnlyKey) { lastTextOnlyKey = textKey; textOnlySince = Date.now(); }
-          const hardRefusal = /(?:没法|无法|不能|未能|拒绝|不便)(?:直接)?(?:生成|创建|制作)|没有收到|规格.{0,10}冲突|didn't receive|cannot directly|can't directly/i.test(replyText);
-          if (hardRefusal || Date.now() - textOnlySince >= 45_000) {
-            throw Object.assign(
-              new Error(`Muse 仅返回了文字说明而未启动${kind === "video" ? "视频" : "图片"}生成任务：${(replyText || "无成品附件").slice(0, 140)}`),
-              { code: "MUSE_TEXT_ONLY_REPLY", status: 503 },
-            );
-          }
-          onProgress?.({ stage: "generating", percent: 26, message: kind === "video" ? "Muse 正在确认视频生成指令…" : "Muse 正在确认图片生成指令…" });
-        } else if (status === "ready" && hasMediaCardOrUrl && Date.now() >= nextAttempt) {
-          onProgress?.({ stage: "downloading", percent: 94, exact: true, message: "正在取回 Muse 本轮成品…" });
-          const asset = await retrieve(reply);
-          if (asset) return asset;
-          // 允许同一地址从占位文件变成成品，也允许原回复补充新的下载入口。绝不重新发送。
-          nextAttempt = Date.now() + 8000;
-        } else if (!recorded || status === "waiting" || status === "sending") {
-          onProgress?.(acknowledged ? { stage: "queued", message: "正在核对 Muse 本轮生成结果…" }
-            : { stage: "submitting", percent: 22, message: resuming ? "正在核对 Muse 原会话…" : "正在等待 Muse 确认接收…" });
-        } else if (status === "generating" || (status === "textOnly" && acknowledged)) {
-          // 已确认进入生成/受理态但只回了进度性文字时继续按生成中等待，永不切到“取回中”。
-          onProgress?.({ stage: "generating", percent: percent == null ? undefined : Math.min(96, percent), exact: percent != null, message: "Muse 生成中" });
-        } else if (status === "ready") {
-          onProgress?.({ stage: "generating", message: "Muse 正在整理并输出成品…" });
+        if (!reply || !snapshot || !snapshot.matched) {
+          onProgress?.(acknowledged || resuming
+            ? { stage: "generating", step: reason, message: "正在核对 Muse 原会话…" }
+            : { stage: "submitting", step: reason, message: "正在确认 Muse 本轮消息…" });
         } else {
-          onProgress?.({ stage: "queued", message: "Muse 正在排队中…" });
+          if (bound) lastBoundAt = now;
+          const { status, percent, urls, downloads, cards, path, replyText } = snapshot;
+          const candidate = status === "ready" && Boolean(urls.length || downloads || cards);
+          // 首段助手文字已证明收到指令。即使后续出现多条助手消息，也只跟踪本轮，绝不再点击发送。
+          acknowledged ||= Boolean(replyText) || candidate || status === "queued" || status === "generating";
+          const key = [path, turn.replyId, acknowledged].join("|");
+          if (path && savedKey !== key && !["quota", "busy", "failed"].includes(status)) {
+            const receipt = parseReceipt({
+              browserResult: "muse", accountId, path, kind, accepted: acknowledged, sentAt,
+              ...(turn.replyId ? { replyId: turn.replyId } : {}), userCount: turn.userCount, promptHash: turn.promptHash,
+              hashes: uploadedHashes.hashes, imageHashes: uploadedHashes.imageHashes,
+              aspectRatio: aspectRatio?.trim() || null, duration: duration ?? null, resolution: resolution?.trim() || null,
+            });
+            try {
+              await params.saveReceipt?.(receipt);
+              savedKey = key;
+            } catch (error) {
+              signal.throwIfAborted();
+              console.warn("[Muse 回执] 保存失败，下次轮询重试", error);
+            }
+          }
+          if (candidate && path && now >= nextAttempt) {
+            onProgress?.({ stage: "downloading", percent: 90, exact: true, message: `正在取回 Muse 本轮${label}…` });
+            const asset = await retrieve(reply);
+            signal.throwIfAborted();
+            if (asset) {
+              const uuid = threadUuidFromPath(path);
+              if (uuid) await archiveMuseThreadByUuid(page, uuid).catch(() => false);
+              return asset;
+            }
+            nextAttempt = Date.now() + 8000;
+          }
+          // 同批已取得有效目标媒体时上面直接返回。先期文字和校验未通过时的文字保留在节点上。
+          const text = replyText ? { replyText } : {};
+          if (status === "queued") {
+            onProgress?.({ stage: "queued", message: "Muse 正在排队中…", ...text });
+          } else if (status === "generating" || candidate) {
+            onProgress?.({ stage: "generating", percent: percent == null ? undefined : Math.min(96, percent), exact: percent != null,
+              message: candidate ? `正在等待 Muse 完整${label}…` : `Muse 正在生成${label}…`, ...text });
+          } else if (replyText) {
+            onProgress?.({ stage: "generating", step: "textReply", message: `Muse 已回复文字，正在等待${label}…`, replyText });
+          } else if (acknowledged || status === "ready") {
+            onProgress?.({ stage: "generating", message: `正在等待 Muse ${label}…` });
+          } else {
+            if (now - startedAt >= 90_000) throw museTimeout("Muse 未在限时内回复，请查看原会话，未重复提交");
+            onProgress?.({ stage: "submitting", step: reason, message: "正在等待 Muse 确认接收…" });
+          }
+          if (status === "quota") {
+            const weeklyVideo = kind === "video" && snapshot.weeklyVideo === true;
+            if (!resuming) await museStore.markLimited(accountId, weeklyVideo ? "weeklyVideo" : kind);
+            throw new MuseQuotaError(weeklyVideo);
+          }
+          if (status === "busy") throw new MuseServiceBusyError("Muse 服务繁忙，请稍后查看原会话");
+          if (status === "failed") {
+            throw Object.assign(new Error(`Muse ${label}生成失败，请查看本轮回复`), { code: "MEDIA_TASK_FAILED", status: 422 });
+          }
         }
       } finally {
-        await reply.release();
+        await reply?.release();
       }
+      await sleep(2000, signal);
     }
-    await sleep(2000, signal);
+  }
+
+  signal.throwIfAborted();
+  let rejectWait!: (reason: unknown) => void;
+  const stopped = new Promise<never>((_, reject) => { rejectWait = reject; });
+  const abort = () => rejectWait(signal.reason);
+  signal.addEventListener("abort", abort, { once: true });
+  try {
+    return await Promise.race([poll(), stopped]);
+  } catch (error) {
+    params.signal?.throwIfAborted();
+    if (timeout.aborted) throw expired();
+    throw error;
+  } finally {
+    signal.removeEventListener("abort", abort);
   }
 }
 
-function isMuseNonRetryableInputError(message: string): boolean {
-  return /参数无效|最多支持\s*\d+\s*张|时长须为|仅支持\s*720p|不支持该画幅|参考音频合计不能超过|参考图总大小超过|单文件\s*40\s*MB|参考视频每段至少|提示词不能为空|请输入.*提示词/i.test(message || "");
+function museTimeout(message: string) {
+  return Object.assign(new Error(message), { code: "MUSE_TIMEOUT", status: 504 });
+}
+
+async function acquireMuseAccount(kind: "image" | "video", signal?: AbortSignal, resumeId?: string, excludeIds?: Set<string>) {
+  const timeout = AbortSignal.timeout(180_000);
+  try {
+    return await museStore.acquireForTask(kind, signal ? AbortSignal.any([signal, timeout]) : timeout, resumeId, { excludeIds });
+  } catch (error) {
+    if (timeout.aborted) throw museTimeout("等待可用 Muse 账号超时，请稍后重试");
+    throw error;
+  }
 }
 
 async function runWithAccount(
   kind: "image" | "video",
-  execute: (account: MuseAccountRecord) => Promise<MuseGeneratedAsset>,
+  execute: (account: MuseAccountRecord, beforeSend: () => void) => Promise<MuseGeneratedAsset>,
   signal?: AbortSignal,
   onProgress?: (progress: ProviderProgress) => void,
 ): Promise<MuseGeneratedAsset> {
   signal?.throwIfAborted();
   onProgress?.({ stage: "queued", percent: 8, message: "正在排队分配 Muse 账号…" });
   const excludeIds = new Set<string>();
-  let waitRound = 0;
-
-  // 自动切换账号 + 自动重试：单账号失败（额度、登录过期、繁忙、网络、CDP 超时、纯文字未启动任务等）立即换下一家；
-  // 全部试完一轮仍未成功时清空前缀排除集继续循环，直至成功取回或用户主动取消，永不因超时放弃。
+  let previousError: unknown;
   for (;;) {
-    signal?.throwIfAborted();
-    const lease = await museStore.acquireForTask(kind, signal, undefined, { excludeIds, nonBlocking: true });
-    if (!lease) {
-      waitRound++;
-      const delayMs = Math.min(60_000, 8_000 + (waitRound % 6) * 4_000);
-      onProgress?.({
-        stage: "queued",
-        percent: 12,
-        message: "正在等待可用 Muse 账号并重试…",
-      });
-      await sleep(delayMs, signal);
-      excludeIds.clear();
-      continue;
-    }
-    const { account, release } = lease;
+    const { account, release } = await acquireMuseAccount(kind, signal, undefined, excludeIds).catch(error => {
+      signal?.throwIfAborted();
+      throw previousError ?? error;
+    });
+    let sending = false;
     try {
       onProgress?.({ stage: "preparing", step: `slot:${account.id.slice(-6)}`, message: "已分配 Muse 任务窗口" });
-      const asset = await execute(account);
-      await museStore.markOk(account.id, { incrementCalls: true });
-      void queryAccountQuota(account.id).catch(error => {
+      const asset = await execute(account, () => { sending = true; });
+      await museStore.markOk(account.id, { incrementCalls: true }).catch(error => console.warn("[Muse 账号状态]", error));
+      if (!signal?.aborted) void queryAccountQuota(account.id).catch(error => {
         console.warn("[Muse 额度复查]", error instanceof Error ? error.message.slice(0, 160) : String(error).slice(0, 160));
       });
       return asset;
     } catch (error) {
-      release();
-      if (signal?.aborted) throw error;
-      const msg = error instanceof Error ? error.message : String(error);
-      if (isMuseNonRetryableInputError(msg)) throw error;
+      signal?.throwIfAborted();
+      if (error instanceof MuseAuthError) await museStore.markError(account.id, error.message, { permanentAuth: true }).catch(() => {});
+      // 从尝试发送开始，即使 CDP 断开也无法证明平台未受理。只能恢复原会话。
+      if (sending || !(error instanceof MuseAuthError || error instanceof MuseServiceBusyError) || excludeIds.size >= 2) throw error;
+      previousError = error;
       excludeIds.add(account.id);
-      if (error instanceof MuseAuthError) {
-        await museStore.markError(account.id, msg, { permanentAuth: true }).catch(() => {});
-      } else if (error instanceof MuseQuotaError) {
-        await museStore.markLimited(account.id, kind).catch(() => {});
-      } else if (error instanceof MuseServiceBusyError) {
-        await museStore.markError(account.id, msg, { permanentAuth: false }).catch(() => {});
-      } else if ((error as { code?: string } | null)?.code === "MUSE_TEXT_ONLY_REPLY") {
-        // 该账号本轮只回了文字未启动视频：不降权拉黑，只在本轮切换下一个账号重试。
-        console.warn(`[Muse 文字回复未生成] account=${account.id.slice(-6)} ${msg.slice(0, 140)}`);
-      }
-      onProgress?.({ stage: "queued", percent: 12, message: "正在自动切换其它可用 Muse 账号重试…" });
-      await sleep(3000, signal);
-    } finally {
-      release();
-    }
+      onProgress?.({ stage: "queued", percent: 12, message: "发送前切换可用 Muse 账号…" });
+    } finally { release(); }
   }
 }
-
 // 保持 Muse 账号资料与词元余额的定期快照。设置页打开与否不影响后台复查。
 let museQuotaTimer: ReturnType<typeof setInterval> | undefined;
 let museQuotaTickRunning = false;
@@ -2786,7 +2760,8 @@ export function startMuseQuotaTimer() {
   };
   museQuotaTimer = setInterval(() => { void tick(); }, 60_000);
   (museQuotaTimer as unknown as { unref?: () => void }).unref?.();
-  const initial = setTimeout(() => { void tick(); }, 5_000);
+  const timer = museQuotaTimer;
+  const initial = setTimeout(() => { if (museQuotaTimer === timer) void tick(); }, 5_000);
   (initial as unknown as { unref?: () => void }).unref?.();
 }
 
@@ -2804,7 +2779,7 @@ export async function generateMuseImage(params: MuseGenerateImageParams): Promis
 
   const asset = await runWithAccount(
     "image",
-    account =>
+    (account, beforeSend) =>
       withAccountPage(
         account,
         async ({ page, downloadDir }) => {
@@ -2819,16 +2794,12 @@ export async function generateMuseImage(params: MuseGenerateImageParams): Promis
             if (refItems.length) params.onProgress?.({ stage: "preparing", percent: 18, message: `正在上传 ${refItems.length} 张参考图…` });
             const uploadedHashes = await uploadReferenceFiles(page, downloadDir, refItems, params.signal);
             params.onProgress?.({ stage: "submitting", percent: 22, message: "正在向 Muse 发送英文生图指令…" });
+            beforeSend();
             const turn = await sendPromptOnPage(page, fullPrompt, params.signal);
             return { turn, uploadedHashes };
           }, params.signal);
           params.onProgress?.({ stage: "submitting", percent: 24, step: "awaitingReceipt", message: "正在确认 Muse 本轮回执…" });
-          try {
-            return await waitForGeneratedMedia(page, turn, "image", uploadedHashes, downloadDir, params, account.id);
-          } finally {
-            const uuid = threadUuidFromPath(turn.path);
-            if (uuid) await archiveMuseThreadByUuid(page, uuid).catch(() => false);
-          }
+          return waitForGeneratedMedia(page, turn, "image", uploadedHashes, downloadDir, params, account.id);
         },
         params.signal,
       ),
@@ -2864,7 +2835,7 @@ export async function generateMuseVideo(params: MuseGenerateVideoParams): Promis
 
   const asset = await runWithAccount(
     "video",
-    account =>
+    (account, beforeSend) =>
       withAccountPage(
         account,
         async ({ page, downloadDir }) => {
@@ -2880,19 +2851,15 @@ export async function generateMuseVideo(params: MuseGenerateVideoParams): Promis
               ...videos.map(input => ({ input, kind: "video" as const })),
               ...audios.map(input => ({ input, kind: "audio" as const })),
             ];
-            if (refItems.length) params.onProgress?.({ stage: "preparing", percent: 18, message: `正在上传 ${refItems.length} 个参考素材…` });
-            const uploadedHashes = await uploadReferenceFiles(page, downloadDir, refItems, params.signal, aspectRatio);
+            if (refItems.length) params.onProgress?.({ stage: "preparing", percent: 18, message: "正在本地检查并适配 Muse 参考素材，尚未发送…" });
+            const uploadedHashes = await uploadReferenceFiles(page, downloadDir, refItems, params.signal, aspectRatio, params.onProgress);
             params.onProgress?.({ stage: "submitting", percent: 22, message: "正在向 Muse 发送英文视频指令…" });
+            beforeSend();
             const turn = await sendPromptOnPage(page, fullPrompt, params.signal);
             return { turn, uploadedHashes };
           }, params.signal);
           params.onProgress?.({ stage: "submitting", percent: 24, step: "awaitingReceipt", message: "正在确认 Muse 本轮回执…" });
-          try {
-            return await waitForGeneratedMedia(page, turn, "video", uploadedHashes, downloadDir, { ...params, duration, resolution, aspectRatio }, account.id);
-          } finally {
-            const uuid = threadUuidFromPath(turn.path);
-            if (uuid) await archiveMuseThreadByUuid(page, uuid).catch(() => false);
-          }
+          return waitForGeneratedMedia(page, turn, "video", uploadedHashes, downloadDir, { ...params, duration, resolution, aspectRatio }, account.id);
         },
         params.signal,
       ),
@@ -2904,22 +2871,17 @@ export async function generateMuseVideo(params: MuseGenerateVideoParams): Promis
 
 export async function resumeMuseResult(data: import("@super-agent-tv/providers").ProviderTaskData, signal?: AbortSignal, onProgress?: (progress: ProviderProgress) => void, saveReceipt?: MuseGenerateVideoParams["saveReceipt"]): Promise<MuseGeneratedAsset[]> {
   const saved = parseReceipt(data);
-  const { account, release } = await museStore.acquireForTask(saved.kind, signal, saved.accountId);
+  const { account, release } = await acquireMuseAccount(saved.kind, signal, saved.accountId);
   try {
     return await withAccountPage(account, async ({ page, downloadDir }) => {
       signal?.throwIfAborted();
       await withForeground(page, () => page.send("Page.navigate", { url: museOrigin + saved.path }, 25000), signal);
       onProgress?.({ stage: "queued", step: "recheck", message: "正在核对 Muse 原会话…" });
       const turn = { path: saved.path, replyId: saved.replyId, promptHash: saved.promptHash, userCount: saved.userCount };
-      try {
-        return [await waitForGeneratedMedia(page, turn, saved.kind, saved, downloadDir, {
-          signal, onProgress, saveReceipt, aspectRatio: saved.aspectRatio ?? undefined, duration: saved.duration ?? undefined,
-          resolution: saved.resolution ?? undefined,
-        }, saved.accountId)];
-      } finally {
-        const uuid = threadUuidFromPath(saved.path);
-        if (uuid) await archiveMuseThreadByUuid(page, uuid).catch(() => false);
-      }
+      return [await waitForGeneratedMedia(page, turn, saved.kind, saved, downloadDir, {
+        signal, onProgress, saveReceipt, aspectRatio: saved.aspectRatio ?? undefined, duration: saved.duration ?? undefined,
+        resolution: saved.resolution ?? undefined,
+      }, saved.accountId)];
     }, signal);
   } finally { release(); }
 }

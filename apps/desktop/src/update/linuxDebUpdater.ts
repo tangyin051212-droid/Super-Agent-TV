@@ -12,7 +12,7 @@ import { downloadPackage, matches, partialProgress, readInstalledVersion, readPa
 const execFileAsync = promisify(execFile);
 type debPatch = packageAsset & { fromHash: string; fromSha256: string };
 type manifestInfo = { version: string; hash: string; deb: packageAsset & { patch?: debPatch } };
-type lifecycle = { requestQuitApproval(): unknown; cancelQuitApproval(approval: unknown): void; quitAfterApproval(approval: unknown): void };
+type lifecycle = { requestQuitApproval(): unknown; cancelQuitApproval(approval: unknown): void; quitAfterApproval(approval: unknown): Promise<void> };
 
 export default function createLinuxDebUpdater(resourcesDirectory: string, dataDirectory: string, lifecycle: lifecycle) {
   const cacheHome = process.env.XDG_CACHE_HOME;
@@ -145,7 +145,7 @@ export default function createLinuxDebUpdater(resourcesDirectory: string, dataDi
       await once(restart, "spawn");
       restart.unref();
       await rm(join(cache, `${local.hash}.deb`), { force: true }).catch(error => console.warn("无法清理旧 DEB 缓存：", error));
-      lifecycle.quitAfterApproval(approval);
+      await lifecycle.quitAfterApproval(approval);
     } catch (error) {
       if (approval) lifecycle.cancelQuitApproval(approval);
       busy = false;

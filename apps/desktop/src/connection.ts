@@ -13,7 +13,7 @@ import { isEnabled, startMultiTenantRuntime, stopMultiTenantRuntime } from "@sup
 
 export default async function createDesktopConnection(app: express.Express, directory: string, mcpEntry: string,
   onNavigate: (port: number, remote: boolean, hostMode: boolean) => void, onError: (error: unknown) => void) {
-  let current: { connection: Awaited<ReturnType<typeof createRemoteConnection>>; server: Server; sockets: Set<Socket>; port: number };
+  let current!: { connection: Awaited<ReturnType<typeof createRemoteConnection>>; server: Server; sockets: Set<Socket>; port: number };
   let switching = false;
   let closed = false;
   // ACT: 首次开启后主窗口固定为后台直到退出，关闭开关不恢复本进程的创作入口。
@@ -68,13 +68,14 @@ export default async function createDesktopConnection(app: express.Express, dire
           }
           await stopGateway();
           if (closed) return;
-          current = await start();
+          await start();
           if (closed) { await stopGateway(); stopMobileLinkRuntime(app); await stopMcpRuntime(); return; }
           switching = false;
           onNavigate(current.port, current.connection.remote, hostMode);
         })().catch(onError);
       },
     });
+    if (closed) { connection.stop(); throw new Error("应用正在退出"); }
     if (connection.remote) {
       suspendMobileLinkRuntime(app);
       await stopMcpRuntime();
@@ -84,7 +85,7 @@ export default async function createDesktopConnection(app: express.Express, dire
         if (enabled) hostMode = true;
         if (hostMode && current?.server.listening) onNavigate(current.port, current.connection.remote, hostMode);
       });
-      await startMobileLinkRuntime(app).catch(error => console.error("设备互联启动失败：", error));
+      if (!closed) await startMobileLinkRuntime(app).catch(error => console.error("设备互联启动失败：", error));
     }
     const gateway = express();
     gateway.use(languageRequest);
@@ -133,26 +134,32 @@ export default async function createDesktopConnection(app: express.Express, dire
     await once(server, "listening");
     const port = (server.address() as AddressInfo).port;
     origin = `http://127.0.0.1:${port}`;
-    if (!connection.remote) {
+    current = { connection, server, sockets, port };
+    if (!closed && !connection.remote) {
       await initializeMcpRuntime(app, origin, mcpEntry);
-      startAutomations();
+      if (!closed) startAutomations();
     }
-    return { connection, server, sockets, port };
   }
 
   async function stopGateway() {
     current?.connection.stop();
-    await stopAutomations();
-    await stopMultiTenantRuntime(app);
-    if (!current?.server) return;
-    await new Promise<void>(resolve => {
+    const gatewayClosed = new Promise<void>(resolve => {
+      if (!current?.server) return resolve();
       current.server.close(() => resolve());
       // Bun 的 closeAllConnections 未可靠关闭 SSE，显式释放旧页面的全部连接。
       for (const socket of current.sockets) socket.destroy();
     });
+    await Promise.all([gatewayClosed, stopAutomations(), stopMultiTenantRuntime(app)]);
   }
 
-  current = await start();
+  try {
+    await start();
+  } catch (error) {
+    closed = true;
+    stopMobileLinkRuntime(app);
+    await Promise.allSettled([stopGateway(), stopMcpRuntime()]);
+    throw error;
+  }
   return {
     get port() { return current.port; },
     get remote() { return current.connection.remote; },

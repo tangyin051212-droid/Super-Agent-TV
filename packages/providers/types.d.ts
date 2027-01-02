@@ -152,6 +152,7 @@ interface ProviderMuseTools {
 }
 
 interface ProviderDoubaoTools {
+  resumeTask?(data: ProviderTaskData): Promise<MediaAsset[]>;
   generateMusic(params: {
     model?: string;
     modelId?: string;

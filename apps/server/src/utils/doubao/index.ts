@@ -10,6 +10,7 @@ import {
   fetchDoubaoAccountEntitlement,
   focusDoubaoInteractiveWindow,
   generateDoubaoImage,
+  resumeDoubaoImage,
   generateDoubaoMusic,
   generateDoubaoVideo,
   getDoubaoInteractiveStatus,
@@ -142,6 +143,7 @@ export {
   stopDoubaoEntitlementRefresh,
   setDoubaoAttemptRunnersForTest,
   generateDoubaoImage,
+  resumeDoubaoImage,
   generateDoubaoMusic,
   generateDoubaoVideo,
 };

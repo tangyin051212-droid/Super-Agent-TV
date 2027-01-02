@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-import { readFile, stat } from "@super-agent-tv/file";
+import { readFile, readFileSync, stat } from "@super-agent-tv/file";
 import { parseArgs } from "node:util";
 import { Client, StreamableHTTPClientTransport } from "@modelcontextprotocol/client";
 import { McpServer } from "@modelcontextprotocol/server";
@@ -24,15 +24,25 @@ async function main() {
   if (Boolean(values.url) === Boolean(values.runtime)) throw new Error("请指定 --url 或 --runtime，二者只能选择一个");
   let endpoint = values.url;
   let token = process.env[values["token-env"]];
+  let hostAlive: (() => boolean) | undefined;
   if (values.runtime) {
-    const info = await stat(values.runtime);
+    const path = values.runtime;
+    const info = await stat(path);
     if (process.platform !== "win32" && ((info.mode & 0o077) !== 0 || info.uid !== process.getuid?.())) {
       throw new Error("运行信息文件必须属于当前用户，且仅允许当前用户访问（chmod 600）");
     }
-    const runtime = z.object({ pid: z.number().int().positive(), url: z.url(), token: z.string().min(1) }).parse(JSON.parse(await readFile(values.runtime, "utf8")));
+    const snapshot = await readFile(path, "utf8");
+    const runtime = z.object({ pid: z.number().int().positive(), url: z.url(), token: z.string().min(1) }).parse(JSON.parse(snapshot));
     process.kill(runtime.pid, 0);
     endpoint = runtime.url;
     token = runtime.token;
+    hostAlive = () => {
+      try {
+        // 信号 0 只检查进程存活。完整快照包含本次监听的实例标识，端口复用时不能跟随新宿主。
+        process.kill(runtime.pid, 0);
+        return readFileSync(path, "utf8") === snapshot;
+      } catch { return false; }
+    };
   }
   if (!token) throw new Error(t`未找到 MCP 访问凭证，请设置 ${values["token-env"]}`);
   const url = new URL(endpoint!);
@@ -44,14 +54,35 @@ async function main() {
   if (url.username || url.password) throw new Error("MCP URL 不允许包含账号或密码");
   const transport = new StreamableHTTPClientTransport(url, {
     requestInit: { headers: { Authorization: `Bearer ${token}`, "Accept-Language": locale } },
+    reconnectionOptions: hostAlive ? { maxRetries: 0, initialReconnectionDelay: 0, maxReconnectionDelay: 0, reconnectionDelayGrowFactor: 1 } : undefined,
   });
   const client = new Client({ name: "super-agent-tv-stdio", version: "0.0.0" });
-  await client.connect(transport);
+  let bridge: ReturnType<typeof serveStdio> | undefined;
+  let closing = false;
+  // 外部客户端可能一直持有 stdin，宿主退出时桥接进程必须自行释放安装目录。
+  const monitor = hostAlive ? setInterval(() => { if (!hostAlive?.()) void close(); }, 500).unref() : undefined;
+  async function close() {
+    if (closing) return;
+    closing = true;
+    clearInterval(monitor);
+    const deadline = setTimeout(() => process.exit(0), 1500).unref();
+    try {
+      // 宿主失效或被替换时，不能向接管端口的其他进程发送旧会话和凭证。
+      if (!hostAlive || hostAlive()) {
+        await transport.terminateSession().catch(error => console.error(error instanceof Error ? error.message : String(error)));
+      }
+      await Promise.allSettled([bridge?.close(), client.close()]);
+    } finally {
+      clearTimeout(deadline);
+      if (hostAlive) process.exit(0);
+    }
+  }
+  await client.connect(transport, hostAlive ? { timeout: 5000 } : undefined);
   if (!client.getServerCapabilities()?.tools) {
     await client.close();
     throw new Error("目标服务未提供 MCP 工具");
   }
-  const bridge = serveStdio(() => {
+  bridge = serveStdio(() => {
     const resources = client.getServerCapabilities()?.resources;
     const server = new McpServer({ name: "superAgentTv", version: client.getServerVersion()?.version ?? "0.0.0" }, {
       capabilities: { tools: { listChanged: false }, ...(resources ? { resources: { subscribe: false, listChanged: false } } : {}) },
@@ -66,17 +97,13 @@ async function main() {
     }
     return server;
   }, { onerror: error => console.error(error.message) });
-  const close = async () => {
-    await bridge.close();
-    await transport.terminateSession().catch(error => console.error(error instanceof Error ? error.message : String(error)));
-    await client.close();
-  };
   process.stdin.once("end", () => void close());
+  process.stdin.once("close", () => void close());
   process.once("SIGINT", () => void close());
   process.once("SIGTERM", () => void close());
 }
 
 main().catch(error => {
   console.error(translate(error instanceof Error ? error.message : String(error), undefined, locale));
-  process.exitCode = 1;
+  process.exit(1);
 });

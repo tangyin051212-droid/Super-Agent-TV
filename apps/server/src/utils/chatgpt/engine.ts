@@ -739,6 +739,8 @@ export async function closeLogin(id?: string) {
     }
   } else {
     windowLoginTargets.clear();
+    clearInterval(windowLoginTimer);
+    windowLoginTimer = undefined;
     await closeBrowsers().catch(() => undefined);
   }
   return loginStatus();
@@ -872,7 +874,8 @@ export function startChatGptQuotaTimer() {
   };
   quotaTimer = setInterval(tick, 60_000);
   (quotaTimer as unknown as { unref?: () => void }).unref?.();
-  const initial = setTimeout(tick, 3000);
+  const timer = quotaTimer;
+  const initial = setTimeout(() => { if (quotaTimer === timer) tick(); }, 3000);
   (initial as unknown as { unref?: () => void }).unref?.();
 }
 

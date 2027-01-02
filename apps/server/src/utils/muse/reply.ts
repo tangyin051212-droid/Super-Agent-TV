@@ -23,13 +23,14 @@ type Snapshot = Sources & {
 };
 
 const selectors = String.raw`
-  const userSelector = '.hatch-chat-groupable-bubble[class~="bg-chat-user-bubble"], [data-testid*="chat-user-message"], [data-message-author-role="user"]';
-  const agentSelector = '.hatch-chat-groupable-bubble[class*="hatch-agent-bubble-bg"], [data-testid*="chat-agent-message"], [data-message-author-role="assistant"]';
-  const attachment = '[data-testid^="hatch-chat-attachment-presentation-"], [data-testid="hatch-chat-attachment"], [data-testid^="hatch-chat-artifact-"], button.hatch-chat-groupable-bubble:has(img), button.hatch-chat-groupable-bubble:has(video), .hatch-chat-groupable-bubble[role="button"]:has(img), .hatch-chat-groupable-bubble[role="button"]:has(video), .hatch-chat-groupable-bubble.bg-fill-secondary:has(img), .hatch-chat-groupable-bubble.bg-fill-secondary:has(video)';
+  const userSelector = '.hatch-chat-groupable-bubble[class*="user-bubble"], [data-hatch-user-message-body="true"], [data-testid*="chat-user-message"], [data-message-author-role="user"]';
+  const agentSelector = '.hatch-chat-groupable-bubble[class*="hatch-agent-bubble-bg"], [data-hatch-assistant-message-body="true"], [data-testid*="chat-agent-message"], [data-message-author-role="assistant"]';
+  const presentation = '[data-testid^="hatch-chat-attachment-presentation-"], [data-testid^="hatch-chat-artifact-"]';
+  const attachment = presentation + ', [data-testid="hatch-chat-attachment"], [data-hatch-thread-media], [data-hatch-video-wrapper="true"], .hatch-chat-groupable-bubble:is(button,[role="button"],.bg-fill-secondary):has(img,video)';
   const visible = el => !el.closest('[hidden], [aria-hidden="true"]') && el.getClientRects().length &&
     el.checkVisibility({ checkOpacity: true, checkVisibilityCSS: true });
   const dialog = '[role="dialog"], [aria-modal="true"]';
-  const chrome = 'form, nav, aside, header, [class*="muse-charm"], [class*="status-avatar"], [data-hatch-avatar-media-loading], [data-testid="hatch-status-panel-sliding-surface"], [data-testid="hatch-dock-rail"], [data-testid="hatch-side-chats-panel-shell"]';
+  const chrome = 'form, nav, aside, header, [data-hatch-composer-root], [class*="muse-charm"], [class*="status-avatar"], [data-hatch-avatar-media-loading], [data-testid="hatch-status-panel-sliding-surface"], [data-testid="hatch-dock-rail"], [data-testid="hatch-side-chats-panel-shell"]';
   const messages = selector => [...document.querySelectorAll(selector)].filter(el =>
     !el.closest(chrome + ', ' + dialog) && !el.parentElement?.closest(selector));
   const users = messages(userSelector);
@@ -55,11 +56,11 @@ const inspect = String.raw`
     const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(normalized(text)));
     return Array.from(new Uint8Array(digest), b => b.toString(16).padStart(2, '0')).join('') === turn.promptHash;
   };
-  // \u4E0D\u540C\u7248\u672C\u7684\u5BF9\u8BDD\u6C14\u6CE1\u6807\u8BB0\u4E0D\u540C\u3002\u4EC5\u5728\u65B0\u5EFA\u7684\u5355\u8F6E\u5BF9\u8BDD\u91CC\u7528\u672C\u6B21\u5B8C\u6574\u6B63\u6587\u6458\u8981\u5B9A\u4F4D\u552F\u4E00\u6D88\u606F\u3002
+  // 工作台的气泡标记变化时，仅凭本轮完整中英文提示词摘要匹配唯一的用户消息。
   if (!user && !users.length && !turn.userCount && path) {
     const candidates = [...document.querySelectorAll('p,div,span,pre')].filter(node =>
       !node.closest(chrome + ', ' + agentSelector + ', ' + dialog + ', [contenteditable], [role="textbox"]') &&
-      visible(node) && /\u89C6\u9891\u5185\u5BB9[:\uFF1A]|\u753B\u9762\u8981\u6C42[:\uFF1A]/.test(node.textContent) && node.textContent.length <= 50000);
+      /(?:Video content|Image requirements|视频内容|画面要求)[:：]/i.test(node.textContent) && node.textContent.length <= 50000 && visible(node));
     const found = [];
     for (const node of candidates.reverse()) {
       if (!found.some(el => node.contains(el)) && await matches(node.textContent)) found.push(node);
@@ -71,34 +72,74 @@ const inspect = String.raw`
   const body = user.cloneNode(true);
   body.querySelectorAll(attachment + ', audio, video, button, time, [role="status"], [data-testid*="delivery"], [data-testid*="message-status"], [aria-hidden="true"], span.sr-only').forEach(el => el.remove());
   const sending = /(?:still sending|delivery not confirmed|sending|发送中|傳送中|尚未确认送达)[.…\s]*$/i;
-  const texts = new Set([body.textContent, body.textContent.replace(sending, ''), ...[...body.querySelectorAll('p, [data-testid*="message-text"], [class*="whitespace-pre"]')].map(el => el.textContent)]);
+  const texts = new Set([body.textContent, body.textContent.replace(sending, ''), user.innerText, ...[...body.querySelectorAll('p, [data-testid*="message-text"], [class*="whitespace-pre"]')].map(el => el.textContent)]);
   let matched = false;
   for (const text of texts) {
     if (await matches(text)) { matched = true; break; }
   }
+  if (!matched) {
+    // 长提示词折叠时，优先展开这条用户消息，在下一轮核验完整正文。
+    const expand = [...user.querySelectorAll('button, [role="button"]')].find(el =>
+      visible(el) && !el.closest(attachment) && el.getAttribute('aria-expanded') !== 'true' &&
+      /^(?:展开(?:全文|更多)?|显示更多|阅读全文|show more|read more|expand(?: message)?)$/i.test((el.getAttribute('aria-label') || el.innerText || '').trim()));
+    if (expand) expand.click();
+  }
   if (!matched || !user.isConnected) return empty('waiting', 'promptMismatch');
-  const next = users[turn.userCount + 1];
   const before = (left, right) => Boolean(left.compareDocumentPosition(right) & Node.DOCUMENT_POSITION_FOLLOWING);
-  const inTurn = el => before(user, el) && !el.closest(userSelector) && (!next || before(el, next));
-  const agents = messages(agentSelector).filter(inTurn);
+  const next = users.length ? users[turn.userCount + 1] : messages('.hatch-chat-groupable-bubble').find(el =>
+    before(user, el) && !user.contains(el) && !el.closest(agentSelector + ', ' + attachment) && !el.querySelector(attachment));
+  const userGroup = user.closest('[data-message-id]') || user.closest('.hatch-chat-groupable-bubble') || user;
+  const inTurn = el => before(user, el) && !userGroup.contains(el) && !el.closest(userSelector) && (!next || before(el, next));
   const excluded = chrome + ', ' + userSelector + ', [data-testid*="reference" i], [data-testid*="upload" i], [data-testid*="avatar" i], [data-testid*="composer" i], [data-testid*="user-attachment" i]';
-  // Muse 也会把正式附件放在助手气泡之后的同级节点。用户消息与首个助手气泡之间的附件一律排除。
-  const cards = messages(attachment).filter(el => inTurn(el) && !el.closest(excluded) &&
-    agents.some(agent => agent.contains(el) || before(agent, el)));
-  const ids = new Set(cards.map(c => c.closest('[data-message-id]')?.getAttribute('data-message-id')).filter(id => /^[\w:-]{1,160}$/.test(id)));
-  const replyId = ids.size === 1 ? [...ids][0] : undefined;
-  if (ids.size > 1 || (turn.replyId && replyId !== turn.replyId)) return empty('waiting', 'replyMismatch');
-  const roots = [...agents, ...cards.filter(card => !card.closest(agentSelector))];
-  const text = roots.map(el => el.innerText || '').join('\n').slice(-2000);
-  const bar = roots.map(el => el.querySelector('[role="progressbar"][aria-valuenow]')).find(Boolean);
+  const agents = messages(agentSelector).filter(el => inTurn(el) && !el.closest(excluded) && visible(el));
+  const label = el => ['title','aria-label','data-testid','download'].map(k => el.getAttribute(k)).join(' ') + ' ' + (el.innerText || '');
+  const videoMarker = 'video, [data-hatch-video-wrapper="true"], [data-hatch-video-poster], [data-testid*="presentation-video"], [data-testid*="artifact-video"]';
+  const mediaKind = el => {
+    // 30 秒视频卡片最初只有 img 封面，播放器甚至可能一直未挂载。
+    if (el.matches('[data-testid*="presentation-audio"]') || el.querySelector('audio')) return '';
+    if (el.matches(videoMarker) || el.querySelector(videoMarker) || /\.(mp4|webm|mov)\b/i.test(label(el))) return 'video';
+    if (el.matches('img') || el.querySelector('img') || /(?:presentation|artifact)-image|\.(png|jpe?g|webp|avif)\b/i.test(label(el))) return 'image';
+    return '';
+  };
+  // 每个生成附件可能有自己的消息 ID。边界由已核对的会话、用户消息及下一条用户消息确定。
+  const cards = messages(attachment).flatMap(root => {
+    const items = [...root.querySelectorAll(presentation)];
+    return items.length ? items.filter(item => !item.querySelector(presentation)) : [root];
+  }).filter(el => {
+    if (!inTurn(el) || !visible(el) || el.closest(excluded + ', [aria-busy="true"]') || mediaKind(el) !== kind) return false;
+    if (agents.some(agent => agent.contains(el) || before(agent, el))) return true;
+    // 成品可能位于说明文字之前。必须属于本轮中独立于用户消息的正式附件。
+    const authorId = userGroup.getAttribute('data-message-id');
+    const cardId = el.closest('[data-message-id]')?.getAttribute('data-message-id');
+    return authorId && cardId && authorId !== cardId && el.matches(presentation);
+  });
+  const extension = kind === 'video' ? /\.(mp4|mov|webm)(?:[?#]|$)/i : /\.(png|jpe?g|webp|avif)(?:[?#]|$)/i;
+  // 部分正式文件只给出了下载链接。仅匹配当前助手回复中明确标注目标类型的文件。
+  for (const agent of agents) {
+    for (const link of agent.querySelectorAll('a[download][href], [data-original-url], [data-download-url], [data-full-url]')) {
+      if (!visible(link) || link.closest(attachment + ', ' + excluded + ', [aria-busy="true"]')) continue;
+      if (['href','download','data-original-url','data-download-url','data-full-url'].some(key => extension.test(link.getAttribute(key) || ''))) cards.push(link);
+    }
+  }
+  const replyId = cards.map(c => c.closest('[data-message-id]')?.getAttribute('data-message-id')).find(id => id && /^[\w:-]{1,160}$/.test(id));
+  const ignored = 'button, [role="button"], [role="progressbar"], [aria-hidden="true"], [hidden], time, .sr-only, ' + attachment;
+  const prose = el => {
+    if (el.matches(ignored)) return '';
+    if (!el.querySelector(ignored)) return el.innerText || '';
+    // 克隆节点上的 innerText 等同 textContent，会吃掉段落、换行和列表之间的分隔。
+    const body = el.cloneNode(true);
+    body.querySelectorAll(ignored).forEach(node => node.remove());
+    body.querySelectorAll('br').forEach(node => node.replaceWith('\n'));
+    body.querySelectorAll('p,div,li,pre,blockquote,h1,h2,h3,h4,h5,h6').forEach(node => {
+      if (node.nextSibling && !node.textContent.endsWith('\n')) node.after('\n');
+    });
+    return body.textContent;
+  };
+  const replyText = [...new Set(agents.map(prose).filter(value => value.trim()))].join('\n');
+  const text = replyText.replace(/\s+/g, ' ').trim();
+  const bar = agents.map(el => el.querySelector('[role="progressbar"][aria-valuenow]')).find(Boolean);
   const percent = Number(bar?.getAttribute('aria-valuenow') ?? [...text.matchAll(/(\d{1,3})\s*%/g)].at(-1)?.[1]);
-  const prose = agents.map(el => {
-    const c = el.cloneNode(true);
-    c.querySelectorAll('button, [role="button"], ' + attachment).forEach(n => n.remove());
-    return c.innerText || c.textContent || '';
-  }).join(' ').replace(/\s+/g, ' ').trim();
-  const replyText = (prose || text.replace(/\s+/g, ' ')).slice(0, 600);
-  const snapshot = { path, matched, replyId, reason: !path ? 'threadMissing' : !agents.length ? 'replyMissing' : !cards.length ? 'attachmentMissing' : 'bound', status: 'waiting', urls: [], downloads: 0, cards: 0, replyText };
+  const snapshot = { path, matched, replyId, reason: !path ? 'threadMissing' : cards.length ? 'bound' : agents.length ? 'attachmentMissing' : 'replyMissing', status: 'waiting', urls: [], downloads: 0, cards: 0, replyText };
   if (Number.isFinite(percent) && percent >= 0 && percent <= 100) snapshot.percent = Math.round(percent);
   const composer = [...document.querySelectorAll('textarea, [contenteditable="true"]')].find(el => visible(el) && !el.closest(dialog + ', nav, aside'))
     ?.closest('form, [data-testid="hatch-composer"], [data-testid="hatch-composer-container"], [class*="composer-wrapper"]');
@@ -113,25 +154,22 @@ const inspect = String.raw`
     return /(?:已达(?:到)?|已達(?:到)?|超[过過]了?)\s*(?:了|你的|您的)?\s*(?:每|本)[周週]\s*(?:视频|視頻|影片)(?:生成|创建|建立)?(?:数量|數量|次数|次數)?上限|(?:每|本)[周週](?:视频|視頻|影片)(?:生成|创建|建立)?(?:数量|數量|次数|次數|额度|額度)?(?:已达|已達|已用尽|已用盡|已耗尽|已耗盡|用完)/.test(message)
       || /(?:reached|hit|exceeded) (?:your |the |a )?weekly (?:video(?: generation| creation)? limit|limit (?:for|on|of) (?:generating |creating )?(?:\d+ )?videos?)|weekly video(?: generation| creation)? limit (?:has been )?reached/i.test(message);
   });
-  if (weeklyVideo) { snapshot.status = 'quota'; snapshot.weeklyVideo = true; }
+  // 停止按钮可能属于后续解说。目标附件一出现就尝试读取，最终是否有效仍由实际文件校验决定。
+  if (cards.length) snapshot.status = 'ready';
+  else if (weeklyVideo) { snapshot.status = 'quota'; snapshot.weeklyVideo = true; }
   else if (!agents.length && (!generating || sending.test(user.innerText))) snapshot.status = 'sending';
-  else if (!cards.length && /额度不足|积分不足|額度不足|積分不足|out of credits|usage limit|reached your limit|weekly limit|token limit/i.test(text)) snapshot.status = 'quota';
-  else if (!generating && !cards.length && /service unavailable|temporarily overloaded|too many requests|try again later|服务器繁忙|系统繁忙|服务暂时不可用/i.test(text)) snapshot.status = 'busy';
-  else if (!generating && !cards.length && /(?:无法|不能|未能|没法|拒绝|不便)(?:直接|立即|马上|为你|帮您|帮你)?(?:生成|创建|制作|完成|满足)|生成失败|内容(?:违规|不符合|受限)|违反.{0,8}(?:规定|政策)|(?:can't|cannot|unable to) (?:directly |immediately )?(?:generate|create|produce)|generation failed|content policy|violat|没有收到.{0,30}(?:Image|参考图|图片)|规格.{0,12}冲突|didn't receive.{0,30}(?:image|reference)/i.test(prose || text)) snapshot.status = 'failed';
-  else if (!cards.length && /\bqueued\b|in queue|排队中|正在排队/i.test(text)) snapshot.status = 'queued';
-  else if (generating || roots.some(el => el.matches('[aria-busy="true"]')) || (bar && percent < 100)) snapshot.status = 'generating';
-  else if (agents.length && !cards.length && !bar) {
-    if (/正在(?:为您|为你)?(?:生成|制作|渲染)视频|正在排队生成|generating (?:your |the )?video|creating (?:your |the )?video|video generation in progress/i.test(prose)) snapshot.status = 'generating';
-    else snapshot.status = 'textOnly';
-  }
-  else if (agents.length) snapshot.status = 'ready';
+  else if (/额度不足|积分不足|額度不足|積分不足|out of credits|usage limit|reached your limit|weekly limit|token limit/i.test(text)) snapshot.status = 'quota';
+  else if (!generating && /service unavailable|temporarily overloaded|too many requests|try again later|服务器繁忙|系统繁忙|服务暂时不可用/i.test(text)) snapshot.status = 'busy';
+  else if (!generating && /(?:无法|不能|未能|没法|拒绝|不便)(?:直接|立即|马上|为你|帮您|帮你)?(?:生成|创建|制作|完成|满足)|生成失败|内容(?:违规|不符合|受限)|违反.{0,8}(?:规定|政策)|(?:can't|cannot|unable to) (?:directly |immediately )?(?:generate|create|produce)|generation failed|violates? (?:our |the )?(?:content )?polic(?:y|ies)|没有收到.{0,30}(?:Image|参考图|图片)|规格.{0,12}冲突|didn't receive.{0,30}(?:image|reference)/i.test(text)) snapshot.status = 'failed';
+  else if (/\bqueued\b|in queue|排队中|正在排队/i.test(text)) snapshot.status = 'queued';
+  else if (generating || agents.some(el => el.matches('[aria-busy="true"]')) || (bar && percent < 100) ||
+    /正在(?:为您|为你)?(?:生成|制作|渲染)(?:视频|图片)|(?:generating|creating|rendering) (?:your |the )?(?:video|image)|(?:video|image) generation in progress/i.test(text)) snapshot.status = 'generating';
+  else if (text) snapshot.status = 'textOnly';
   if (snapshot.status !== 'ready' || !path) return { snapshot };
 
-  const label = el => ['title','aria-label','data-testid','download'].map(k => el.getAttribute(k)).join(' ') + ' ' + (el.innerText || '');
   const isDownload = el => el.hasAttribute('download') || /\bdownload\b|下载|下載|保存原图|保存视频/i.test(label(el));
   const preview = /(?:^|[\W_])(?:thumb(?:nail)?|poster|preview|placeholder|avatar|ref_\d+)(?:[\W_]|$)|缩略图|预览图|参考图/i;
-  const extension = kind === 'video' ? /\.(mp4|mov|webm)(?:[?#]|$)/i : /\.(png|jpe?g|webp|avif)(?:[?#]|$)/i;
-  const inputUrls = new Set([...user.querySelectorAll('img, video, audio, source, a[href]')].flatMap(el => [el.src, el.currentSrc, el.href]).filter(Boolean));
+  const inputUrls = new Set([...userGroup.querySelectorAll('img, video, audio, source, a[href]')].flatMap(el => [el.src, el.currentSrc, el.href]).filter(Boolean));
   const dialogs = () => [...document.querySelectorAll(dialog)].filter(el => visible(el) && !el.parentElement?.closest(dialog));
   const blocked = '[aria-busy="true"], [aria-disabled="true"], [disabled], [hidden], [aria-hidden="true"], [data-testid*="thumbnail" i], [data-testid*="poster" i]';
   const controls = [];
@@ -153,9 +191,9 @@ const inspect = String.raw`
     for (const root of scopes) {
       const nodes = [root, ...root.querySelectorAll('button, [role="button"], a[href], img, video, video source, [data-original-url], [data-download-url], [data-full-url]')];
       for (const el of nodes) {
-        if ((!inModal && el.closest(excluded)) || el.closest(blocked)) continue;
+        if (el.closest(blocked) || (!inModal && el.closest(excluded))) continue;
         const card = el.closest(attachment);
-        if (!inModal && card && !cards.some(root => root.contains(card))) continue;
+        if (inModal && card && mediaKind(card) && mediaKind(card) !== kind) continue;
         const formal = inModal || !!card;
         if (el.matches('button, [role="button"], a[href]') && isDownload(el) && !preview.test(label(el))) {
           if (el.matches('a[href]')) add(el.getAttribute('href'));
@@ -183,15 +221,20 @@ const inspect = String.raw`
     const trigger = [card, ...card.querySelectorAll('button, [role="button"], img, video')].find(el =>
       visible(el) && !el.closest('a, [disabled], [aria-disabled="true"]') && !isDownload(el) &&
       (el.matches('[aria-haspopup="dialog"], img, video') && visible(el) || /open|view|preview|查看|预览|打开|播放/i.test(label(el))));
-    if (trigger) triggers.push(trigger);
+    triggers.push(trigger);
   }
-  const current = () => user.isConnected && path === location.pathname.replace(/\/$/, '') && agents.some(el => el.isConnected);
+  const current = () => user.isConnected && path === location.pathname.replace(/\/$/, '') && (!next || next.isConnected);
   return {
-    snapshot: { ...snapshot, ...collect(roots, false) },
+    snapshot: { ...snapshot, ...collect(cards, false) },
+    readTargets(read) {
+      if (!current()) return null;
+      const active = cards.filter(card => card.isConnected && inTurn(card) && mediaKind(card) === kind);
+      return active.length ? read(active) : null;
+    },
     download(index) {
       const button = controls[index];
       if (!current() || !button?.isConnected || !visible(button) || !isDownload(button)) return false;
-      if (modal ? !modal.contains(button) : !roots.some(el => el.contains(button))) return false;
+      if (modal ? !modal.contains(button) : !cards.some(el => el.contains(button))) return false;
       button.click();
       return true;
     },
@@ -234,7 +277,7 @@ const inspect = String.raw`
         const name = (el.getAttribute('aria-label') || '').trim();
         if (!visible(el) || !/^(?:查看|view\b)/i.test(name) || /(?:^|[\s_-])ref[_-]?\d|reference|参考图/i.test(name)) return false;
         // 生成图片的查看项可能是中文描述而非文件名，仍需排除参考图。
-        return kind === 'video' ? wanted.test(name) : !/ref[_-]?\d|参考图/i.test(name);
+        return kind === 'video' ? wanted.test(name) : !/\.(?:mp4|mov|webm)\b/i.test(name);
       });
       const filename = (trigger.getAttribute('aria-label') || '').replace(/^(?:打开|播放|查看|open|play|view)\s*/i, '').trim();
       const corresponding = filename && views.filter(el => el.getAttribute('aria-label').replace(/^(?:查看|view)\s*/i, '').trim() === filename);
@@ -275,10 +318,10 @@ export async function inspectReply(page: MuseCdpClient, turn: Turn, kind: "video
   }, 5000);
   const objectId = (handle.result as { objectId?: string })?.objectId;
   if (!objectId || handle.exceptionDetails) throw new Error("Muse 回复结构无法读取");
-  const invoke = async <T>(expression: string): Promise<T | null> => {
+  const invoke = async <T>(expression: string, timeoutMs = 6000): Promise<T | null> => {
     const result = await page.send("Runtime.callFunctionOn", {
       objectId, functionDeclaration: `function() { return this.${expression}; }`, awaitPromise: true, returnByValue: true,
-    }, 6000).catch(() => null);
+    }, timeoutMs).catch(() => null);
     if (!result || result.exceptionDetails) return null;
     return (result.result as { value?: T })?.value ?? null;
   };
@@ -292,8 +335,10 @@ export async function inspectReply(page: MuseCdpClient, turn: Turn, kind: "video
   if (snapshot.replyId) turn.replyId = snapshot.replyId;
   return {
     snapshot,
+    // 调用方只提供内部读取脚本，附件列表由本轮已核对的页面句柄提供。
+    readTargets: <T>(script: string, timeoutMs = 15000) => invoke<T>(`readTargets(async cards => { ${script}\n })`, timeoutMs),
     download: (index: number) => invoke<boolean>(`download(${index})`),
-    open: (index: number) => invoke<Sources>(`open(${index})`),
+    open: (index: number) => invoke<Sources>(`open(${index})`, 10000),
     async closeModal() {
       if (!await invoke<boolean>("hasModal()")) return;
       if (!await invoke<boolean>("close()")) {

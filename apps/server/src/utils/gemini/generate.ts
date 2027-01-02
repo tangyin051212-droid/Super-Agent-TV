@@ -7,7 +7,9 @@ import { createWorkspaceFfmpeg } from "@/utils/ffmpeg";
 import { writeWorkspaceFile } from "@/utils/workspace/files";
 import { account, accounts, pageCapabilities, refreshAccount, refreshQuota } from "./engine";
 import { ensureProfile, saveAccount, type GeminiAccount } from "./accountStore";
-import { withBrowser, navigate, readAccount, prepareHeadlessPage, harvestGoogleCookies, mergeGeminiCookies, isProfileBrowserBusy } from "./browser";
+import { withBrowser, navigate, readAccount, prepareHeadlessPage, harvestGoogleCookies, mergeGeminiCookies, isProfileBrowserBusy, executablePath, geminiCookieParams } from "./browser";
+import { bindTaskAccount, bindTaskBrowser, type AccountPage } from "@/utils/media/taskAccount";
+import { normalizeProxy } from "@/utils/muse/proxyRelay";
 import { openComposer, readComposer, ensureGeminiTemporaryChat, isGeminiTemporaryChatActive, deleteCurrentGeminiConversationIfNormal, isVideoToolSelected, isImageToolSelected, clickOption } from "./composer";
 import { ensureEnglishPrompt } from "@/utils/media/promptEnglish";
 import { resolveLiveProxy } from "@/utils/chatgpt/apiClient";
@@ -990,6 +992,24 @@ async function pollGeminiImageTurn(
   }
 }
 
+export async function geminiTaskPage(id: string, page?: Page, temporary = false): Promise<AccountPage> {
+  const row = account(id);
+  const current = page && !page.isClosed() ? new URL(page.url()) : undefined;
+  const path = !temporary && current?.origin === origin && /^\/app\/[a-z0-9_-]+$/i.test(current.pathname) ? current.pathname : "/app";
+  // 只在已核验的实时页读取站点登录态。页面已关闭时使用同一账号的本地记录，不启动或抢占生成用 profile。
+  const scoped = await page?.cookies(origin + "/").catch(() => undefined)
+    ?? row.cookies?.filter(cookie => !cookie.domain || /^\.?(?:gemini\.)?google\.com$/i.test(cookie.domain)) ?? [];
+  const cookies = geminiCookieParams(scoped.map(cookie => cookie.name.startsWith("__Host-")
+    ? { ...cookie, domain: undefined } : cookie));
+  if (!cookies.length) throw Object.assign(new Error("Gemini 登录已失效，请重新登录"), { status: 409 });
+  return {
+    executablePath: executablePath(),
+    proxy: normalizeProxy(await resolveLiveProxy()),
+    url: origin + path,
+    async prepare(viewer) { await viewer.send("Network.setCookies", { cookies }); },
+  };
+}
+
 async function runPage<T>(id: string, run: (page: Page, browser: Browser, temporaryActive: boolean) => Promise<T>, signal?: AbortSignal, options?: { allowTemporary?: boolean; keepConversation?: boolean }) {
   const row = account(id);
   const email = row.identity?.email;
@@ -1000,10 +1020,13 @@ async function runPage<T>(id: string, run: (page: Page, browser: Browser, tempor
     const page = await browser.newPage();
     let tempActive = false;
     let verified = false;
+    let unbind: (() => void) | undefined;
     try {
       await prepareHeadlessPage(page);
       await navigate(page, "/app", signal);
       await readAccount(page, email, signal);
+      // 登录入口会关闭占用该 profile 的浏览器。查看任务仅复用通过身份核验的 Gemini 站点会话。
+      unbind = bindTaskBrowser(signal, id, () => geminiTaskPage(id, page, tempActive));
       // 视频生成需要服务端持久会话与媒体库写入，临时对话会导致官方视频任务卡在思考态不出片，因此视频走普通会话并在取回成片后清理。
       tempActive = allowTemporary ? await ensureGeminiTemporaryChat(page, signal) : false;
       if (!tempActive && !page.url().startsWith("https://gemini.google.com/app")) await navigate(page, "/app", signal);
@@ -1011,6 +1034,7 @@ async function runPage<T>(id: string, run: (page: Page, browser: Browser, tempor
       verified = true;
       return await run(page, browser, tempActive);
     } finally {
+      unbind?.();
       // 清理只限总预算（最多 22 秒），绝不让菜单点击/goto/关页挂起拖累下一次切号或取消。
       const cleanupAll = async () => {
         // 未登录或账号不匹配时，不把当前页面的会话写回已绑定的账号，也不操作其历史。
@@ -1133,6 +1157,7 @@ async function rotateGeminiAccounts<T>(
       continue;
     }
     idleRound = 0;
+    bindTaskAccount(signal, row.id);
     saveAccount({ ...account(row.id), lastUsedAt: Date.now() });
     try {
       if (imageSent && generationQueues.has(row.id)) onProgress?.({ stage: "queued", percent: 8, message: "正在等待同一 Gemini 账号的上一项任务结束…" });

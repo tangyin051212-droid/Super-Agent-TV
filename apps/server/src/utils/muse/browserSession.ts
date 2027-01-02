@@ -1,4 +1,5 @@
 import { spawn, spawnSync } from "node:child_process";
+import net, { type AddressInfo } from "node:net";
 import { dirname, join, resolve } from "node:path";
 import { mkdir, rm } from "@super-agent-tv/file";
 import conf from "@/utils/conf";
@@ -26,6 +27,7 @@ export type ControlledBrowserOptions = {
   proxyServer?: string;
   windowSize?: string;
   headless?: boolean;
+  privateWindow?: boolean;
   /** 使用浏览器原生持久目录，锁交给 Chromium 自己管理。 */
   nativeProfile?: boolean;
 };
@@ -46,7 +48,7 @@ export type ControlledBrowserSession = {
     cookiesExp: Record<string, number>;
     pages: ControlledBrowserPage[];
   }>;
-  focusWindow: () => Promise<boolean>;
+  focusWindow: (targetId?: string) => Promise<boolean>;
   close: () => Promise<void>;
 };
 
@@ -65,6 +67,17 @@ const staleProfileLocks = [
 ];
 
 let cachedDesktopVisibility: DesktopVisibilityInfo | null = null;
+
+export function findFreePort(): Promise<number> {
+  return new Promise((resolve, reject) => {
+    const server = net.createServer();
+    server.once("error", reject);
+    server.listen(0, "127.0.0.1", () => {
+      const port = (server.address() as AddressInfo).port;
+      server.close(err => (err ? reject(err) : resolve(port)));
+    });
+  });
+}
 
 function getLauncherScriptPath(): string {
   return resolve(dirname(conf.path), "..", "startSuperAgentTv.bat");
@@ -214,6 +227,7 @@ export async function openControlledBrowser(
 
   const args = [
     ...(options.headless ? ["--headless=new"] : ["--new-window"]),
+    ...(options.privateWindow ? [/msedge(?:\.exe)?$/i.test(options.executablePath) ? "--inprivate" : "--incognito"] : []),
     `--user-data-dir=${options.profileDir}`,
     `--remote-debugging-port=${options.port}`,
     "--remote-debugging-address=127.0.0.1",
@@ -406,12 +420,14 @@ export async function openControlledBrowser(
     return { cookies, cookiesExp, pages };
   };
 
-  const focusWindow = async (): Promise<boolean> => {
+  const focusWindow = async (targetId?: string): Promise<boolean> => {
     if (closed || isExited) return false;
     let focused = false;
     try {
       const pages = await listPages();
-      const firstPage = pages.find(page => page.url && page.url !== "about:blank") ?? pages[0];
+      const firstPage = targetId ? pages.find(page => page.id === targetId)
+        : pages.find(page => page.url && page.url !== "about:blank") ?? pages[0];
+      if (targetId && !firstPage) return false;
       if (firstPage) {
         const wsUrl = await getCurrentBrowserWsUrl();
         const browserCdp = wsUrl ? await new MuseCdpClient().connect(wsUrl, 3000).catch(() => null) : null;

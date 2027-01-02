@@ -12,6 +12,7 @@
     :downloadName="outputFile?.url.split(/[\\/]/).at(-1)"
     :fullscreenVisible="false"
     style="width: 720px">
+    <template #titleActions><taskAccountButton compact /></template>
     <template #topActions>
       <el-button :icon="IconTextRecognition" :loading="transcribing" :disabled="busy || !outputFile" text title="语音转文字" aria-label="语音转文字" @click.stop="transcribe">语音转文字</el-button>
       <el-button v-if="transcribing" :icon="IconPlayerStop" text title="取消转文字" aria-label="取消转文字" @click.stop="cancelTranscription">取消</el-button>
@@ -125,6 +126,7 @@
 </template>
 
 <script setup lang="ts">
+import taskAccountButton from "@super-agent-tv/node-shared/taskAccountButton";
 import { computed, nextTick, onMounted, onScopeDispose, ref, shallowRef, watch } from "vue";
 import { ElButton, ElCard, ElInput, ElMessage, ElOption, ElOptionGroup, ElSegmented, ElSelect } from "element-plus";
 import { IconArrowUp, IconGauge, IconMusicBolt, IconPlayerStop, IconScissors, IconTransfer, IconTextRecognition, IconMicrophone, IconUpload, IconWand, IconFolder } from "@tabler/icons-vue";

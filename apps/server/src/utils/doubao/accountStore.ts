@@ -1437,6 +1437,8 @@ class DoubaoAccountStore {
       platform?: DoubaoPlatform;
       requireVip?: boolean;
       model?: string;
+      // 续取已生成结果时只占用原账号，不检查剩余生图点数。
+      resultAccountId?: string;
     } = {},
   ): Promise<{ account: DoubaoAccountRecord; release: () => void }> {
     await this.ensureLoaded();
@@ -1468,7 +1470,17 @@ class DoubaoAccountStore {
       signal?.throwIfAborted();
       const maxSlots = Math.max(1, this.config.concurrency);
       if ((this.activeSlotsByPlatform[platform] ?? 0) < maxSlots) {
-        const picked = this.pickCandidate(excludeIds, {
+        const original = options.resultAccountId
+          ? this.accounts.find(item => item.id === options.resultAccountId && item.platform === platform)
+          : undefined;
+        if (options.resultAccountId && (!original?.enabled || !hasEssentialDoubaoCookie(platform, original.cookies))) {
+          throw new Error("原生成账号已停用或登录失效，请恢复原账号后查看图片，未重复提交");
+        }
+        if (original && this.busyIds.has(original.id)) {
+          await this.waitForWake(signal);
+          continue;
+        }
+        const picked = original ?? this.pickCandidate(excludeIds, {
           pool,
           platform,
           requireVip,

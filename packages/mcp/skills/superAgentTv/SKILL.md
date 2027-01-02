@@ -116,7 +116,7 @@ metadata:
 ### 渠道与模型能力速查
 
 - **豆包与 Dola** 共用 `providerId: "doubao"`，Dola 模型选带 `-dola` 后缀的 ID。豆包 Seedream 和 Seedance 最多 10 张参考图；仅 Seedream 5.5 可选透明背景。目录可见不代表有权生成，以官网权限和额度提示为准，不能自动升级或确认付费。Seedance 2.6 为 720p/1080p/4k，2.6 Flash 与 2.5 为 720p/1080p，2.5 Flash 为 720p，均 4–30 秒。2.0 系列为 4–15 秒、分辨率自动；仅 2.0 Fast 可另附 1 段不超过 15 秒的 MP4/MOV，均不接收音频参考。视频待确认不是已受理，等待时不得重发。Dola Dreamina Seedance 2.0 Fast / 1.0 为 4–10 秒。`auto` 由平台决定，不能承诺固定清晰度。豆包已无每日免费额度，生成扣账号点数；账号状态只说明登录情况，不用本地计数推测剩余额度。
-- **Muse** 的 `muse-image` 最多 10 张参考图。`muse-video`（Muse Video 2）支持 4–30 整秒（默认 10 秒），720p、24 fps、MP4（H.264 + AAC），比例 16:9、9:16、1:1、4:3、3:4、21:9。可混合参考最多 20 张图、5 段音频（合计 ≤128 MiB，人声建议每段 10–12 秒，并非硬限制）、5 段视频（每段 ≥4 秒，合计 ≤30 秒；MP4/MOV、24 fps、无旋转元数据、与输出尺寸相同）。词元未知要如实说明。
+- **Muse** 的 `muse-image` 最多 10 张参考图。`muse-video`（Muse Video 2）支持 4–30 整秒（默认 10 秒），720p、24 fps、MP4（H.264 + AAC），比例 16:9、9:16、1:1、4:3、3:4、21:9。可混合参考最多 20 张图、5 段音频（合计 ≤128 MiB，人声建议每段 10–12 秒，并非硬限制）、5 段视频（每段 ≥4 秒，合计 ≤30 秒；MP4/MOV、24 fps、无旋转元数据）。混合参考默认跟随首段视频画幅，手动或通过 `node:setConfig` 指定的画幅优先。若尺寸不一致，程序仅等比缩放上传副本并居中补边。词元未知要如实说明。
 - **ComfyUI** 按 `getComfyStatus` 与节点清单匹配 Qwen、MOSS、Ming 透明图、MiniMax H3 和 SeedVR2 工作流。本地视频分辨率使用 `0.1MP`–`1MP` 等百万像素档位（默认 `0.9MP`），勿直接填云端 `720p`。云端 API 同样以当前模型目录和节点过滤结果为准。
 - **Gemini 网页版（`geminiWeb`）**：`gemini-web-image`（Nano Banana，最多 10 张图参考）、`gemini-web-video`（Omni，Pro 3–10 秒，分辨率 `auto`）、`gemini-web-music`（Lyria 音乐，见下节）。
 

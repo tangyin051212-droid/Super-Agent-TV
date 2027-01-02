@@ -1,4 +1,4 @@
-import { createHash } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { dirname, join, relative } from "node:path";
 import { lstat, mkdir, readFile, realpath, writeAtomic } from "@super-agent-tv/file";
 import type { ProviderProgress, ProviderTaskData } from "@super-agent-tv/providers";
@@ -13,6 +13,8 @@ import { generateMedia, isMediaNotSubmitted, type MediaGenerationCheckpoint } fr
 import { lockWorkspaceFiles, resolveWorkspacePath } from "@/utils/workspace/files";
 import { modelGateway } from "@/utils/multiTenant/gateway";
 import { readPriceReference } from "@/utils/media/priceReference";
+import { closeTaskAccountWindows, openTaskAccount, trackTaskAccount } from "@/utils/media/taskAccount";
+import { threadPath } from "@/utils/muse/reply";
 
 const maxRecordSize = 16 * 1024 * 1024;
 const maxBlobSize = 140 * 1024 * 1024;
@@ -44,6 +46,7 @@ const recordSchema = z.strictObject({
   chargeId: z.string().min(1).max(128).optional(),
   chargeStatus: z.enum(["settled", "released", "pendingReview"]).optional(),
   state: z.enum(["running", "interrupted", "succeeded", "failed", "cancelled"]),
+  replyText: z.string().optional(),
   createdAt: z.number().finite().nonnegative(), updatedAt: z.number().finite().nonnegative(),
   checkpoint: checkpointSchema,
   blobs: z.array(blobSchema).optional(),
@@ -65,6 +68,9 @@ const recordSchema = z.strictObject({
 });
 
 type TaskRecord = Omit<z.infer<typeof recordSchema>, "blobs" | "checkpoint"> & { checkpoint: MediaGenerationCheckpoint };
+const accountWindowSchema = z.strictObject({
+  id: z.uuid(), accountId: z.string().min(1).max(256), taskId: z.uuid(), providerId: z.string(), createdAt: z.number(),
+});
 type BlobReference = z.infer<typeof blobSchema>;
 export type MediaTaskProgress = ProviderProgress & {
   updatedAt: number;
@@ -80,6 +86,7 @@ export type MediaTaskNotice = {
 type MediaTask = {
   key: string;
   record: TaskRecord;
+  accountWindow?: { id: string; accountId: string };
   blobs: BlobReference[];
   prepared?: { source: ProviderTaskData; data: ProviderTaskData; blobs: BlobReference[] };
   active: boolean;
@@ -97,6 +104,16 @@ type TaskOwner = { nodeId?: string; canvasPath?: string };
 const tasks = new Map<string, MediaTask>();
 const operations = new Map<string, Promise<void>>();
 let activeCount = 0;
+let suspending = false;
+
+// 退出只停止本进程的轮询和重试。保留磁盘上的运行记录及原回执，供下次打开画布恢复。
+export async function suspendMediaTasks() {
+  suspending = true;
+  clearInterval(cleanupTimer);
+  const active = [...tasks.values()].filter(task => task.active);
+  for (const task of active) task.controller?.abort(new Error("应用正在退出"));
+  await Promise.allSettled([closeTaskAccountWindows(), ...active.map(task => task.completion)]);
+}
 
 function invalid(message: string, status = 400): never { throw Object.assign(new Error(message), { status }); }
 function requireOwner(owner?: AuthIdentity | null) {
@@ -239,6 +256,7 @@ async function load(cwd: string, taskId: string, key: string, owner?: AuthIdenti
   assertOwner(task, owner);
   if (identity(stored.cwd) !== identity(cwd) || stored.taskId.toLowerCase() !== taskId.toLowerCase()) invalid("任务不属于当前工作区", 403);
   if (stored.canvasPath) await resolveWorkspacePath(cwd, stored.canvasPath, true);
+  if (supportsTaskAccount(record)) await restoreTaskAccount(task);
   tasks.set(key, task);
   return task;
 }
@@ -258,7 +276,7 @@ async function resumable(task: MediaTask) {
 
 function publicData(task: MediaTask) {
   const data = task.record.checkpoint.providerData;
-  if (!data || task.blobs.length || task.prepared?.blobs.length) return undefined;
+  if (!data || data.browserResult === "doubaoImage" || task.blobs.length || task.prepared?.blobs.length) return undefined;
   const pending: unknown[] = [data];
   while (pending.length) {
     const value = pending.pop();
@@ -314,19 +332,28 @@ function updateTaskProgress(task: MediaTask, next: ProviderProgress) {
   }
   // 同一请求里如果已有更靠后的精确进度，不被低阶段通用探测回退（显式重试切回 submitting/queued 或带最新 replyText 时允许更新）。
   const hasNewReplyText = typeof next.replyText === "string" && next.replyText.trim().length > 0;
+  const muse = isMuseMedia(task.record);
   const webPreparation = isWebImage(task.record) && prev && stageRank[prev.stage] < stageRank.generating;
-  if (prev && !webPreparation && !next.exact && stageRank[next.stage] < stageRank[prev.stage] && !hasNewReplyText
+  if (prev && !muse && !webPreparation && !next.exact && stageRank[next.stage] < stageRank[prev.stage] && !hasNewReplyText
     && !message?.includes("重试") && !message?.includes("切换") && !message?.includes("排队") && !message?.includes("等待")) {
     return;
   }
 
-  // replyText 未传时沿用上一段平台原文（重试/切号途中卡片持续显示原文），显式传空字符串才清除。
-  const replyText = next.replyText !== undefined
+  // Muse 的文字可能早于成品很久。原文随任务保存，不能因进度刷新、恢复或终态移除。
+  if (muse && hasNewReplyText && next.replyText !== task.record.replyText) {
+    const text = next.replyText;
+    task.record.replyText = text;
+    void locked(task.key, async () => {
+      if (task.record.state === "running" && task.record.replyText === text) await persist(task);
+    }).catch(cause => console.error("保存 Muse 文字回复失败", cause));
+  }
+  const replyText = muse ? task.record.replyText : next.replyText !== undefined
     ? (next.replyText.trim() ? next.replyText.trim().slice(0, 2000) : undefined)
     : prev?.replyText;
 
   task.progress = {
     stage: next.stage,
+    ...(muse && next.step && /^[a-z][a-z0-9]{0,63}$/i.test(next.step) ? { step: next.step } : {}),
     ...(finalPercent !== undefined ? { percent: finalPercent } : {}),
     ...(message ? { message } : {}),
     ...(next.exact ? { exact: true } : {}),
@@ -336,10 +363,82 @@ function updateTaskProgress(task: MediaTask, next: ProviderProgress) {
   };
 }
 
-async function snapshot(task: MediaTask, owner?: AuthIdentity | null) {
-  const { taskId, state, nodeId, canvasPath, result } = task.record;
+function supportsTaskAccount(record: TaskRecord) {
+  return !!record.nodeId && !!record.canvasPath && !record.ownerUserId && !record.modelRouteCipher && !modelGateway.enabled()
+    && ["muse", "doubao", "geminiWeb", "chatgptWeb"].includes(record.request?.providerId ?? "");
+}
+
+// 旧版任务与 checkpoint 都是严格结构，providerData 非空还会触发任务恢复。账号映射独立保存在
+// 同一私有任务目录，仅换号时写入，随任务缓存加载一次。只保存本机账号 ID，不复制登录凭据。
+async function restoreTaskAccount(task: MediaTask) {
+  const { record } = task;
+  try {
+    const bytes = await readPrivateFile(task.key + ".account", 4096);
+    const saved = accountWindowSchema.parse(JSON.parse(bytes.toString("utf8")));
+    if (saved.taskId !== record.taskId || saved.providerId !== record.request?.providerId || saved.createdAt !== record.createdAt) {
+      invalid("账号记录不属于当前任务", 409);
+    }
+    task.accountWindow = { id: saved.id, accountId: saved.accountId };
+    return;
+  } catch (cause) {
+    if ((cause as NodeJS.ErrnoException).code !== "ENOENT") {
+      console.warn("读取任务账号记录失败", record.taskId);
+      return;
+    }
+  }
+  // 旧版只在 Muse 的原会话回执中留下了可靠的账号 ID。无回执时不能根据当前账号池推测。
+  const receipt = record.checkpoint.providerData;
+  if (isMuseMedia(record) && receipt?.browserResult === "muse"
+    && receipt.kind === record.mediaType && typeof receipt.accountId === "string" && /^muse_[a-f0-9]{10}$/.test(receipt.accountId)
+    && typeof receipt.path === "string" && threadPath.test(receipt.path)) {
+    task.accountWindow = { id: randomUUID(), accountId: receipt.accountId };
+  }
+}
+
+function assignTaskAccount(task: MediaTask, accountId: string) {
+  const { record } = task;
+  if (record.state !== "running" || !supportsTaskAccount(record)) return false;
+  if (task.accountWindow?.accountId === accountId) return true;
+  const entry = { id: randomUUID(), accountId };
+  task.accountWindow = entry;
+  // 与取消和终态使用同一队列，避免用户刚分配到账号就停止时遗失记录。
+  void locked(task.key, async () => {
+    if (task.accountWindow !== entry) return;
+    const saved = accountWindowSchema.parse({
+      ...entry, taskId: record.taskId, providerId: record.request?.providerId, createdAt: record.createdAt,
+    });
+    if (!await privateDirectory(dirname(task.key), false)) invalid("任务数据目录不存在", 404);
+    await writeAtomic(task.key + ".account", JSON.stringify(saved), { mode: 0o600 });
+  }).catch(cause => console.error("保存任务账号失败", cause));
+  return true;
+}
+
+export async function openAccount(cwd: string, taskId: string, nodeId: string, canvasPath: string, accountWindowId: string) {
+  // 只读取任务记录，不能触发恢复或重新分配。释放任务锁后再启动窗口，以免阻塞取消和回执落盘。
+  cwd = await realpath(cwd);
+  const key = taskPath(cwd, taskId);
+  const task = await locked(key, () => load(cwd, taskId, key));
+  if (!task || task.record.nodeId !== nodeId || task.record.canvasPath !== canvasPath) invalid("生成任务不存在", 404);
+  const { record } = task;
+  const account = task.accountWindow;
+  if (!account || !record.request) invalid("当前没有可查看的账号，请等待任务分配账号", 409);
+  const checkCurrent = () => {
+    if (suspending) invalid("应用正在退出", 503);
+    if (!supportsTaskAccount(record) || task.accountWindow?.id !== accountWindowId) invalid("本次任务已切换账号，请使用节点上的新入口", 409);
+  };
+  checkCurrent();
+  const receipt = record.checkpoint.providerData;
+  const path = receipt?.accountId === account.accountId && typeof receipt.path === "string" ? receipt.path : undefined;
+  await openTaskAccount(account.id, record.request.providerId, account.accountId, task.controller?.signal, path, checkCurrent);
+}
+
+async function snapshot(task: MediaTask, owner?: AuthIdentity | null, allowAccount = false) {
+  const { taskId, state, nodeId, canvasPath, result, replyText } = task.record;
+  const accountWindowId = allowAccount && !owner && supportsTaskAccount(task.record) ? task.accountWindow?.id : undefined;
   return { taskId, state, resumable: await resumable(task), nodeId, canvasPath,
-    ...(state === "running" && task.progress ? { progress: task.progress } : {}),
+    ...(accountWindowId ? { accountWindowId } : {}),
+    ...(replyText ? { replyText } : {}),
+    ...(state === "running" && task.progress ? { progress: accountWindowId ? { ...task.progress, accountWindowId } : task.progress } : {}),
     ...(task.notices?.length ? { notices: task.notices } : {}),
     ...(owner?.role === "user" ? {} : { providerData: publicData(task) }), ...(result ? { result } : {}) };
 }
@@ -456,7 +555,13 @@ function sleepWithSignal(ms: number, signal?: AbortSignal): Promise<void> {
 
 // 网页生图由各渠道在发送前选择账号、发送后等待原会话。任务层无法判断网页是否已经接收，不能重新发送。
 function isWebImage(record: TaskRecord) {
-  return record.mediaType === "image" && (record.request?.providerId === "geminiWeb" || record.request?.providerId === "chatgptWeb");
+  const request = record.request;
+  return record.mediaType === "image" && (request?.providerId === "geminiWeb" || request?.providerId === "chatgptWeb"
+    || (request?.providerId === "doubao" && !request.modelId.endsWith("-dola") && !record.modelRouteCipher));
+}
+
+function isMuseMedia(record: TaskRecord) {
+  return record.request?.providerId === "muse" && (record.mediaType === "image" || record.mediaType === "video");
 }
 
 const nonRetryableParamPattern = /参数错误|参数无效|所选媒体模型不存在|请输入(?:图片|视频|音频)?(?:生成)?提示词|提示词不能为空|仅支持\s*720p|不支持该画幅比例|时长须为|参考图最多支持|参考图数量超过模型上限|生图最多支持|生视频最多支持|音乐最多支持|参考素材最多支持|Dola 网页暂无音乐生成技能|参考媒体(?:须为|为空|类型须为|需要工作目录)|参考 \d+ 指向的素材不存在|引用标记 .* 没有对应素材|拒绝生成该内容/i;
@@ -482,13 +587,14 @@ function shouldFallbackFreshSubmit(cause: unknown, round: number): boolean {
   if (round >= 2) return true;
   const msg = cause instanceof Error ? cause.message : String(cause ?? "");
   const code = (cause as { code?: string } | null)?.code;
-  return code === "MUSE_NO_VIDEO_TASK" || code === "MUSE_TEXT_ONLY_REPLY" || code === "MEDIA_ASSET_URL_EXPIRED" || code === "MEDIA_RESUME_UNAVAILABLE"
-    || /没有可恢复的供应商凭据|不能重新提交生成|未确认本轮消息|拒绝生成该内容|结果数量发生变化|Muse 登录已失效/.test(msg);
+  return code === "MEDIA_ASSET_URL_EXPIRED" || code === "MEDIA_RESUME_UNAVAILABLE"
+    || /没有可恢复的供应商凭据|不能重新提交生成|未确认本轮消息|拒绝生成该内容|结果数量发生变化/.test(msg);
 }
 
 async function execute(task: MediaTask, initialResume: boolean) {
   const { record } = task;
   const signal = task.controller!.signal;
+  const untrack = supportsTaskAccount(record) ? trackTaskAccount(signal, record.taskId, accountId => assignTaskAccount(task, accountId)) : undefined;
   let currentResume = initialResume;
   try {
     updateTaskProgress(task, {
@@ -523,6 +629,7 @@ async function execute(task: MediaTask, initialResume: boolean) {
         causeForRetry = cause;
       }
 
+      if (suspending && record.state === "running") return;
       // 用户主动取消（cancel 已将 state 落盘为 cancelled 并触发 controller.abort）：立即停止，不重试。
       if ((record.state as string) === "cancelled" || signal.aborted) {
         await locked(task.key, async () => {
@@ -536,7 +643,8 @@ async function execute(task: MediaTask, initialResume: boolean) {
         return;
       }
 
-      if (isWebImage(record) || isNonRetryableTaskError(causeForRetry)) {
+      // 网页生图与 Muse 的原会话恢复只由引擎处理，外层不得清空回执后重发。
+      if (isMuseMedia(record) || isWebImage(record) || isNonRetryableTaskError(causeForRetry)) {
         try {
           await locked(task.key, async () => {
             if (record.state !== "running") return;
@@ -549,7 +657,11 @@ async function execute(task: MediaTask, initialResume: boolean) {
               : "";
             const realMsg = preferReply || (causeForRetry instanceof Error ? causeForRetry.message.trim() : String(causeForRetry || "").trim());
             const keepRealMsg = realMsg.length >= 2 && realMsg.length <= 2400;
-            record.result = { ...result, message: keepRealMsg ? realMsg.slice(0, 2000) : result.message, code: result.code === 200 ? 500 : result.code, data: null };
+            const timedOut = isMuseMedia(record) && (result.code === 504 || (causeForRetry as { code?: string })?.code === "MUSE_TIMEOUT");
+            const message = isMuseMedia(record) && realMsg
+              ? realMsg.replace("将自动重新提交", "请查看原会话，不会重复提交")
+              : keepRealMsg ? realMsg.slice(0, 2000) : result.message;
+            record.result = { ...result, message, code: timedOut ? 504 : result.code === 200 ? 500 : result.code, data: null };
             await persist(task);
             if (record.state === "failed") await releaseCharge(task, notSubmitted);
           });
@@ -594,6 +706,7 @@ async function execute(task: MediaTask, initialResume: boolean) {
       await sleepWithSignal(delayMs, signal);
     }
   } catch (cause) {
+    if (suspending) return;
     // signal 中止等导致的意外退出：若是取消则落盘 cancelled，否则保持可恢复并在下次轮询时自动拉起。
     try {
       await locked(task.key, async () => {
@@ -610,6 +723,7 @@ async function execute(task: MediaTask, initialResume: boolean) {
       });
     } catch (failure) { task.persistenceError = failure; }
   } finally {
+    untrack?.();
     await locked(task.key, async () => {
       task.active = false;
       task.progress = undefined;
@@ -627,9 +741,11 @@ async function execute(task: MediaTask, initialResume: boolean) {
 
 async function recoverTask(task: MediaTask) {
   const canResume = await resumable(task);
-  if (!canResume && isWebImage(task.record)) {
+  if (!canResume && (isMuseMedia(task.record) || isWebImage(task.record))) {
     task.record.state = "failed";
-    task.record.result = error("网页生图已中断，无法确认原任务结果。为避免重复生成，请先在平台查看原会话。", null, 409);
+    task.record.result = error(isMuseMedia(task.record)
+      ? "Muse 生成已中断，缺少可恢复的原任务回执。为避免重复生成，请先在 Muse 查看原会话。"
+      : "网页生图已中断，无法确认原任务结果。为避免重复生成，请先在平台查看原会话。", null, 409);
     await persist(task);
     await releaseCharge(task);
     return;
@@ -638,6 +754,7 @@ async function recoverTask(task: MediaTask) {
 }
 
 async function launch(task: MediaTask, resume: boolean, exclusive = false) {
+  if (suspending) invalid("应用正在退出", 503);
   if (task.active) return;
   if (task.record.ownerUserId && (!task.record.modelRouteCipher || !task.record.chargeId)) invalid("媒体任务扣费记录无效", 409);
   if (!resume && task.record.ownerUserId) {
@@ -687,6 +804,7 @@ async function launch(task: MediaTask, resume: boolean, exclusive = false) {
     activeCount--;
     throw cause;
   }
+  if (suspending) task.controller.abort(new Error("应用正在退出"));
   task.completion = execute(task, resume);
 }
 
@@ -745,13 +863,19 @@ export async function start(cwd: string, taskId: string, mediaType: "image" | "v
   });
 }
 
-export async function status(cwd: string, taskIds: string[], resume = false, owner?: AuthIdentity | null) {
+export async function status(cwd: string, taskIds: string[], resume = false, owner?: AuthIdentity | null, allowAccount = false, accountsOnly = false) {
   requireOwner(owner);
   cwd = await realpath(cwd);
   return Promise.all(taskIds.map(taskId => {
     const key = taskPath(cwd, taskId);
     return locked(key, async () => {
       const task = await load(cwd, taskId, key, owner);
+      if (accountsOnly) {
+        // 查看历史入口不应唤醒上次中断的任务或触发扣费处理。
+        const record = task?.record;
+        const accountWindowId = record && allowAccount && !owner && supportsTaskAccount(record) ? task?.accountWindow?.id : undefined;
+        return { taskId, state: record?.state ?? "interrupted", nodeId: record?.nodeId, canvasPath: record?.canvasPath, accountWindowId };
+      }
       if (!task) return { taskId, state: "interrupted" as const, resumable: false, result: error<GeneratedMedia[]>("生成任务不存在", null, 404) };
       if (task.persistenceError) await persist(task);
       await reconcileCharge(task);
@@ -762,7 +886,7 @@ export async function status(cwd: string, taskIds: string[], resume = false, own
       if (!task.active && task.record.state === "interrupted" && resume) {
         if (!task.record.ownerUserId || await prepareCharge(task, true)) await recoverTask(task);
       }
-      return snapshot(task, owner);
+      return snapshot(task, owner, allowAccount);
     });
   }));
 }

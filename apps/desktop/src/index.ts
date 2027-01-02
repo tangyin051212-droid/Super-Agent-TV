@@ -2,10 +2,10 @@ import { setLocaleFallback, t, translateMessage } from "@super-agent-tv/server/i
 import { setRuntimeHost } from "@super-agent-tv/server/platform";
 import { detectLocale, normalizeLocale } from "@super-agent-tv/i18n";
 import { execFile } from "node:child_process";
-import { randomBytes } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
 import { homedir } from "node:os";
 import { AsyncLocalStorage } from "node:async_hooks";
-import { existsSync, writeAtomicSync } from "@super-agent-tv/file";
+import { existsSync, mkdirSync, open, readFileSync, realpathSync, rmSync, writeAtomicSync } from "@super-agent-tv/file";
 import { file } from "@super-agent-tv/file/bun";
 import { resolve } from "node:path";
 import { promisify } from "node:util";
@@ -90,11 +90,77 @@ async function restoreInstallRegistration(installDirectory: string) {
   }
 }
 
+// 直接运行 SDK 入口也必须串行保护同一个数据目录。锁由系统随进程释放，崩溃不留死锁。
+async function acquireDesktopInstance(directory: string) {
+  mkdirSync(directory, { recursive: true });
+  if (process.platform === "win32") {
+    const key = createHash("sha256").update(realpathSync(directory).toLowerCase()).digest("hex");
+    const kernel = dlopen("kernel32.dll", {
+      CreateMutexW: { args: ["ptr", "i32", "ptr"], returns: "ptr" },
+      WaitForSingleObject: { args: ["ptr", "u32"], returns: "u32" },
+    });
+    const name = Buffer.from(`Local\\SuperAgentTvRuntime-${key}\0`, "utf16le");
+    const mutex = kernel.symbols.CreateMutexW(null, 0, ptr(name));
+    if (!mutex) throw new Error("无法创建桌面实例锁");
+    const result = kernel.symbols.WaitForSingleObject(mutex, 0);
+    kernel.close();
+    if (result === 258) return false;
+    if (result !== 0 && result !== 128) throw new Error("无法获取桌面实例锁");
+    return true;
+  }
+  const lock = await open(resolve(directory, "desktopService.lock"), "a", 0o600);
+  const libc = dlopen(process.platform === "darwin" ? "libSystem.B.dylib" : "libc.so.6", {
+    flock: { args: ["i32", "i32"], returns: "i32" },
+  });
+  const acquired = libc.symbols.flock(lock.fd, 2 | 4) === 0;
+  libc.close();
+  if (!acquired) await lock.close();
+  else process.once("exit", () => { void lock.close(); });
+  return acquired;
+}
+
 async function start() {
   let splash: Awaited<ReturnType<typeof showNativeSplash>> | undefined;
   let desktopConnection: Awaited<ReturnType<typeof import("./connection").default>> | undefined;
   let creationWindow: BrowserWindow | undefined;
   let isClosing = false;
+  let shutdownFinished = false;
+  let stopping: Promise<void> | undefined;
+  let stopServices: (() => Promise<void>) | undefined;
+  let clearRunning: (() => void) | undefined;
+  let runtimeFile: string | undefined;
+  let navigationTimer: ReturnType<typeof setTimeout> | undefined;
+  function shutdown() {
+    if (stopping) return stopping;
+    isClosing = true;
+    stopping = Promise.resolve().then(async () => {
+      clearTimeout(navigationTimer);
+      deliverInstall = undefined;
+      pendingInstalls.length = 0;
+      try { closeCreationWindow(); splash?.close(); } catch (error) { console.error("关闭窗口失败", error); }
+      splash = undefined;
+      // SDK 原生退出不会等待 close 事件的 Promise。先停监听和任务，再将退出权交给 SDK。
+      const closed = Promise.allSettled([desktopConnection?.close(), stopServices?.()]).then(results => {
+        for (const result of results) if (result.status === "rejected") console.error("关闭桌面服务失败", result.reason);
+      });
+      let timeout: ReturnType<typeof setTimeout> | undefined;
+      await Promise.race([closed, new Promise<void>(resolve => {
+        timeout = setTimeout(() => { console.warn("后台服务关闭超时，继续退出"); resolve(); }, 4000);
+      })]);
+      clearTimeout(timeout);
+      clearRunning?.();
+      if (runtimeFile && existsSync(runtimeFile)) {
+        try {
+          if (JSON.parse(readFileSync(runtimeFile, "utf8")).pid === process.pid) rmSync(runtimeFile, { force: true });
+        } catch (error) {
+          // 运行记录损坏时不能阻塞退出。启动器还会通过 PID 和路径校验忽略旧记录。
+          console.warn("清理桌面运行记录失败", error);
+        }
+      }
+    }).catch(error => console.error("退出清理失败", error))
+      .finally(() => { shutdownFinished = true; });
+    return stopping;
+  }
   function closeCreationWindow() {
     const current = creationWindow;
     creationWindow = undefined;
@@ -108,6 +174,7 @@ async function start() {
       ? resolve(Utils.paths.appData, "super-agent-tv/data") : resolve(installDirectory, "data"));
     // ACT: 在任何服务端模块加载前锁定数据目录，防止 conf 回退到相对源码路径。
     process.env.SUPER_AGENT_TV_DATA_DIR = resolve(dataDirectory);
+    if (!await acquireDesktopInstance(dataDirectory)) { Utils.quit(); return; }
     // 记录异常退出；登录浏览器的数据目录由各账号独立持有，启动时不扫描、清理用户浏览器。
     const { installFatalGuards, markRunning, readCrashMarker, readRunningMarker, clearMarkers } = await import("@super-agent-tv/server/crashGuard");
     const appVersion = (await file(resolve(PATHS.RESOURCES_FOLDER, "version.json")).json().catch(() => ({}))) as { version?: string };
@@ -120,6 +187,7 @@ async function start() {
       console.warn(`检测到上次未正常退出（PID=${previousRunning.pid}, 启动于 ${previousRunning.startedAt}）`);
     }
     markRunning(dataDirectory, appVersion.version);
+    clearRunning = () => clearMarkers(dataDirectory);
     // ACT: 先显示原生动画，再加载服务，避免初始化期间没有反馈。
     const startupSettings = await file(resolve(dataDirectory, "settings.json")).json().catch((error) => {
       if (error.code !== "ENOENT") console.error("读取启动设置失败，使用默认启动动画：", error);
@@ -154,9 +222,8 @@ async function start() {
       if ((process.platform === "darwin" || process.platform === "win32" && process.arch === "x64")
         && startupSettings?.settings?.ui?.startupAnimation !== false) {
         splash = await showNativeSplash(resolve(PATHS.VIEWS_FOLDER, "../startup"), () => {
-          isClosing = true;
           splash = undefined;
-          Utils.quit();
+          void shutdown().then(() => Utils.quit());
         });
       }
     } catch (error) {
@@ -168,7 +235,9 @@ async function start() {
     }
     setRuntimeHost("desktop");
     const { createApp } = await import("@super-agent-tv/server/app");
-    const { closeBrowsers } = await import("@super-agent-tv/server/browser");
+    const { stopBackgroundServices } = await import("@super-agent-tv/server/backgroundServices");
+    stopServices = stopBackgroundServices;
+    if (isClosing) return;
     const { hash, version, identifier, channel } = await file(resolve(PATHS.RESOURCES_FOLDER, "version.json")).json();
     if (typeof hash !== "string" || !hash) throw new Error(t`应用构建标识缺失，无法同步内置插件`);
     const app = await createApp({
@@ -184,16 +253,13 @@ async function start() {
       // agentsRoot: resolve(PATHS.VIEWS_FOLDER, "../agents"),
       pluginRevision: hash,
     });
-    const { shutdownMuseRuntime } = await import("@super-agent-tv/server/muse");
-    const { shutdownDoubaoRuntime } = await import("@super-agent-tv/server/doubao");
-    const { startGeminiQuotaTimer, stopGeminiQuotaTimer } = await import("@super-agent-tv/server/gemini");
-    startGeminiQuotaTimer();
-    const { closeBrowsers: closeChatGptBrowsers, startChatGptQuotaTimer, stopChatGptQuotaTimer } = await import("@super-agent-tv/server/chatgpt");
-    startChatGptQuotaTimer();
+    const { startGeminiQuotaTimer } = await import("@super-agent-tv/server/gemini");
+    const { startChatGptQuotaTimer } = await import("@super-agent-tv/server/chatgpt");
     const hostSecret = randomBytes(32).toString("hex");
     const { registerHostClient } = await import("@super-agent-tv/server/multiTenant");
     registerHostClient(app, hostSecret);
     const { default: createDesktopConnection } = await import("./connection");
+    if (isClosing) return;
     const connection = desktopConnection = await createDesktopConnection(app, dataDirectory, resolve(PATHS.VIEWS_FOLDER, "../mcp/stdio.js"), (port, remote, hostMode) => {
       deliverInstall = undefined;
       closeCreationWindow();
@@ -204,6 +270,8 @@ async function start() {
       void Utils.showMessageBox({ type: "error", title: t`设备连接失败`, message: t`请检查设备和网络连接后重试。` });
     });
     if (isClosing) { await connection.close(); return; }
+    startGeminiQuotaTimer();
+    startChatGptQuotaTimer();
     console.log(`桌面服务：http://127.0.0.1:${connection.port}`);
 
     const { workArea } = Screen.getPrimaryDisplay();
@@ -308,17 +376,18 @@ async function start() {
       }
     }
     function requestQuit(event: { response?: { allow: boolean } }) {
-      if (isClosing || quitApproval.getStore()) return;
+      if (shutdownFinished || quitApproval.getStore()) return;
       event.response = { allow: false };
-      if (pendingQuit) return;
+      if (isClosing || pendingQuit) return;
       void confirmQuit().then(confirmed => {
-        if (confirmed) quitApproval.run(true, () => Utils.quit());
+        if (!confirmed || isClosing) return;
+        const approval = quitApproval.run(true, () => Utils.requestQuitApproval());
+        if (approval) return shutdown().then(() => Utils.quitAfterApproval(approval));
       }).catch(error => console.error("退出确认失败：", error));
     }
     Electrobun.events.on(`will-close-${mainWindow.id}`, requestQuit);
     Electrobun.events.on("before-quit", requestQuit);
     let isControlHeld = () => false;
-    let navigationTimer: ReturnType<typeof setTimeout> | undefined;
     function openLink(detail: unknown) {
       if (isClosing) return;
       const url = typeof detail === "string" ? detail : detail && typeof detail === "object" && "url" in detail ? detail.url : undefined;
@@ -434,7 +503,15 @@ async function start() {
       deliverInstall = undefined;
     });
     let isShowing = false;
-    const lifecycle = Utils as unknown as Parameters<typeof createWindowsUpdater>[1];
+    // 只在助手已就绪、退出批准即将消费时停服，下载失败和用户取消仍保留可工作的窗口。
+    const lifecycle = {
+      requestQuitApproval: Utils.requestQuitApproval,
+      cancelQuitApproval: Utils.cancelQuitApproval,
+      quitAfterApproval: async (approval: Parameters<typeof Utils.quitAfterApproval>[0]) => {
+        await shutdown();
+        Utils.quitAfterApproval(approval);
+      },
+    };
     const usesSystemInstaller = process.platform === "darwin";
     const updater = usesSystemInstaller ? createMacPkgUpdater(PATHS.RESOURCES_FOLDER)
       : process.platform === "win32" ? createWindowsUpdater(PATHS.RESOURCES_FOLDER, lifecycle)
@@ -556,26 +633,16 @@ async function start() {
       mainWindow.on("close", closeIcons);
     }
     mainWindow.on("close", () => {
-      isClosing = true;
-      // ACT: 正常退出时清除运行/崩溃标记，避免下次启动误判为异常终止。
-      try { clearMarkers(dataDirectory); } catch (error) { console.error("清除运行标记失败：", error); }
-      closeCreationWindow();
-      void connection.close().catch(error => console.error("设备连接关闭失败：", error));
-      void closeBrowsers().catch(error => console.error("浏览器关闭失败：", error));
-      void shutdownMuseRuntime().catch(error => console.error("Muse 运行时关闭失败：", error));
-      void shutdownDoubaoRuntime().catch(error => console.error("豆包运行时关闭失败：", error));
-      stopGeminiQuotaTimer();
-      stopChatGptQuotaTimer();
-      void closeChatGptBrowsers().catch(error => console.error("ChatGPT 浏览器关闭失败：", error));
-      deliverInstall = undefined;
-      pendingInstalls.length = 0;
-      splash?.close();
-      splash = undefined;
+      if (!isClosing) void shutdown().then(() => Utils.quit());
     });
+    const stop = () => { if (!isClosing) void shutdown().then(() => Utils.quit()); };
+    process.once("SIGINT", stop);
+    process.once("SIGTERM", stop);
     function saveRuntime(port: number) {
       if (process.platform === "win32" || process.platform === "linux") {
         // ACT: 切换连接也更新端口；启动器通过 PID 忽略已退出进程留下的记录。
-        writeAtomicSync(resolve(process.platform === "linux" ? dataDirectory : PATHS.RESOURCES_FOLDER, "desktopRuntime.json"), JSON.stringify({ pid: process.pid, port }));
+        runtimeFile = resolve(process.platform === "linux" ? dataDirectory : PATHS.RESOURCES_FOLDER, "desktopRuntime.json");
+        writeAtomicSync(runtimeFile, JSON.stringify({ pid: process.pid, port }));
       }
     }
     saveRuntime(connection.port);
@@ -586,10 +653,7 @@ async function start() {
       return ["^http://*", "^https://*", `http://127.0.0.1:${port}/*`];
     }
   } catch (error) {
-    isClosing = true;
-    closeCreationWindow();
-    await desktopConnection?.close().catch(error => console.error("设备连接关闭失败：", error));
-    splash?.close();
+    await shutdown();
     console.error("桌面启动失败：", error);
     if (process.platform === "win32") {
       try { confirmWindowsUpdateStartup(PATHS.RESOURCES_FOLDER, true); }

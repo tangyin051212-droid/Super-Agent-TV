@@ -1,6 +1,7 @@
 <template>
   <nodeSkeleton
     v-bind="nodeProps"
+    :class="{ floatingError: generationState.museTask.value }"
     :titleDetail="resolution"
     :processing="nodeProcessing"
     :progress="running ? displayProgress : actions?.processing ? { stage: 'preparing', text: actions.processingText || '正在分离音频', indeterminate: true, elapsedSec: actions.processingElapsedSec || 0 } : null"
@@ -12,6 +13,7 @@
     @fullscreen="player?.enterFullscreen()"
     :bottomWidth="660"
     :mediaAspect="displayUrl ? videoAspect : 0">
+    <template #titleActions><taskAccountButton compact /></template>
     <template #topActions>
       <el-button :icon="IconMovie" text :disabled="!outputFile || generating || deleting || uploading || actions?.processing || actions?.creatingAnalysis" @click.stop="actions?.createRetake()">片段重拍</el-button>
       <el-button :icon="IconMusic" text :disabled="!outputFile || generating || deleting || uploading || actions?.processing" @click.stop="actions?.open('extractAudio')">提取声音</el-button>
@@ -145,6 +147,7 @@
 </template>
 
 <script setup lang="ts">
+import taskAccountButton from "@super-agent-tv/node-shared/taskAccountButton";
 import mediaNodePreview from "@super-agent-tv/node-shared/mediaNodePreview";
 import { computed, nextTick, onMounted, onScopeDispose, ref, shallowRef, watch } from "vue";
 import { ElButton, ElCard, ElOption, ElOptionGroup, ElDropdown, ElDropdownMenu, ElDropdownItem } from "element-plus";
@@ -191,7 +194,7 @@ type RetakeClip = { id: string; start: number; length: number; prompt: string; p
 // duration 为提交时四舍五入后的整秒时长，拼接时据此拉伸回选区时长；旧任务没有该字段则不拉伸。
 type RetakeRecovery = { source: string; start: number; end: number; duration?: number };
 const isRetakeTime = (tag: PromptModel[number][number]) => tag.type === "Custom" && tag.html.startsWith('<span class="retakeTime">');
-const data = computed(() => node.data as { retake?: boolean; retakeClipId?: string; noRetakeClips?: boolean; otherClips?: RetakeClip[]; retakePromptInitialized?: boolean; clipStart?: number; clipLength?: number; prompt: string; promptModel: PromptModel; model: string; duration?: number; resolution: string; ratio: string; mode: string; generateAudio: boolean; other: Record<string, unknown> });
+const data = computed(() => node.data as { retake?: boolean; retakeClipId?: string; noRetakeClips?: boolean; otherClips?: RetakeClip[]; retakePromptInitialized?: boolean; clipStart?: number; clipLength?: number; prompt: string; promptModel: PromptModel; model: string; duration?: number; resolution: string; ratio: string; manualRatio?: string; mode: string; generateAudio: boolean; other: Record<string, unknown> });
 if (data.value.retake) {
   data.value.retakeClipId ??= crypto.randomUUID();
   // 旧节点用 duration 记录当前片段长度；现在片段精确到 0.1 秒，duration 只表示提交给模型的时长。
@@ -430,10 +433,9 @@ let generation: Promise<void> | undefined;
 let modelsRequest: Promise<void> | undefined;
 const selectedModel = useNodeModelSelection(models, computed({ get: () => data.value.model, set: value => { data.value.model = value; } }));
 const ratioOptions = computed(() => getVideoRatios(selectedModel.value?.durationResolutionMap, data.value.duration, data.value.resolution));
-// ACT: 用户在面板里选过比例、或 Agent 用 setConfig 指定比例后视为明确意图，不再被参考图/原素材比例覆盖；接入新参考图时恢复智能跟随。
-let ratioExplicit = false;
+// 画布重开、参考素材异步挂载和模型切换时，仍须区分显式选择和自动推算的画幅。
 function chooseRatio(ratio: string) {
-  ratioExplicit = true;
+  data.value.manualRatio = ratio;
   if (ratio !== data.value.ratio) data.value.ratio = ratio;
 }
 const modelMemory = useNodeModelMemory("video");
@@ -495,30 +497,47 @@ watch([selectedModel, matchingModes, () => data.value.mode], ([choice, matches])
     ?? modes.find((item) => JSON.stringify(item) === data.value.mode) ?? modes.find(Array.isArray) ?? modes[0];
   data.value.mode = mode === undefined ? "" : JSON.stringify(mode);
 }, { flush: "sync" });
-// 参考图（首帧/参考图）决定出图比例；没有参考图时默认 16:9，时长默认 5 秒，分辨率默认 720P。
-const referenceImage = computed(() => {
+// Muse 混合参考以视频为画幅依据，避免方形角色图覆盖横屏或竖屏视频的尺寸。
+const aspectReference = computed(() => {
+  if (selectedModel.value?.providerId === "muse" && !data.value.retake) {
+    const video = refList.value.find(item => item.dataType === "VIDEO" && item.value?.url);
+    if (video?.dataType === "VIDEO") return video.value;
+  }
   const first = refList.value.find(item => item.dataType === "IMAGE" && item.value?.url);
   return first?.dataType === "IMAGE" ? first.value : undefined;
 });
-const referenceImageUrl = files.useFileUrl(referenceImage, () => {});
+const aspectReferenceUrl = files.useFileUrl(aspectReference, () => {});
 const referenceAspect = ref(0);
-let aspectRequest = 0;
-// 只有“换成另一张参考图”才恢复智能跟随；同一个文件重新挂载时 useFileUrl 会重新签发预览地址，
-// 若据此复位就会把手动选好的画幅抹掉，所以这里比较的是文件本身而不是预览地址。
-const referenceFileKey = computed(() => referenceImage.value?.url ?? "");
-watch(referenceFileKey, (url, previous) => {
-  if (url !== previous) ratioExplicit = false;
-}, { flush: "post" });
-watch(referenceImageUrl, async url => {
-  const request = ++aspectRequest;
-  const reference = referenceImage.value;
+watch(() => aspectReference.value?.url, () => { referenceAspect.value = 0; }, { flush: "sync" });
+watch(aspectReferenceUrl, async (url, _, onCleanup) => {
+  const reference = aspectReference.value;
   if (!url || !reference) {
     referenceAspect.value = 0;
     return;
   }
-  const aspect = await readMediaAspect({ url, mimeType: reference.mimeType });
-  if (request === aspectRequest) referenceAspect.value = aspect ?? 0;
+  const controller = new AbortController();
+  onCleanup(() => controller.abort());
+  const aspect = await readMediaAspect({ url, mimeType: reference.mimeType }, controller.signal);
+  if (!controller.signal.aborted) referenceAspect.value = aspect ?? 0;
 }, { immediate: true, flush: "post" });
+// 切换模型后立即提交或节点在视口外时，预览地址可能还未就绪。复用工作区的相同资源。
+async function ensureMuseVideoAspect() {
+  const reference = aspectReference.value;
+  if (data.value.manualRatio || referenceAspect.value || !reference?.mimeType.startsWith("video/")) return;
+  const shared = files.getWorkspaceFiles().acquireUrl?.(reference.url, reference.mimeType);
+  if (!shared) return;
+  try {
+    const aspect = await readMediaAspect({ url: await shared.url, mimeType: reference.mimeType }, AbortSignal.timeout(8000));
+    if (!disposed && aspect && reference.url === aspectReference.value?.url) referenceAspect.value = aspect;
+  } finally {
+    shared.release();
+  }
+}
+function preferredRatio(ratios: string[]) {
+  const manual = data.value.manualRatio;
+  if (!data.value.retake && manual && ratios.includes(manual)) return manual;
+  return pickRatio(referenceAspect.value || sourceAspect.value, ratios, data.value.ratio);
+}
 // ACT: 参数在节点内归一化，未选中、未挂载底部设置时也可由 Agent 直接生成。
 watch([selectedModel, () => data.value.duration, () => data.value.resolution, () => data.value.ratio, clipLength, sourceAspect, referenceAspect], ([choice]) => {
   if (!choice) return;
@@ -528,12 +547,8 @@ watch([selectedModel, () => data.value.duration, () => data.value.resolution, ()
   else if (!durations.includes(data.value.duration!)) data.value.duration = pickDuration(durations);
   const resolutions = getResolutions(choice, data.value.duration);
   if (!resolutions.includes(data.value.resolution)) data.value.resolution = pickResolution(resolutions);
-  const explicitRatio = ratioExplicit && !data.value.retake && data.value.ratio && ratioOptions.value.includes(data.value.ratio)
-    ? data.value.ratio
-    : undefined;
   data.value.ratio = (data.value.retake && sourceRatio(ratioOptions.value))
-    || explicitRatio
-    || pickRatio(referenceAspect.value || sourceAspect.value, ratioOptions.value, data.value.ratio);
+    || preferredRatio(ratioOptions.value);
   if (choice.audio !== "optional") data.value.generateAudio = choice.audio === true;
 }, { flush: "sync" });
 const modelGroups = computed(() => groupNodeModels(visibleModels.value));
@@ -781,6 +796,8 @@ function selectModel(value: string) {
 }
 
 async function startGeneration() {
+  await ensureMuseVideoAspect();
+  if (disposed) throw new DOMException("节点已关闭", "AbortError");
   if (actions.value?.processing) throw new Error("视频处理中，请稍后重试");
   if (cancelling.value) throw new Error("任务正在取消，请稍后重试");
   if (generating.value) throw new Error("视频正在生成，请等待完成");
@@ -833,7 +850,9 @@ async function startGeneration() {
     controller.signal.throwIfAborted();
     outputs.value.video = { dataType: "VIDEO", value: { url: result!.path, mimeType: result!.mimeType } };
   })
-    .catch((error) => showNodeError(error, "视频生成失败"))
+    .catch((error) => {
+      if (!generationState.museTask.value || !generationState.error.value) showNodeError(error, "视频生成失败");
+    })
     .finally(() => {
       generationController = undefined;
     });
@@ -924,6 +943,7 @@ nodeTools.register({
   async execute(_args, { signal }) {
     signal?.throwIfAborted();
     await loadModels();
+    await ensureMuseVideoAspect();
     signal?.throwIfAborted();
     return getConfig();
   },
@@ -959,21 +979,19 @@ nodeTools.register({
     const resolution = args.resolution ?? (resolutions.includes(data.value.resolution) ? data.value.resolution : pickResolution(resolutions));
     const ratios = getVideoRatios(choice.durationResolutionMap, duration, resolution);
     if (args.ratio !== undefined && !ratios.includes(args.ratio)) throw new Error(`当前模型不支持比例 ${args.ratio}，可选：${ratios.join("、")}`);
-    const ratio = args.ratio
-      ?? (ratioExplicit && data.value.ratio && ratios.includes(data.value.ratio)
-        ? data.value.ratio
-        : pickRatio(referenceAspect.value || sourceAspect.value, ratios, data.value.ratio));
+    const ratio = args.ratio ?? preferredRatio(ratios);
     if (args.mode !== undefined && !getMatchingModes(choice).some((item) => JSON.stringify(item) === JSON.stringify(args.mode))) throw new Error("所选模式不受当前模型支持或不适用于当前引用，请根据模型能力及已连接素材选择");
     if (args.generateAudio !== undefined && choice.audio !== "optional" && args.generateAudio !== (choice.audio === true)) throw new Error("当前模型不支持切换声音，请查看 getConfig 返回的 audio 能力");
     const other = getModelFormValues(choice, choice === selectedModel.value ? data.value.other : {}, args.other);
     data.value.model = getNodeModelKey(choice);
     data.value.duration = duration;
     data.value.resolution = resolution;
-    data.value.ratio = ratio;
-    if (args.ratio !== undefined) ratioExplicit = true;
+    if (args.ratio !== undefined) chooseRatio(args.ratio);
+    else data.value.ratio = ratio;
     if (args.mode !== undefined) data.value.mode = JSON.stringify(args.mode);
     if (args.generateAudio !== undefined) data.value.generateAudio = args.generateAudio;
     data.value.other = other;
+    await ensureMuseVideoAspect();
     return getConfig();
   },
 });

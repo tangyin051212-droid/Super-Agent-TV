@@ -184,7 +184,10 @@
         </div>
 
         <div class="panelBlock">
-          <h4>全局提示词</h4>
+          <div class="panelHeading">
+            <h4>全局提示词</h4>
+            <taskAccountButton />
+          </div>
           <el-input v-model="globalPrompt" type="textarea" :autosize="{ minRows: 3, maxRows: 6 }" :maxlength="20000" size="small" placeholder="填写整张画面的内容和风格要求" aria-label="全局提示词" :disabled="busy" />
         </div>
 
@@ -335,6 +338,7 @@ import { nodeTools, z, getNodeModelIdentity, useNodeModelMemory, type NodeGenera
 import { groupNodeModels, pickDefaultModel } from "@super-agent-tv/node-shared/groupNodeModels";
 import modelLabel from "@super-agent-tv/node-shared/modelLabel";
 import modelSelect from "@super-agent-tv/node-shared/modelSelect";
+import taskAccountButton from "@super-agent-tv/node-shared/taskAccountButton";
 import { mediaCanvasPrompt, modelsForCanvas, nearestCanvasRatio, runComfyCanvas, type ComfyCanvasModel, type MediaCanvasGeneration, type MediaCanvasProgress } from "./canvasGeneration";
 import {
   IconBrush, IconEraser, IconMarquee, IconTypography, IconPhoto, IconUpload, IconArrowBackUp, IconArrowForwardUp,

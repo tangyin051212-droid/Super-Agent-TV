@@ -108,6 +108,7 @@
         @keydown.enter.stop.prevent="editLabel">
         {{ label }}
       </span>
+      <div v-if="$slots.titleActions && !readOnly && !documentTarget" class="titleActions"><slot name="titleActions" /></div>
       <span v-if="progress && !processingTask?.cancel" class="titleProgress" dir="ltr">{{ progress.text }}</span>
       <span v-else-if="titleDetail && !processingTask?.cancel" class="titleDetail" dir="ltr">{{ titleDetail }}</span>
       <div v-if="processingTask?.cancel" class="nodeActions processingActions nodrag nopan" @pointerdown.stop @mousedown.stop @dblclick.stop>
@@ -131,6 +132,7 @@
       class="cardContainer"
       :class="{ targetZones: !readOnly && !loading && !documentTarget && !localStartHandle }"
       :style="mediaWidth ? { flex: 'none', height: `${(mediaWidth - 18) / mediaAspect! + 18}px` } : undefined">
+      <slot v-if="documentTarget && !readOnly" name="titleActions" />
       <span v-if="documentTarget && titleDetail" class="documentDetail" dir="ltr">{{ titleDetail }}</span>
       <el-card
         v-loading="loadingOptions"
@@ -834,6 +836,27 @@ watch(
 
   .nodeContextMenu { position: absolute; }
 
+  &.floatingError .nodeInlineErrorBanner {
+    position: absolute;
+    inset: auto 12px 12px;
+    z-index: 8;
+    display: flex;
+    align-items: flex-start;
+    gap: 8px;
+    max-height: 75%;
+    overflow: auto;
+    padding: 10px 12px;
+    border-radius: 10px;
+    border: 1px solid var(--el-color-danger-light-5);
+    background: var(--el-bg-color-overlay);
+    font-size: 12px;
+    line-height: 1.5;
+    user-select: text;
+
+    .inlineErrorText { flex: 1; overflow-wrap: anywhere; white-space: pre-wrap; }
+    .inlineErrorClose { position: sticky; top: 0; cursor: pointer; border: 0; color: inherit; background: transparent; }
+  }
+
   /* 新建节点默认就是圆角矩形，且不受 el-card 全局小圆角影响。 */
   .cardContainer .contentCard,
   .cardContainer .contentCard.el-card {
@@ -944,6 +967,15 @@ watch(
     font-size: 14px;
     line-height: 20px;
 
+    .titleActions:empty { display: none; }
+    &:has(> .titleActions:not(:empty)) {
+      grid-template-columns: auto minmax(0, 1fr) auto auto;
+      &:has(> .labelText) {
+        grid-template-columns: auto minmax(0, max-content) minmax(max-content, 1fr) auto;
+        .titleActions { justify-self: start; }
+      }
+    }
+
     .labelText {
       min-width: 0;
       overflow: hidden;
@@ -974,7 +1006,7 @@ watch(
     .titleDetail,
     .titleProgress,
     .nodeActions {
-      grid-area: 1 / 3;
+      grid-area: 1 / -2;
       justify-self: end;
     }
 

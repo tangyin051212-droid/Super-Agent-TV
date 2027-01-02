@@ -192,6 +192,10 @@ export class WebView2Session {
     await this.rpc("show", force ? "1" : "0");
   }
 
+  async hide() {
+    if (this.headless && this.alive) await this.rpc("hide", "", "", 2500).catch(() => undefined);
+  }
+
   async minimize() {
     if (this.headless) return;
     await this.rpc("minimize").catch(() => undefined);

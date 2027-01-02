@@ -139,6 +139,8 @@ export type NodeMediaResult = NodeImageResult | NodeVideoResult | NodeAudioResul
 export type NodeMediaProgressStage = "preparing" | "submitting" | "queued" | "generating" | "downloading" | "saving";
 export type NodeMediaTaskProgress = {
   stage: NodeMediaProgressStage;
+  accountWindowId?: string;
+  step?: string;
   percent?: number;
   message?: string;
   exact?: boolean;
@@ -167,9 +169,11 @@ export type NodeMediaTaskNotice = {
 export type NodeMediaTaskStatus = {
   taskId: string;
   state?: "running" | "interrupted" | "succeeded" | "failed" | "cancelled";
+  accountWindowId?: string;
   resumable?: boolean;
   reviewable?: boolean;
   progress?: NodeMediaTaskProgress;
+  replyText?: string;
   notices?: NodeMediaTaskNotice[];
   providerData?: unknown;
   nodeId?: string;
@@ -177,23 +181,42 @@ export type NodeMediaTaskStatus = {
   result?: MediaTaskResult;
 };
 export type NodeMediaTaskOptions = {
+  providerId?: string;
   taskId?: string;
   nodeId?: string;
   canvasPath?: string;
   onStatus?: (status: NodeMediaTaskStatus) => void | Promise<void>;
   isCancelled?: () => boolean;
 };
-type PendingMediaTask = { directory: string; failedAt?: number; resume?: boolean; onStatus?: NodeMediaTaskOptions["onStatus"]; finish: (result: MediaTaskResult) => void; fail: (error: unknown) => void };
+type PendingMediaTask = { directory: string; providerId?: string; failedAt?: number; resume?: boolean; onStatus?: NodeMediaTaskOptions["onStatus"]; finish: (result: MediaTaskResult) => void; fail: (error: unknown) => void };
 const mediaTasksKey = Symbol.for("superAgentTv.nodeMediaTasks.v2");
 const mediaTasksHost = globalThis as typeof globalThis & { [mediaTasksKey]?: ReturnType<typeof createMediaTasks> };
 // ACT: 图片、视频等独立 UMD 共用短轮询；每批最多 100 项，不按节点占用长连接。
 const mediaTasks = mediaTasksHost[mediaTasksKey] ??= createMediaTasks();
 
-function readMediaTaskStatuses(directory: string, taskIds: string[], resume = false) {
+function readMediaTaskStatuses(directory: string, taskIds: string[], mode?: "resume" | "accountsOnly") {
   return fetch("/api/ai/media/tasks/status", {
     method: "POST", headers: { "Content-Type": "application/json", "x-super-agent-tv-workspace": "1" },
-    body: JSON.stringify({ directory, taskIds, ...(resume ? { resume: true } : {}) }), signal: AbortSignal.timeout(30000),
+    body: JSON.stringify({ directory, taskIds, ...(mode ? { [mode]: true } : {}) }), signal: AbortSignal.timeout(30000),
   }).then(readResult<NodeMediaTaskStatus[]>);
+}
+
+// 打开画布时合并同一目录下的账号查询。只读查询不能加入生成轮询，也不能恢复或重发历史任务。
+const accountQueries = new Map<string, { ids: Set<string>; result: Promise<Map<string, NodeMediaTaskStatus>> }>();
+function readMediaTaskAccount(directory: string, taskId: string) {
+  let batch = accountQueries.get(directory);
+  if (!batch || batch.ids.size >= 100) {
+    const ids = new Set<string>();
+    const result = Promise.resolve().then(async () => {
+      if (accountQueries.get(directory)?.ids === ids) accountQueries.delete(directory);
+      const rows = await readMediaTaskStatuses(directory, [...ids], "accountsOnly");
+      return new Map(rows.map(row => [row.taskId, row]));
+    });
+    batch = { ids, result };
+    accountQueries.set(directory, batch);
+  }
+  batch.ids.add(taskId);
+  return batch.result.then(rows => rows.get(taskId));
 }
 
 function createMediaTasks() {
@@ -221,7 +244,7 @@ function createMediaTasks() {
           if (!batch.length) continue;
           const waitingTasks = new Map(batch.map(id => [id, pending.get(id)]));
           try {
-            const results = await readMediaTaskStatuses(directory, batch, resume);
+            const results = await readMediaTaskStatuses(directory, batch, resume ? "resume" : undefined);
             const byId = new Map(results.map(result => [result.taskId, result]));
             pollFailures = 0;
             for (const id of batch) {
@@ -243,6 +266,9 @@ function createMediaTasks() {
               // ACT: 状态查询临时断线只退避重试，绝不取消已提交的服务端任务；
               // 服务端任务可能仍在执行，取消会导致结果丢失且无法恢复。
               task.failedAt ??= Date.now();
+              if (task.providerId === "muse" && Date.now() - task.failedAt >= 90_000) {
+                task.fail(new Error("Muse 状态查询超时，原任务可能仍在运行。恢复连接后可继续查询原任务。"));
+              }
             }
           }
         }
@@ -253,7 +279,7 @@ function createMediaTasks() {
     }
   }
 
-  function wait(directory: string, taskId: string, signal: AbortSignal, options: NodeMediaTaskOptions = {}, resume = false) {
+  function wait(directory: string, taskId: string, signal: AbortSignal, options: NodeMediaTaskOptions = {}, resume = false, firstPollDelay?: number) {
     signal.throwIfAborted();
     if (pending.has(taskId)) throw new Error("生成任务已在当前窗口查询，请等待查询结束");
     return new Promise<NonNullable<MediaTaskResult["data"]>>((resolve, reject) => {
@@ -265,6 +291,7 @@ function createMediaTasks() {
       const abort = () => { cleanup(); reject(signal.reason); };
       const task: PendingMediaTask = {
         directory,
+        providerId: options.providerId,
         resume,
         onStatus: options.onStatus,
         finish(result) {
@@ -276,7 +303,7 @@ function createMediaTasks() {
       };
       pending.set(taskId, task);
       signal.addEventListener("abort", abort, { once: true });
-      schedule();
+      schedule(firstPollDelay);
     });
   }
 
@@ -495,7 +522,8 @@ export function useNodeAi(options: { onModelsChanged?: () => unknown } = {}) {
       waitingSignal.removeEventListener("abort", abort);
     }
     try {
-      return await mediaTasks.wait(input.directory, taskId, waitingSignal, options) as { path: string; mimeType: string; mediaType: T }[];
+      // 本地提交确认后立即查询已分配账号。断线丢失提交确认时仍按原退避间隔查询，避免抢在任务落盘前误判。
+      return await mediaTasks.wait(input.directory, taskId, waitingSignal, options, false, 0) as { path: string; mimeType: string; mediaType: T }[];
     } finally {
       waitingSignal.removeEventListener("abort", explicitCancel);
     }
@@ -515,6 +543,13 @@ export function useNodeAi(options: { onModelsChanged?: () => unknown } = {}) {
 
   function resumeMedia(directory: string, taskId: string, signal?: AbortSignal, options?: NodeMediaTaskOptions) {
     return mediaTasks.wait(directory, taskId, requestSignal(signal), options, true);
+  }
+
+  function openMediaTaskAccount(input: { directory: string; taskId: string; nodeId: string; canvasPath: string; accountWindowId: string }) {
+    return fetch("/api/ai/media/tasks/openAccount", {
+      method: "POST", headers: { "Content-Type": "application/json", "x-super-agent-tv-workspace": "1" },
+      body: JSON.stringify(input), signal: requestSignal(AbortSignal.timeout(60000)),
+    }).then(readResult<void>);
   }
 
   async function cancelMedia(directory: string, taskId: string, onStatus?: NodeMediaTaskOptions["onStatus"]) {
@@ -606,5 +641,5 @@ export function useNodeAi(options: { onModelsChanged?: () => unknown } = {}) {
     return { text, ...(reasoning ? { reasoning } : {}) };
   }
 
-  return { getModels, getMediaModels, getMediaPrice, generateImage, generateVideo, generateAudio, resumeMedia, cancelMedia, generate, streaming };
+  return { getModels, getMediaModels, getMediaPrice, generateImage, generateVideo, generateAudio, resumeMedia, cancelMedia, readMediaTaskAccount, openMediaTaskAccount, generate, streaming };
 }

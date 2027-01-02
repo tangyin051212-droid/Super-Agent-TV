@@ -7,6 +7,7 @@
     :downloadUrl="previewUrl"
     :downloadName="outputFile?.url.split(/[\\/]/).at(-1)"
     @fullscreen="openEditor">
+    <template #titleActions><taskAccountButton compact /></template>
     <div class="freeCanvasContent nopan" @dblclick.stop="openEditor">
       <img v-if="previewUrl" class="freeCanvasPreview" :src="previewUrl" alt="自由画布图片" @load="resizeImage" />
       <div v-else class="freeCanvasEmpty" role="img" aria-label="暂无图片">
@@ -35,6 +36,7 @@
 </template>
 
 <script setup lang="ts">
+import taskAccountButton from "@super-agent-tv/node-shared/taskAccountButton";
 import { computed, nextTick, onMounted, onScopeDispose, ref, shallowRef, watch } from "vue";
 import { ElMessage } from "element-plus";
 import { IconLayoutDashboard } from "@tabler/icons-vue";

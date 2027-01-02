@@ -1,9 +1,14 @@
-import { Router } from "express";
+import { Router, type Request } from "express";
 import { z } from "zod";
 import { translateError } from "@/lib/i18n";
 import { validateFields } from "@/lib/middleware";
 import { success } from "@/lib/responseFormat";
 import u from "@/utils";
+
+export function canOpenTaskAccount(req: Request) {
+  return !u.multiTenant.isEnabled() && u.workspace.isLocalWorkspaceRequest(req)
+    && !Object.keys(req.headers).some(name => name === "forwarded" || name === "x-real-ip" || name.startsWith("x-forwarded-"));
+}
 
 const fields = {
   directory: z.string().min(1).max(4096),

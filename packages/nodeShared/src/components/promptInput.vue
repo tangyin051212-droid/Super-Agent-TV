@@ -1,4 +1,7 @@
 <template>
+  <teleport v-if="expanded && expandedTarget" :to="expandedTarget">
+    <taskAccountButton />
+  </teleport>
   <div class="promptInputWrap nodrag nopan nowheel">
     <el-button v-if="expandable" class="expandButton" :icon="IconMaximize" text circle title="展开编辑提示词" aria-label="展开编辑提示词" @mousedown.prevent @click.stop="expanded = true" />
     <teleport :to="expandedTarget || 'body'" :disabled="!expanded || !expandedTarget">
@@ -36,6 +39,7 @@ import "x-sender/lib/XSender.css";
 import type { MaterialMention, ReferenceMention } from "../useNodeReferences";
 import { getPromptText } from "../promptText";
 import promptReferenceMenu from "./promptReferenceMenu.vue";
+import taskAccountButton from "./taskAccountButton.vue";
 
 type Reference = ReferenceMention;
 const props = defineProps<{
@@ -486,7 +490,7 @@ function handleMentionKey(event: KeyboardEvent) {
 }
 
 :global(.promptEditorDialog .el-dialog__body) { flex: 1; min-height: 0; }
-.promptExpandedTarget { height: 100%; }
+.promptExpandedTarget { display: flex; flex-direction: column; height: 100%; }
 
 .promptInput,
 :global(.textNodeMentions) {
@@ -519,7 +523,8 @@ function handleMentionKey(event: KeyboardEvent) {
   user-select: text;
 
   &.expandedInput {
-    height: 100%;
+    flex: 1;
+    min-height: 0;
     margin: 0;
   }
 

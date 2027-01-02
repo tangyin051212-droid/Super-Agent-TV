@@ -12,6 +12,7 @@
     "./mediaTypes": "./src/mediaTypes.ts",
     "./pcmPreview": "./src/pcmPreview.ts",
     "./promptInput": "./src/components/promptInput.vue",
+    "./taskAccountButton": "./src/components/taskAccountButton.vue",
     "./promptText": "./src/promptText.ts",
     "./referenceItem": "./src/components/referenceItem.vue",
     "./mediaHistory": "./src/components/mediaHistory.vue",

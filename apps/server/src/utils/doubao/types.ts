@@ -1,4 +1,4 @@
-import type { ProviderProgress } from "@super-agent-tv/providers";
+import type { ProviderProgress, ProviderTaskData } from "@super-agent-tv/providers";
 import type { LoginPromptSnapshot } from "@/utils/muse/loginPrompt";
 import type { MuseProxyConfig, MusePublicProxyConfig } from "@/utils/muse/types";
 import type { AccountReadStatus } from "@/utils/media/errorNotice";
@@ -450,6 +450,7 @@ export type DoubaoMediaInput =
   | { type: "binary"; data: Uint8Array; mimeType: string; name?: string };
 
 export type DoubaoGenerateImageParams = {
+  saveReceipt?: (data: ProviderTaskData) => Promise<void>;
   model: string;
   modelId?: string;
   platform?: DoubaoPlatform;
